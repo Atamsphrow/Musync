@@ -48,7 +48,9 @@ class FetchLyricsTool extends AiTool {
       'l\'utilisateur demande de trouver ses paroles (« chercher », '
       '« trouver en ligne »). Ne remplace jamais seul des paroles '
       'existantes : en dessous de 80 %, il propose les meilleurs '
-      'candidats au lieu d\'écrire.';
+      'candidats au lieu d\'écrire. Quand la première recherche ne donne '
+      'rien de sûr, il la reformule lui-même (titre officiel, sans « feat. » '
+      'ni « remix », autre orthographe) : inutile de le relancer.';
 
   @override
   Map<String, Object?> get parametersSchema => {
@@ -72,7 +74,13 @@ class FetchLyricsTool extends AiTool {
       return AiToolResult.fail('Aucun morceau en cours.');
     }
     final finder = ctx.ref.read(aiLyricsFinderProvider);
-    final result = await finder.findFor(song, explicit: true);
+    // Seul cet outil reformule : c'est une demande explicite, l'utilisateur
+    // attend une réponse, et les autres chemins brûleraient le quota.
+    final result = await finder.findFor(
+      song,
+      explicit: true,
+      reformulate: true,
+    );
     _invalidateLyricsAfterWrite(ctx.ref);
     switch (result.verdict) {
       case LyricsFindVerdict.integrated:

@@ -148,6 +148,30 @@ class AiFilenameReader {
     return _parseAnswer(answer);
   }
 
+  /// Asks [provider] a question of its own — [instruction] and [message] —
+  /// whose answer is a JSON object, and returns that object.
+  ///
+  /// For the other uses of the configured models (rewording a lyrics search),
+  /// which need neither the user's filename instruction nor its two-field
+  /// answer. Throws [AiReaderException] like [read].
+  Future<Map<Object?, Object?>> askJson({
+    required AiProviderConfig provider,
+    required String instruction,
+    required String message,
+    int maxTokens = 400,
+  }) async {
+    final answer = switch (provider.kind) {
+      AiProviderKind.gemini => await _askGemini(provider, instruction, message),
+      AiProviderKind.openAiCompatible => await _askOpenAi(
+        provider,
+        instruction,
+        message,
+        maxTokens: maxTokens,
+      ),
+    };
+    return _decodeObject(answer);
+  }
+
   /// What the model is sent: the file name alone, as before, or followed by
   /// [hints] after a blank line.
   static String userMessage(String fileName, String? hints) {
@@ -379,8 +403,9 @@ class AiFilenameReader {
   Future<String> _askOpenAi(
     AiProviderConfig provider,
     String instruction,
-    String fileName,
-  ) async {
+    String fileName, {
+    int maxTokens = 200,
+  }) async {
     final uri = Uri.parse('${_trimSlash(provider.baseUrl)}/chat/completions');
 
     final body = await _post(
@@ -398,7 +423,7 @@ class AiFilenameReader {
         'response_format': {'type': 'json_object'},
         // The answer is two short strings; there is no reason to pay for more,
         // and a cap stops a confused model rambling.
-        'max_tokens': 200,
+        'max_tokens': maxTokens,
         'temperature': 0,
       },
       provider: provider,
@@ -485,6 +510,15 @@ class AiFilenameReader {
   /// fence or a sentence of preamble is common enough to be worth surviving —
   /// so the first balanced object in the text is what gets parsed.
   static FilenameGuess _parseAnswer(String raw) {
+    final decoded = _decodeObject(raw);
+    return (
+      artist: '${decoded['artist'] ?? ''}'.trim(),
+      title: '${decoded['title'] ?? ''}'.trim(),
+    );
+  }
+
+  /// The first balanced JSON object in [raw], decoded.
+  static Map<Object?, Object?> _decodeObject(String raw) {
     final start = raw.indexOf('{');
     final end = raw.lastIndexOf('}');
     if (start < 0 || end <= start) {
@@ -505,11 +539,7 @@ class AiFilenameReader {
     if (decoded is! Map) {
       throw const AiReaderException('Le modèle n\'a pas renvoyé d\'objet.');
     }
-
-    return (
-      artist: '${decoded['artist'] ?? ''}'.trim(),
-      title: '${decoded['title'] ?? ''}'.trim(),
-    );
+    return decoded;
   }
 
   static String _trimSlash(String url) {
