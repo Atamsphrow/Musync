@@ -169,6 +169,9 @@ class AudioPlayerService {
   DateTime _lastPositionSave = DateTime.fromMillisecondsSinceEpoch(0);
 
   AudioPlayerService() : _player = AudioPlayer() {
+    // Notification and lock-screen seeks bypass this class: told of them, it
+    // does not take them for a stale position (see [_markOwnJump]).
+    JustAudioBackground.onExternalSeek = _markOwnJump;
     // The player drives the current index, not the other way round: skipping
     // from the notification or the lock screen never passes through this class.
     _indexSubscription = _player.currentIndexStream.listen((index) {
@@ -650,6 +653,7 @@ class AudioPlayerService {
     // new queue is the truth either way; the caller reports the failure.
     _queueSource = queueSource;
     _queueOrder = queueOrder;
+    _markOwnJump();
     await _player.setAudioSource(queueSource, initialIndex: resolvedIndex);
     // The queue actually changed: the next launch restores all of it.
     _persistPlaybackState();
@@ -989,6 +993,7 @@ class AudioPlayerService {
       final (queueSource, queueOrder) = _newQueueSource([
         for (final s in queue) _toSource(s),
       ]);
+      _markOwnJump();
       await _player.setAudioSource(queueSource, initialIndex: index);
       _queueSource = queueSource;
       _queueOrder = queueOrder;
@@ -1047,6 +1052,41 @@ class AudioPlayerService {
       _recentSeekTargets.removeAt(0);
     }
     return _player.seek(position, index: index);
+  }
+
+  /// A jump of ours that does not go through [_seekWithRecord] (next,
+  /// previous, a new queue): its events must not read as a stale anchor or
+  /// a loop — the journal showed « suivant » corrected as a stale seek.
+  void _markOwnJump() => _lastServiceSeekAt = DateTime.now();
+
+  /// A corrective seek decided inside [_onPlaybackEvent], run just after it.
+  ///
+  /// Never synchronously: the event is still being broadcast, and
+  /// `AudioPlayer.seek` adds to the same stream — « Cannot fire new event.
+  /// Controller is already firing an event » — so the seek threw before it
+  /// reached the platform and the correction never happened. Skipped if a
+  /// seek of ours or a track change came in between. With [followClock],
+  /// the target moves on by the time that passed, playing.
+  void _deferCorrectiveSeek(
+    Duration position, {
+    int? index,
+    bool followClock = false,
+  }) {
+    final seekBefore = _lastServiceSeekAt;
+    final decidedAt = DateTime.now();
+    Timer.run(() {
+      if (_lastServiceSeekAt != seekBefore) return;
+      if (index != null && _player.currentIndex != index) return;
+      var target = position;
+      if (followClock && _player.playing) {
+        target += DateTime.now().difference(decidedAt) * _player.speed;
+      }
+      unawaited(
+        _seekWithRecord(target, index: index).catchError((Object e) {
+          DebugLog.instance.warning('Player', 'Recalage impossible : $e');
+        }),
+      );
+    });
   }
 
   /// The last positions this service sought to. just_audio's Android player
@@ -1228,7 +1268,7 @@ class AudioPlayerService {
         'Player',
         'Ancre de position héritée du morceau précédent : seek(0)',
       );
-      unawaited(_seekWithRecord(Duration.zero, index: event.currentIndex));
+      _deferCorrectiveSeek(Duration.zero, index: event.currentIndex);
       return;
     }
     final duration = event.duration ?? _player.duration;
@@ -1249,7 +1289,7 @@ class AudioPlayerService {
         'Boucle détectée (ancre périmée '
             '${event.updatePosition.inMilliseconds}ms) — recalage seek(0)',
       );
-      unawaited(_seekWithRecord(Duration.zero));
+      _deferCorrectiveSeek(Duration.zero);
       return;
     }
     // Where playback really is: the previous event moved on with the clock
@@ -1272,7 +1312,11 @@ class AudioPlayerService {
         'Ancre de position périmée (${event.updatePosition.inMilliseconds}ms, '
         'ancien seek) au lieu de ${expected.inMilliseconds}ms : recalage',
       );
-      unawaited(_seekWithRecord(expected, index: event.currentIndex));
+      _deferCorrectiveSeek(
+        expected,
+        index: event.currentIndex,
+        followClock: true,
+      );
     }
   }
 
@@ -1320,7 +1364,10 @@ class AudioPlayerService {
       'Player',
       'next: file=${_queue.length} idx=${_player.currentIndex} hasNext=${_player.hasNext}',
     );
-    if (_player.hasNext) await _player.seekToNext();
+    if (_player.hasNext) {
+      _markOwnJump();
+      await _player.seekToNext();
+    }
   }
 
   Future<void> previous() async {
@@ -1329,7 +1376,10 @@ class AudioPlayerService {
       'Player',
       'prev: file=${_queue.length} idx=${_player.currentIndex} hasPrev=${_player.hasPrevious}',
     );
-    if (_player.hasPrevious) await _player.seekToPrevious();
+    if (_player.hasPrevious) {
+      _markOwnJump();
+      await _player.seekToPrevious();
+    }
   }
 
   /// Moves the track at [oldIndex] to [newIndex] in the playback queue.
@@ -1416,6 +1466,7 @@ class AudioPlayerService {
       // Best-effort: without this, the stopped player still holds the removed
       // track's source and a later play would bring it back from the dead.
       try {
+        _markOwnJump();
         await _player.setAudioSource(
           ConcatenatingAudioSource(children: const []),
         );

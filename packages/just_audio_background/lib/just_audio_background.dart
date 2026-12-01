@@ -40,6 +40,11 @@ class JustAudioBackground {
   /// Musync: runs the custom actions of [replaceStopWith], by name.
   static Future<void> Function(String name)? onCustomAction;
 
+  /// Musync: told of every seek the notification or the lock screen asks
+  /// for (seek bar, previous, next), which bypass the app's own service —
+  /// so the service does not take them for a stale position and undo them.
+  static void Function()? onExternalSeek;
+
   /// Musync: redraws the notification's controls (after [replaceStopWith]
   /// changed), when a notification is up.
   static void refreshControls() => _playerAudioHandler._broadcastStateIfActive();
@@ -630,6 +635,7 @@ class _PlayerAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> skipToQueueItem(int index) async {
+    JustAudioBackground.onExternalSeek?.call();
     (await _player).seek(SeekRequest(position: Duration.zero, index: index));
   }
 
@@ -676,8 +682,10 @@ class _PlayerAudioHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> seek(Duration position) async =>
-      await (await _player).seek(SeekRequest(position: position));
+  Future<void> seek(Duration position) async {
+    JustAudioBackground.onExternalSeek?.call();
+    await (await _player).seek(SeekRequest(position: position));
+  }
 
   @override
   Future<void> setSpeed(double speed) async {
