@@ -130,39 +130,20 @@ class LyricLineTile extends StatelessWidget {
                 tooltip: 'Options de la ligne',
                 icon: Icon(Icons.more_vert, color: scheme.onSurfaceVariant),
                 itemBuilder: (context) => [
-                  PopupMenuItem(
-                    value: LyricLineAction.editText,
-                    child: ListTile(
-                      leading: Icon(Icons.edit_outlined),
-                      title: Text('Modifier le texte'),
-                      contentPadding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
+                  // « Modifier le texte » with the play button beside it:
+                  // listening from a line is a one-tap check, an icon says
+                  // enough.
+                  _EditAndPlayEntry(canPlay: line.timestamp != null),
                   PopupMenuDivider(),
                   // One ±100 ms row: this line only. « Décaler à partir
                   // d'ici » was removed at the user's request — « Caler ici
                   // et décaler tout » covers a track that drifts.
                   _NudgeMenuEntry(onNudge: onAction),
                   PopupMenuItem(
-                    value: LyricLineAction.playFromHere,
-                    enabled: line.timestamp != null,
-                    child: ListTile(
-                      leading: Icon(Icons.play_arrow),
-                      title: Text('Écouter à partir d\'ici'),
-                      subtitle: Text('Lecture depuis cette ligne'),
-                      contentPadding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                  PopupMenuItem(
                     value: LyricLineAction.syncFromHere,
                     child: ListTile(
                       leading: Icon(Icons.playlist_play),
-                      title: Text('Synchroniser à partir d\'ici'),
-                      subtitle: Text(
-                        'Ne montre que cette ligne et les suivantes',
-                      ),
+                      title: Text('Décaler à partir d\'ici'),
                       contentPadding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                     ),
@@ -291,6 +272,72 @@ class _TimestampChip extends StatelessWidget {
 /// popping, so the menu stays open for the five or six taps a real
 /// adjustment takes. Tapping out, or picking any other entry, still closes
 /// it as usual.
+/// « Modifier le texte », and a ▶ beside it that plays from the line.
+class _EditAndPlayEntry extends PopupMenuEntry<LyricLineAction> {
+  const _EditAndPlayEntry({required this.canPlay});
+
+  /// Only a timed line has a place to play from.
+  final bool canPlay;
+
+  @override
+  double get height => kMinInteractiveDimension;
+
+  @override
+  bool represents(LyricLineAction? value) =>
+      value == LyricLineAction.editText ||
+      value == LyricLineAction.playFromHere;
+
+  @override
+  State<_EditAndPlayEntry> createState() => _EditAndPlayEntryState();
+}
+
+class _EditAndPlayEntryState extends State<_EditAndPlayEntry> {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    // A minimum width: the menu sizes itself on its entries' intrinsic
+    // widths, and this row must have room for its label and the ▶.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 240),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: () => Navigator.of(context).pop(LyricLineAction.editText),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.edit_outlined, color: scheme.onSurfaceVariant),
+                    const SizedBox(width: 16),
+                    Flexible(
+                      child: Text(
+                        'Modifier le texte',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: scheme.onSurface),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.play_arrow),
+            tooltip: 'Écouter à partir d\'ici',
+            onPressed: widget.canPlay
+                ? () => Navigator.of(context).pop(LyricLineAction.playFromHere)
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _NudgeMenuEntry extends PopupMenuEntry<LyricLineAction> {
   const _NudgeMenuEntry({required this.onNudge});
 

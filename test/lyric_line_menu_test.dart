@@ -26,13 +26,20 @@ Future<void> _openMenu(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+IconButton _playButton(WidgetTester tester) => tester.widget<IconButton>(
+  find.ancestor(
+    of: find.byIcon(Icons.play_arrow),
+    matching: find.byType(IconButton),
+  ),
+);
+
 Finder _menuItem(LyricLineAction action) => find.byWidgetPredicate(
   (w) =>
       w is PopupMenuItem<LyricLineAction> && w.value == action,
 );
 
 void main() {
-  testWidgets('le menu propose écouter et synchroniser à partir d\'ici', (
+  testWidgets('le menu : ▶ à côté de Modifier le texte, et Décaler à partir d\'ici', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -45,14 +52,12 @@ void main() {
       ),
     );
     await _openMenu(tester);
-    expect(find.text('Écouter à partir d\'ici'), findsOneWidget);
-    expect(find.text('Synchroniser à partir d\'ici'), findsOneWidget);
-    expect(
-      tester.widget<PopupMenuItem<LyricLineAction>>(
-        _menuItem(LyricLineAction.playFromHere),
-      ).enabled,
-      isTrue,
-    );
+    expect(find.byTooltip('Écouter à partir d\'ici'), findsOneWidget);
+    expect(find.text('Modifier le texte'), findsOneWidget);
+    expect(find.text('Décaler à partir d\'ici'), findsOneWidget);
+    // Plus de phrase explicative sous « Décaler à partir d'ici ».
+    expect(find.text('Ne montre que cette ligne et les suivantes'), findsNothing);
+    expect(_playButton(tester).onPressed, isNotNull);
   });
 
   testWidgets('écouter envoie playFromHere', (tester) async {
@@ -67,12 +72,12 @@ void main() {
       ),
     );
     await _openMenu(tester);
-    await tester.tap(find.text('Écouter à partir d\'ici'));
+    await tester.tap(find.byTooltip('Écouter à partir d\'ici'));
     await tester.pumpAndSettle();
     expect(tapped, LyricLineAction.playFromHere);
   });
 
-  testWidgets('synchroniser envoie syncFromHere', (tester) async {
+  testWidgets('décaler à partir d\'ici envoie syncFromHere', (tester) async {
     LyricLineAction? tapped;
     await tester.pumpWidget(
       _tile(
@@ -84,7 +89,7 @@ void main() {
       ),
     );
     await _openMenu(tester);
-    await tester.tap(find.text('Synchroniser à partir d\'ici'));
+    await tester.tap(find.text('Décaler à partir d\'ici'));
     await tester.pumpAndSettle();
     expect(tapped, LyricLineAction.syncFromHere);
   });
@@ -94,12 +99,7 @@ void main() {
       _tile(const LyricLine(timestamp: null, text: '[Refrain]'), (_) {}),
     );
     await _openMenu(tester);
-    expect(
-      tester.widget<PopupMenuItem<LyricLineAction>>(
-        _menuItem(LyricLineAction.playFromHere),
-      ).enabled,
-      isFalse,
-    );
+    expect(_playButton(tester).onPressed, isNull);
     // La fenêtre filtrée, elle, ne dépend pas de l'horodatage.
     expect(
       tester.widget<PopupMenuItem<LyricLineAction>>(
