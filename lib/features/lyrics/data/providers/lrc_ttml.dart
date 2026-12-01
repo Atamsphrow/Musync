@@ -165,22 +165,37 @@ LyricWord? _parseWord(XmlElement span) {
 /// other element recursed into. Runs of whitespace collapse to one space,
 /// and the result is trimmed — TTML from this source is one long line of
 /// XML, so indentation whitespace must never reach the lyrics.
+///
+/// Two spans written back to back are the *syllables of one word* when both
+/// are timed and sing the same role: word-by-word TTML (Apple's, which
+/// lrc.red serves) times « Percocet » as `<span>Per</span><span>co</span>
+/// <span>cet</span>` and puts a space only between words. A space after
+/// every span turned that into « Per co cet ». A space is still added where
+/// two adjacent spans cannot be one word: a backing vocal glued to the lead
+/// (`ttm:role` changes) or an untimed span — « ligne » + « ooh » must not
+/// become « ligneooh ».
 String _collectText(XmlNode node) {
   final buffer = StringBuffer();
+  XmlElement? previousSpan;
   for (final child in node.children) {
     if (child is XmlText) {
       buffer.write(child.value);
+      // Any text between two spans — a space above all — ends the word.
+      if (child.value.isNotEmpty) previousSpan = null;
     } else if (child is XmlElement) {
       if (child.name.local == 'br') {
         buffer.write(' ');
+        previousSpan = null;
+      } else if (child.name.local == 'span') {
+        final previous = previousSpan;
+        if (previous != null && !_sameWord(previous, child)) {
+          buffer.write(' ');
+        }
+        buffer.write(_collectText(child));
+        previousSpan = child;
       } else {
         buffer.write(_collectText(child));
-        // Two `<span>` words written back to back with no whitespace
-        // between them in the source would glue together ("ligne" +
-        // "ooh" = "ligneooh"). A space after each span keeps the words
-        // apart; the whitespace collapse below swallows the extra one
-        // when the source already separates them.
-        if (child.name.local == 'span') buffer.write(' ');
+        previousSpan = null;
       }
     }
   }
@@ -189,3 +204,16 @@ String _collectText(XmlNode node) {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 }
+
+/// Whether [next], written right after [previous] with nothing between
+/// them, continues the same word: both timed, same role.
+bool _sameWord(XmlElement previous, XmlElement next) {
+  if (previous.getAttribute('begin') == null ||
+      next.getAttribute('begin') == null) {
+    return false;
+  }
+  return _role(previous) == _role(next);
+}
+
+String? _role(XmlElement span) =>
+    span.getAttribute('ttm:role') ?? span.getAttribute('role');

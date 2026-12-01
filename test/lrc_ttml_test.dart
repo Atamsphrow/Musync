@@ -143,4 +143,44 @@ void main() {
       );
     });
   });
+  group('syllabes collées (Apple / lrc.red mot à mot)', () {
+    String span(String text, int ms) =>
+        '<span begin="${ms / 1000}" end="${(ms + 100) / 1000}">$text</span>';
+
+    test('les syllabes d\'un mot ne sont plus séparées par des espaces', () {
+      // Les syllabes d'un même mot sont des spans collés ; seul le blanc
+      // du source sépare deux mots.
+      final ttml =
+          '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+          '<p begin="39.640">'
+          '${span("I'm", 39640)} ${span('on', 39800)} ${span('a', 39900)} '
+          '${span('Per', 40000)}${span('co', 40100)}${span('cet,', 40200)} '
+          '${span('yeah', 40400)}'
+          '</p>'
+          '<p begin="49.390">'
+          '${span("I'", 49390)}${span('ma', 49500)} '
+          '${span('su', 49600)}${span('per-', 49700)}${span('rich', 49800)} '
+          '${span('does', 49900)}${span("n't", 50000)} '
+          '${span('Kel-Tec', 50100)}'
+          '</p>'
+          '</div></body></tt>';
+      final lines = parseTtmlLyrics(ttml)!;
+      expect(lines[0].text, "I'm on a Percocet, yeah");
+      expect(lines[1].text, "I'ma super-rich doesn't Kel-Tec");
+      // Les unités de temps restent les syllabes.
+      expect(lines[0].words.map((w) => w.text).toList(),
+          ["I'm", 'on', 'a', 'Per', 'co', 'cet,', 'yeah']);
+    });
+
+    test('un chœur collé au mot d\'avant en reste séparé', () {
+      const ttml =
+          '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+          '<p begin="1.000">'
+          '<span begin="1.000" end="1.500">ligne</span>'
+          '<span begin="1.500" end="2.000" ttm:role="x-bg" '
+          'xmlns:ttm="http://www.w3.org/ns/ttml#metadata">ooh</span>'
+          '</p></div></body></tt>';
+      expect(parseTtmlLyrics(ttml)!.single.text, 'ligne ooh');
+    });
+  });
 }
