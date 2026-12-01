@@ -403,7 +403,18 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
   /// sauvegarde les stocke sous le nouveau hash du texte.
   void updateLineText(int index, String text) {
     if (index < 0 || index >= state.lines.length) return;
-    _replaceLine(index, state.lines[index].copyWith(text: text));
+    final line = state.lines[index];
+    // Words that no longer spell the line are dropped with the edit: kept,
+    // they would be saved against the new text and light the wrong words.
+    // A change of spacing only keeps them.
+    String glued(String s) => s.replaceAll(RegExp(r'\s+'), '');
+    final stillFits =
+        line.words.isNotEmpty &&
+        glued(line.words.map((w) => w.text).join()) == glued(text);
+    _replaceLine(
+      index,
+      line.copyWith(text: text, words: stillFits ? line.words : const []),
+    );
   }
 
   /// Replaces the whole lyric from pasted text (plan §3.3).

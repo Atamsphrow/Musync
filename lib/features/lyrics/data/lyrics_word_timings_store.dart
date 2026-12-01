@@ -173,10 +173,23 @@ class LyricsWordTimingsStore {
   /// lyrics without words, and their saves must never kill karaoke.
   /// Persisted by [save].
   Future<void> saveWords(String filePath, SyncedLyrics synced) async {
+    final entries = await _load();
+    final previous = entries[filePath];
+    // Lines saved without their words (an editor save after one line was
+    // retyped) keep the stored words that still fit them: a save only
+    // replaces what it carries, it never wipes the other lines.
+    final kept = previous == null
+        ? const <int, List<LyricWord>>{}
+        : _matchByContent(synced, previous.lines);
     final lines = <int, List<LyricWord>>{};
     for (var i = 0; i < synced.lines.length; i++) {
       final line = synced.lines[i];
-      if (line.words.isEmpty || line.timestamp == null) continue;
+      if (line.timestamp == null) continue;
+      if (line.words.isEmpty) {
+        final stored = kept[i];
+        if (stored != null) lines[i] = stored;
+        continue;
+      }
       lines[i] = [
         for (final word in line.words)
           LyricWord(
@@ -188,10 +201,7 @@ class LyricsWordTimingsStore {
       ];
     }
     if (lines.isEmpty) return;
-    (await _load())[filePath] = (
-      hash: lyricsWordsHash(synced),
-      lines: lines,
-    );
+    entries[filePath] = (hash: lyricsWordsHash(synced), lines: lines);
     _dirty = true;
   }
 
@@ -208,12 +218,18 @@ class LyricsWordTimingsStore {
     try {
       final entry = (await _load())[filePath];
       if (entry == null) return synced;
-      if (entry.hash != lyricsWordsHash(synced)) return synced;
+      // Same text everywhere: by index, as stored. Otherwise each line
+      // finds its own words by content, so editing one line (here or in
+      // another app), inserting one, or deleting one costs only that
+      // line's karaoke — not the whole song's.
+      final byLine = entry.hash == lyricsWordsHash(synced)
+          ? entry.lines
+          : _matchByContent(synced, entry.lines);
       var changed = false;
       final lines = <LyricLine>[];
       for (var i = 0; i < synced.lines.length; i++) {
         final line = synced.lines[i];
-        final stored = entry.lines[i];
+        final stored = byLine[i];
         if (stored == null || stored.isEmpty || line.timestamp == null) {
           lines.add(line);
           continue;
@@ -281,3 +297,39 @@ class LyricsWordTimingsStore {
 final lyricsWordTimingsStoreProvider = Provider<LyricsWordTimingsStore>(
   (ref) => LyricsWordTimingsStore(),
 );
+
+/// [text] without any whitespace: the key a line and its words share. Words
+/// fit a line exactly when their texts, glued, are the line's text without
+/// its spaces — the same coverage the karaoke view demands before it draws a
+/// line word by word, so a match here is a line it will render.
+String _contentKey(String text) => text.replaceAll(RegExp(r'\s+'), '');
+
+/// The stored word lists of [stored] (by old line index) placed on the lines
+/// of [synced] whose text they still fit, by new line index.
+///
+/// In order, each stored list used once: a chorus sung twice gets its words
+/// twice, in the order they were stored, and a line whose text changed gets
+/// none — it falls back to line-by-line, never to someone else's words.
+Map<int, List<LyricWord>> _matchByContent(
+  SyncedLyrics synced,
+  Map<int, List<LyricWord>> stored,
+) {
+  final available = <String, List<List<LyricWord>>>{};
+  final indexes = stored.keys.toList()..sort();
+  for (final index in indexes) {
+    final words = stored[index]!;
+    if (words.isEmpty) continue;
+    final key = _contentKey(words.map((w) => w.text).join());
+    if (key.isEmpty) continue;
+    (available[key] ??= []).add(words);
+  }
+  final matched = <int, List<LyricWord>>{};
+  for (var i = 0; i < synced.lines.length; i++) {
+    final line = synced.lines[i];
+    if (line.timestamp == null) continue;
+    final candidates = available[_contentKey(line.text)];
+    if (candidates == null || candidates.isEmpty) continue;
+    matched[i] = candidates.removeAt(0);
+  }
+  return matched;
+}

@@ -71,12 +71,30 @@ void main() {
       expect(lignes[2].hasWordTimings, isFalse);
     });
 
-    test('texte modifié depuis le store : lignes sans mots, pas d\'erreur',
+    test('espacement corrigé (« Per co cet » → « Percocet ») : mots gardés',
         () async {
       final store = LyricsWordTimingsStore(root: dir);
       await store.saveWords(chemin, _synchronisees());
       final modifiees = SyncedLyrics([
         const LyricLine(timestamp: Duration(milliseconds: 1000), text: 'Percocet'),
+        const LyricLine(timestamp: Duration(milliseconds: 5000), text: 'ligne deux'),
+      ]);
+      final lignes = await SyncEditorNotifier.loadedLines(
+        filePath: chemin,
+        synced: modifiees,
+        unsynced: null,
+        store: store,
+      );
+      expect(lignes[0].hasWordTimings, isTrue);
+      expect(lignes[1].hasWordTimings, isFalse);
+    });
+
+    test('texte réellement changé : cette ligne sans mots, pas d\'erreur',
+        () async {
+      final store = LyricsWordTimingsStore(root: dir);
+      await store.saveWords(chemin, _synchronisees());
+      final modifiees = SyncedLyrics([
+        const LyricLine(timestamp: Duration(milliseconds: 1000), text: 'Oxycodone'),
         const LyricLine(timestamp: Duration(milliseconds: 5000), text: 'ligne deux'),
       ]);
       final lignes = await SyncEditorNotifier.loadedLines(
