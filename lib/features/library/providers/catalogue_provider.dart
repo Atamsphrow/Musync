@@ -6,6 +6,7 @@ import 'package:musync/core/utils/text_search.dart';
 import 'package:musync/features/library/data/lyrics_status.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
+import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 
 final lyricsStatusScannerProvider = Provider<LyricsStatusScanner>(
   (ref) => LyricsStatusScanner(),
@@ -122,6 +123,20 @@ final lyricsStatusCountsProvider = Provider<Map<LyricsStatus, int?>>((ref) {
 /// app feel slow to open. While statuses are pending, the tab filter is
 /// bypassed (all songs shown) and the tab counts show "…"; once the scan
 /// lands, each tab's filter applies as before.
+/// The « Mot à mot » filter of the Synchronisées tab: only the songs whose
+/// lyrics are timed word by word.
+final syncedWordsOnlyProvider = StateProvider<bool>((ref) => false);
+
+/// The paths of every song with word timings, refreshed whenever the word
+/// store changes (a lyric written, a file moved, an import).
+final wordTimedPathsProvider = FutureProvider<Set<String>>((ref) {
+  final store = ref.watch(lyricsWordTimingsStoreProvider);
+  void refresh() => ref.invalidateSelf();
+  store.revision.addListener(refresh);
+  ref.onDispose(() => store.revision.removeListener(refresh));
+  return store.pathsWithWords();
+});
+
 final filteredSongsForTabProvider =
     Provider.family<AsyncValue<List<Song>>, LyricsStatus>((ref, tab) {
       final grouped = ref.watch(songsByStatusProvider);
@@ -133,10 +148,26 @@ final filteredSongsForTabProvider =
       // Fallback while statuses load: the raw song list, unfiltered by tab.
       final songsAsync = ref.watch(songListProvider);
 
+      // Only on the Synchronisées tab, and only while the filter is on.
+      final wordsOnly =
+          tab == LyricsStatus.synced && ref.watch(syncedWordsOnlyProvider);
+      final wordTimed = wordsOnly
+          ? ref.watch(wordTimedPathsProvider).valueOrNull
+          : null;
+
       List<Song> applyQuery(List<Song> songs) {
-        if (query.isEmpty) return songs;
+        final timed = wordTimed;
+        final byWords = !wordsOnly
+            ? songs
+            : timed == null
+            ? const <Song>[]
+            : [
+                for (final song in songs)
+                  if (timed.contains(song.filePath)) song,
+              ];
+        if (query.isEmpty) return byWords;
         return [
-          for (final song in songs)
+          for (final song in byWords)
             if ((keys[song.filePath] ?? '').contains(query)) song,
         ];
       }

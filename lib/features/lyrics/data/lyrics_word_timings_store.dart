@@ -239,8 +239,10 @@ class LyricsWordTimingsStore {
       ];
     }
     if (lines.isEmpty) return;
+    final isNew = !entries.containsKey(filePath);
     entries[filePath] = (hash: lyricsWordsHash(synced), lines: lines);
     _dirty = true;
+    if (isNew) revision.value++;
   }
 
   /// The [synced] lyrics with their stored words attached, when an entry
@@ -293,11 +295,20 @@ class LyricsWordTimingsStore {
     }
   }
 
+  /// Bumped whenever the set of songs with words may have changed (a save,
+  /// a move, a reload), so the library's « Mot à mot » filter follows.
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  /// The paths of every song that has word timings.
+  Future<Set<String>> pathsWithWords() async =>
+      (await _load()).keys.toSet();
+
   /// Forgets what is in memory, so the next read comes from disk: after a
   /// settings import wrote the file, the old cache must neither be shown nor
   /// saved back over the imported words.
   void reload() {
     _generation++;
+    revision.value++;
     _entries = null;
     _loading = null;
     _dirty = false;
@@ -316,6 +327,7 @@ class LyricsWordTimingsStore {
     if (moved == null) return;
     entries[newPath] = moved;
     _dirty = true;
+    revision.value++;
     await save();
   }
 

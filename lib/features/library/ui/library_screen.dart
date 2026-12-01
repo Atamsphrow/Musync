@@ -1200,14 +1200,24 @@ class _TabSongListState extends ConsumerState<_TabSongList>
                     hasScrollBody: false,
                     child: widget.libraryIsEmpty
                         ? const _EmptyLibrary()
-                        : _EmptyTab(tab: status, query: query),
+                        : _EmptyTab(
+                            tab: status,
+                            query: query,
+                            wordsOnly:
+                                status == LyricsStatus.synced &&
+                                ref.watch(syncedWordsOnlyProvider),
+                          ),
                   ),
                 ],
                 AsyncData(:final value) => [
                   // Always there on a non-empty list, at a fixed height:
                   // the locate jump adds it to the row offset.
                   SliverToBoxAdapter(
-                    child: _ListHeader(songs: value, query: query),
+                    child: _ListHeader(
+                      songs: value,
+                      query: query,
+                      status: status,
+                    ),
                   ),
                   SliverFixedExtentList.builder(
                     // Fixed extent: every row is exactly kSongTileHeight
@@ -1520,8 +1530,13 @@ const double kLibraryListHeaderHeight = 56;
 class _ListHeader extends ConsumerWidget {
   final List<Song> songs;
   final String query;
+  final LyricsStatus status;
 
-  const _ListHeader({required this.songs, required this.query});
+  const _ListHeader({
+    required this.songs,
+    required this.query,
+    required this.status,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1541,6 +1556,7 @@ class _ListHeader extends ConsumerWidget {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
+            if (status == LyricsStatus.synced) const _WordsOnlyChip(),
             if (query.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.playlist_add),
@@ -1562,14 +1578,66 @@ class _ListHeader extends ConsumerWidget {
 
 /// Shown when a tab has nothing in it — which is not the same as the phone
 /// having no music, and not the same as a search that matched nothing.
-class _EmptyTab extends StatelessWidget {
+/// « Mot à mot » on the Synchronisées tab: only the songs whose lyrics are
+/// timed word by word (karaoke), the others hidden.
+class _WordsOnlyChip extends ConsumerWidget {
+  const _WordsOnlyChip();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final on = ref.watch(syncedWordsOnlyProvider);
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: FilterChip(
+        label: const Text('Mot à mot'),
+        tooltip: on
+            ? 'Afficher toutes les paroles synchronisées'
+            : 'N’afficher que les paroles mot à mot',
+        selected: on,
+        visualDensity: VisualDensity.compact,
+        onSelected: (value) =>
+            ref.read(syncedWordsOnlyProvider.notifier).state = value,
+      ),
+    );
+  }
+}
+
+class _EmptyTab extends ConsumerWidget {
   final LyricsStatus tab;
   final String query;
 
-  const _EmptyTab({required this.tab, required this.query});
+  /// The « Mot à mot » filter is on: say so, and offer to lift it — the
+  /// header that carries the chip is gone with the list.
+  final bool wordsOnly;
+
+  const _EmptyTab({
+    required this.tab,
+    required this.query,
+    this.wordsOnly = false,
+  });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (wordsOnly) {
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _CenteredMessage(
+            icon: Icons.lyrics_outlined,
+            title: 'Aucune parole mot à mot',
+            message: query.isNotEmpty
+                ? 'Aucun morceau mot à mot ne correspond à « $query ».'
+                : 'Aucun morceau synchronisé n’a encore de paroles calées '
+                      'mot par mot.',
+          ),
+          TextButton(
+            onPressed: () =>
+                ref.read(syncedWordsOnlyProvider.notifier).state = false,
+            child: const Text('Afficher toutes les synchronisées'),
+          ),
+        ],
+      );
+    }
     if (query.isNotEmpty) {
       return _CenteredMessage(
         icon: Icons.search_off,
