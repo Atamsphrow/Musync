@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:musync/features/settings/data/settings_export.dart';
+import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
+import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/features/settings/data/settings_import.dart';
 import 'package:musync/features/settings/data/ai_provider_config.dart';
 import 'package:musync/features/settings/data/ai_secrets.dart';
@@ -339,12 +342,12 @@ void main() {
       expect(parsed.preferences.containsKey('last_song_path'), isFalse);
     });
 
-    test('a file over 32 Mo is refused on the bytes actually read', () async {
+    test('a file over 64 Mo is refused on the bytes actually read', () async {
       // Just over the limit; the content is irrelevant, the size check
       // fires first — and it fires on the bytes read, not on a length()
       // taken before the read.
       final file = File('${root.path}${Platform.pathSeparator}big.json');
-      await file.writeAsBytes(List<int>.filled(32 * 1024 * 1024 + 1, 0x20));
+      await file.writeAsBytes(List<int>.filled(64 * 1024 * 1024 + 1, 0x20));
 
       await expectLater(
         importer.parse(file),
@@ -1044,4 +1047,71 @@ void main() {
       },
     );
   });
+
+  group('paroles mot à mot', () {
+    final words = SyncedLyrics([
+      const LyricLine(
+        timestamp: Duration(seconds: 10),
+        text: 'Percocet',
+        words: [
+          LyricWord(
+            start: Duration(seconds: 10),
+            duration: Duration(milliseconds: 200),
+            text: 'Per',
+          ),
+          LyricWord(
+            start: Duration(seconds: 10, milliseconds: 200),
+            duration: Duration(milliseconds: 300),
+            text: 'cocet',
+          ),
+        ],
+      ),
+    ]);
+    final plain = SyncedLyrics([
+      const LyricLine(timestamp: Duration(seconds: 10), text: 'Percocet'),
+    ]);
+
+    test('exportées puis importées, elles se rattachent à leur morceau',
+        () async {
+      final before = LyricsWordTimingsStore(root: support);
+      await before.saveWords('/m/a.mp3', words);
+      await before.save();
+      final bundle = await SettingsExporter(
+        supportDir: support,
+        documentsDir: documents,
+      ).build();
+      // Le téléphone perd tout (données de l'appli effacées).
+      await File('${support.path}/${LyricsWordTimingsStore.fileName}')
+          .delete();
+
+      final parsed = await importer.parse(await bundleFile(bundle));
+      await importer.apply(parsed, await SharedPreferences.getInstance());
+      final after = LyricsWordTimingsStore(root: support);
+      final attached = await after.attachWords('/m/a.mp3', plain);
+      expect(attached.lines.single.words.map((w) => w.text), ['Per', 'cocet']);
+    });
+
+    test('une entrée illisible est écartée, les autres passent', () async {
+      final bundle = validBundle(
+        files: {
+          LyricsWordTimingsStore.fileName: {
+            '/m/ok.mp3': {
+              'hash': 'x',
+              'lines': {
+                '0': [
+                  {'offsetMs': 0, 'durationMs': 100, 'text': 'ok'},
+                ],
+              },
+            },
+            '/m/ko.mp3': 'pas une entrée',
+            '': {'hash': 'x', 'lines': {}},
+          },
+        },
+      );
+      final parsed = await importer.parse(await bundleFile(bundle));
+      final kept = parsed.files[LyricsWordTimingsStore.fileName]! as Map;
+      expect(kept.keys, ['/m/ok.mp3']);
+    });
+  });
 }
+

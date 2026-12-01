@@ -22,6 +22,7 @@ import 'package:musync/features/settings/data/lyrics_source_config.dart';
 import 'package:musync/core/utils/atomic_file.dart';
 import 'package:musync/features/library/data/favorites_store.dart';
 import 'package:musync/features/library/data/listening_history_store.dart';
+import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 import 'package:musync/features/settings/data/settings_export.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -36,7 +37,12 @@ const Map<String, bool> _knownFiles = {
   'ai_providers.json': false,
   'lyrics_sources.json': true,
   kListeningHistoryFile: false,
+  kWordTimingsFile: false,
 };
+
+/// The word-by-word timings (« mot à mot »), checked entry by entry (see
+/// [_validWordTimings]).
+const String kWordTimingsFile = LyricsWordTimingsStore.fileName;
 
 /// The listening history (« Historique »), cleaned entry by entry (see
 /// [_validListeningHistory]).
@@ -106,6 +112,21 @@ Map<String, Object>? _validListeningHistory(Object? value) {
     final listen = ListenEntry.fromJson(entry.value);
     if (path == null || listen == null) continue;
     entries[path] = listen.toJson();
+    if (entries.length >= _maxPathEntries) break;
+  }
+  return entries;
+}
+
+/// The word timings with their unreadable entries dropped, like the
+/// history: one bad song must not cost the karaoke of every other one.
+Map<String, Object?>? _validWordTimings(Object? value) {
+  if (value is! Map) return null;
+  final entries = <String, Object?>{};
+  for (final entry in value.entries) {
+    final path = _validSongPath(entry.key);
+    final words = LyricsWordTimingsStore.sanitizeEntryJson(entry.value);
+    if (path == null || words == null) continue;
+    entries[path] = words;
     if (entries.length >= _maxPathEntries) break;
   }
   return entries;
@@ -234,11 +255,13 @@ class SettingsImporter {
     try {
       // A trapped JSON of hundreds of MB would OOM the isolate in readAsBytes
       // + jsonDecode (UTF-16 string, then a 3-5x object graph). A legitimate
-      // export with history tops out at a few MB — refuse early instead.
+      // export with history tops out at a few MB; the word timings add about
+      // 80 bytes per word (some 30 KB a song), so a large word-by-word
+      // library reaches tens of MB — refuse past that.
       // Read once and check the bytes actually read: length() then
       // readAsString() let the file grow past the limit in between.
       final bytes = await file.readAsBytes();
-      if (bytes.length > 32 * 1024 * 1024) {
+      if (bytes.length > 64 * 1024 * 1024) {
         throw const ImportFormatException(
           'Fichier trop volumineux pour être un export Musync.',
         );
@@ -285,6 +308,16 @@ class SettingsImporter {
           );
         }
         files[name] = history;
+        continue;
+      }
+      if (name == kWordTimingsFile) {
+        final words = _validWordTimings(entry.value);
+        if (words == null) {
+          throw const ImportFormatException(
+            'Les paroles mot à mot sont illisibles.',
+          );
+        }
+        files[name] = words;
         continue;
       }
       files[name] = entry.value;

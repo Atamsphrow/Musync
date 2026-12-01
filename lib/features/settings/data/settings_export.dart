@@ -62,6 +62,10 @@ const List<_Source> _sources = [
   // The « Historique » view: what a reinstall wipes, like the favourites
   // carried in the preferences.
   _Source('listening_history.json'),
+  // The word-by-word timings: they live only app-side (the audio formats
+  // are line-level), so a reinstall or « effacer les données » loses every
+  // karaoke unless they are carried here.
+  _Source('lyrics_word_timings.json'),
 ];
 
 class SettingsExporter {

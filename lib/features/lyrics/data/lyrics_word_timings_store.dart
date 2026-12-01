@@ -122,7 +122,11 @@ class LyricsWordTimingsStore {
 
   LyricsWordTimingsStore({this.root});
 
-  static const String _fileName = 'lyrics_word_timings.json';
+  static const String _fileName = fileName;
+
+  /// The store's file, in the support directory — named for the settings
+  /// export, which carries it.
+  static const String fileName = 'lyrics_word_timings.json';
 
   Map<String, _WordEntry>? _entries; // path -> entry
 
@@ -255,6 +259,55 @@ class LyricsWordTimingsStore {
     }
   }
 
+  /// Forgets what is in memory, so the next read comes from disk: after a
+  /// settings import wrote the file, the old cache must neither be shown nor
+  /// saved back over the imported words.
+  void reload() {
+    _entries = null;
+    _loading = null;
+    _dirty = false;
+  }
+
+  /// The words of a file that moved: the app renamed or moved [oldPath] to
+  /// [newPath]. The moved entry wins over anything [newPath] already had.
+  Future<void> movePath(String oldPath, String newPath) async {
+    if (oldPath == newPath) return;
+    final entries = await _load();
+    final moved = entries.remove(oldPath);
+    if (moved == null) return;
+    entries[newPath] = moved;
+    _dirty = true;
+    await save();
+  }
+
+  /// One entry of an imported file, checked and rebuilt — or null when it
+  /// is not one. Bounded, so a hand-edited bundle cannot fill the storage:
+  /// at most [maxLines] lines, [maxWordsPerLine] words per line, and word
+  /// texts of [maxWordLength] characters.
+  static Map<String, Object?>? sanitizeEntryJson(
+    Object? raw, {
+    int maxLines = 2000,
+    int maxWordsPerLine = 300,
+    int maxWordLength = 200,
+  }) {
+    final entry = _entryFromJson(raw);
+    if (entry == null) return null;
+    final lines = <int, List<LyricWord>>{};
+    for (final line in entry.lines.entries) {
+      if (lines.length >= maxLines) break;
+      final words = [
+        for (final word in line.value.take(maxWordsPerLine))
+          if (word.text.length <= maxWordLength &&
+              !word.start.isNegative &&
+              !word.duration.isNegative)
+            word,
+      ];
+      if (words.isNotEmpty) lines[line.key] = words;
+    }
+    if (lines.isEmpty) return null;
+    return _entryToJson((hash: entry.hash, lines: lines));
+  }
+
   /// Écrit le store (atomiquement) s'il a changé.
   Future<void> save() async {
     if (!_dirty) return;
@@ -264,22 +317,7 @@ class LyricsWordTimingsStore {
       await AtomicFile.writeString(
         await _file(),
         jsonEncode({
-          for (final e in entries.entries)
-            e.key: {
-              'hash': e.value.hash,
-              'lines': {
-                for (final line in e.value.lines.entries)
-                  '${line.key}': [
-                    for (final word in line.value)
-                      {
-                        'offsetMs': word.start.inMilliseconds,
-                        'durationMs': word.duration.inMilliseconds,
-                        'text': word.text,
-                        'isBackground': word.isBackground,
-                      },
-                  ],
-              },
-            },
+          for (final e in entries.entries) e.key: _entryToJson(e.value),
         }),
       );
     } catch (_) {
@@ -288,6 +326,22 @@ class LyricsWordTimingsStore {
     }
   }
 }
+
+Map<String, Object?> _entryToJson(_WordEntry entry) => {
+  'hash': entry.hash,
+  'lines': {
+    for (final line in entry.lines.entries)
+      '${line.key}': [
+        for (final word in line.value)
+          {
+            'offsetMs': word.start.inMilliseconds,
+            'durationMs': word.duration.inMilliseconds,
+            'text': word.text,
+            'isBackground': word.isBackground,
+          },
+      ],
+  },
+};
 
 /// Le store partagé, injecté dans le dépôt et le lecteur.
 ///
