@@ -12,6 +12,7 @@ import 'dart:io' show Platform;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/library/ui/tag_cleanup_screen.dart';
 
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/library/data/excluded_dirs_store.dart';
@@ -32,6 +33,22 @@ class LibraryTab extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
               children: [
                 if (Platform.isIOS) const _IosImportHelp(),
+                const _SectionHeader(title: 'Entretien'),
+                ListTile(
+                  leading: const Icon(Icons.cleaning_services_outlined),
+                  title: const Text('Nettoyer titres et artistes'),
+                  subtitle: const Text(
+                    'Retirer « (Official Video) », « (256k) »… et '
+                    'retrouver l’artiste — à valider avant d’écrire',
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const TagCleanupScreen(),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
                 const _SectionHeader(title: 'Dossiers exclus'),
                 if (value.isEmpty)
                   const _EmptyLine(text: 'Aucun dossier exclu.')
