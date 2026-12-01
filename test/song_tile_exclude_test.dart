@@ -50,7 +50,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Options'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Exclure de la bibliothèque'));
+    await tester.tap(find.text('Exclure'));
     await tester.pumpAndSettle();
 
     expect(store.saved, ['/m/deja.mp3', '/m/titre.mp3']);

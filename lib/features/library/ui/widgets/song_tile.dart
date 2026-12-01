@@ -232,7 +232,7 @@ class SongTile extends ConsumerWidget {
                       value: _TileMenu.exclude,
                       child: ListTile(
                         leading: Icon(Icons.block),
-                        title: Text('Exclure de la bibliothèque'),
+                        title: Text('Exclure'),
                         contentPadding: EdgeInsets.zero,
                         dense: true,
                       ),
