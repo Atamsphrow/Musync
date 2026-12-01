@@ -10,7 +10,6 @@ import 'package:musync/core/utils/text_search.dart';
 import 'package:musync/features/ai_assistant/data/ai_tool.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/data/lyrics_status.dart';
-import 'package:musync/features/library/data/lyrics_text_index.dart';
 import 'package:musync/features/library/providers/catalogue_provider.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/player/providers/named_queue_provider.dart';
@@ -54,7 +53,7 @@ class SearchLibraryTool extends AiTool {
     final q = reqString(args, 'query');
     final songs = await librarySongs(ctx.ref);
     final byName = matchSongs(songs, q);
-    final verses = await _lyricsMatches(ctx.ref, songs, q, byName);
+    final verses = await lyricsMatches(ctx.ref, songs, q, already: byName);
     final matches = [...byName, ...verses.keys];
     if (matches.isEmpty) {
       return AiToolResult.fail('Aucun résultat pour « $q ».');
@@ -74,28 +73,6 @@ class SearchLibraryTool extends AiTool {
       '${matches.length} $word pour « $q » : $shown$more',
     );
   }
-}
-
-/// Les morceaux trouvés par leurs paroles, hors ceux déjà trouvés par le
-/// titre ou l'artiste, avec le vers correspondant. Vide pour une requête
-/// trop courte : presque toutes les paroles la contiendraient.
-Future<Map<Song, String>> _lyricsMatches(
-  Ref ref,
-  List<Song> songs,
-  String query,
-  List<Song> already,
-) async {
-  final folded = foldLyricsForSearch(query);
-  if (folded.length < kLyricsSearchMinLength) return const {};
-  final index = await ref.read(lyricsSearchIndexProvider.future);
-  final skip = {for (final s in already) s.filePath};
-  return {
-    for (final song in songs)
-      if (!skip.contains(song.filePath))
-        if (index[song.filePath] case final entry?
-            when entry.folded.contains(folded))
-          song: lyricsSnippet(entry.lines, folded) ?? '',
-  };
 }
 
 class PlayArtistShuffledTool extends AiTool {

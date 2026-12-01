@@ -21,7 +21,9 @@ class PlayTool extends AiTool {
   String get description =>
       'Lance ou reprend la lecture. Avec "query", cherche le morceau dans la '
       'bibliothèque et le joue (premier résultat, la file devient les '
-      'résultats). Sans "query", reprend simplement la lecture en cours.';
+      'résultats) ; sans titre ni artiste correspondant, "query" est cherché '
+      'dans les paroles (« la chanson qui dit … » : passe le vers). Sans '
+      '"query", reprend simplement la lecture en cours.';
 
   @override
   Map<String, Object?> get parametersSchema => {
@@ -64,7 +66,16 @@ class PlayTool extends AiTool {
       await awaitPlaybackStart(service.play(fadeIn: fadeIn));
       return AiToolResult.ok('Lecture reprise.');
     }
-    final matches = matchSongs(await librarySongs(ctx.ref), q);
+    final songs = await librarySongs(ctx.ref);
+    var matches = matchSongs(songs, verseQuery(q));
+    String? verse;
+    if (matches.isEmpty) {
+      // Rien par le titre ou l'artiste : peut-être un vers dont on se
+      // souvient — la même recherche que la barre de la bibliothèque.
+      final byLyrics = await lyricsMatches(ctx.ref, songs, q);
+      matches = byLyrics.keys.toList();
+      if (matches.isNotEmpty) verse = byLyrics[matches.first];
+    }
     if (matches.isEmpty) {
       return AiToolResult.fail('Aucun morceau trouvé pour « $q ».');
     }
@@ -72,7 +83,11 @@ class PlayTool extends AiTool {
     await awaitPlaybackStart(
       service.playSong(first, queue: matches, index: 0, fadeIn: fadeIn),
     );
-    return AiToolResult.ok('Lecture de ${songLabel(first)}.');
+    return AiToolResult.ok(
+      verse == null || verse.isEmpty
+          ? 'Lecture de ${songLabel(first)}.'
+          : 'Lecture de ${songLabel(first)} (paroles : « $verse »).',
+    );
   }
 }
 

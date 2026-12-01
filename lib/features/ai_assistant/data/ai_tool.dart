@@ -10,6 +10,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/utils/text_search.dart';
+import 'package:musync/features/library/data/lyrics_text_index.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/library/providers/catalogue_provider.dart';
@@ -209,6 +210,44 @@ List<Song> matchSongs(List<Song> songs, String query) {
     }
   }
   return [...exact, ...allWords];
+}
+
+/// Les tournures qui annoncent un vers plutôt qu'un titre : « la chanson
+/// qui dit … », « le son qui fait … ». Retirées avant de chercher.
+final RegExp _verseLead = RegExp(
+  r"^\s*(?:(?:la|le|une|un)\s+)?(?:chanson|musique|morceau|son|titre|track)"
+  r"\s+(?:qui|où|ou|avec)\s+(?:dit|disent|chante|fait|parle\s+de|y\s+a)"
+  '\\s*[:«"\']*',
+  caseSensitive: false,
+);
+
+/// Guillemets et espaces autour du vers.
+final RegExp _verseQuotes = RegExp('^[\\s«"\']+|[\\s»"\']+\$');
+
+/// La requête sans sa tournure d'annonce ni guillemets autour du vers.
+String verseQuery(String query) =>
+    query.replaceFirst(_verseLead, '').replaceAll(_verseQuotes, '');
+
+/// Les morceaux trouvés par leurs paroles, hors ceux de [already], avec le
+/// vers correspondant. Vide pour une requête trop courte : presque toutes
+/// les paroles la contiendraient. Partagé par search_library et play.
+Future<Map<Song, String>> lyricsMatches(
+  Ref ref,
+  List<Song> songs,
+  String query, {
+  List<Song> already = const [],
+}) async {
+  final folded = foldLyricsForSearch(verseQuery(query));
+  if (folded.length < kLyricsSearchMinLength) return const {};
+  final index = await ref.read(lyricsSearchIndexProvider.future);
+  final skip = {for (final s in already) s.filePath};
+  return {
+    for (final song in songs)
+      if (!skip.contains(song.filePath))
+        if (index[song.filePath] case final entry?
+            when entry.folded.contains(folded))
+          song: lyricsSnippet(entry.lines, folded) ?? '',
+  };
 }
 
 /// « « titre » — artiste », pour les messages.
