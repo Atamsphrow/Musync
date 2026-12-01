@@ -988,7 +988,65 @@ class AudioPlayerService {
   /// consequence is only a restart of the track.
   Future<void> _seekWithRecord(Duration position, {int? index}) {
     _lastServiceSeekAt = DateTime.now();
+    _recentSeekTargets.add(position);
+    if (_recentSeekTargets.length > _seekTargetsKept) {
+      _recentSeekTargets.removeAt(0);
+    }
     return _player.seek(position, index: index);
+  }
+
+  /// The last positions this service sought to. just_audio's Android player
+  /// reports its last seek target (`seekPos`) as the position until a READY
+  /// transition clears it — and a seek on a buffered local file often has
+  /// none. A later pause or resume then broadcasts that old target as the
+  /// position, and everything that extrapolates from it (the lyrics, the
+  /// bubble, the bar) runs behind or ahead of the sound until the next
+  /// seek. Recognising the old target is what tells such an event apart
+  /// from a real jump.
+  final List<Duration> _recentSeekTargets = <Duration>[];
+  static const int _seekTargetsKept = 4;
+
+  /// Whether the player was playing when the previous playback event came:
+  /// a paused event's position is frozen, never extrapolated across the
+  /// pause.
+  bool _lastEventPlaying = false;
+
+  /// Smallest gap between where playback is and where an event claims it is
+  /// for the claim to be a stale seek target rather than jitter.
+  static const Duration _staleAnchorMinGap = Duration(milliseconds: 1500);
+
+  /// How close to a recorded seek target a position must be to be that
+  /// target.
+  static const Duration _seekTargetTolerance = Duration(milliseconds: 25);
+
+  /// Pure stale-seek-anchor test, exposed for tests.
+  ///
+  /// True when an event on the same item puts the position far from where
+  /// playback really is ([expected]) and exactly on a recent seek target,
+  /// with no seek of ours in flight: the platform repeating an old seek
+  /// target after a pause or a resume — what made the lyrics drift after a
+  /// pause resumed from the notification until the next seek.
+  @visibleForTesting
+  static bool shouldCorrectStaleSeekAnchor({
+    required int? prevIndex,
+    required int? eventIndex,
+    required Duration expected,
+    required Duration eventUpdatePosition,
+    required List<Duration> recentSeekTargets,
+    required DateTime? lastServiceSeekAt,
+    required DateTime now,
+  }) {
+    if (prevIndex == null || prevIndex != eventIndex) return false;
+    if (lastServiceSeekAt != null &&
+        now.difference(lastServiceSeekAt) < _ownSeekWindow) {
+      return false;
+    }
+    if ((eventUpdatePosition - expected).abs() < _staleAnchorMinGap) {
+      return false;
+    }
+    return recentSeekTargets.any(
+      (target) => (target - eventUpdatePosition).abs() <= _seekTargetTolerance,
+    );
   }
 
   /// How close to the track end the previous position must sit for a
@@ -1098,7 +1156,10 @@ class AudioPlayerService {
   void _onPlaybackEvent(PlaybackEvent event) {
     final now = DateTime.now();
     final prev = _lastPlaybackEvent;
+    final prevWasPlaying = _lastEventPlaying;
     _lastPlaybackEvent = event;
+    _lastEventPlaying =
+        _player.playing && event.processingState == ProcessingState.ready;
     if (prev == null) return;
     if (shouldCorrectIndexAnchor(
       previousIndex: prev.currentIndex,
@@ -1135,6 +1196,29 @@ class AudioPlayerService {
             '${event.updatePosition.inMilliseconds}ms) — recalage seek(0)',
       );
       unawaited(_seekWithRecord(Duration.zero));
+      return;
+    }
+    // Where playback really is: the previous event moved on with the clock
+    // only if it was playing — a paused one stays where it stopped, however
+    // long the pause.
+    final expected = prevWasPlaying
+        ? prev.updatePosition + (now.difference(prev.updateTime) * _player.speed)
+        : prev.updatePosition;
+    if (shouldCorrectStaleSeekAnchor(
+      prevIndex: prev.currentIndex,
+      eventIndex: event.currentIndex,
+      expected: expected,
+      eventUpdatePosition: event.updatePosition,
+      recentSeekTargets: _recentSeekTargets,
+      lastServiceSeekAt: _lastServiceSeekAt,
+      now: now,
+    )) {
+      DebugLog.instance.warning(
+        'Player',
+        'Ancre de position périmée (${event.updatePosition.inMilliseconds}ms, '
+        'ancien seek) au lieu de ${expected.inMilliseconds}ms : recalage',
+      );
+      unawaited(_seekWithRecord(expected, index: event.currentIndex));
     }
   }
 
