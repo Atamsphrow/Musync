@@ -19,6 +19,7 @@ import 'core/services/error_capture.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/artwork_scheme_provider.dart';
 import 'features/bubble/providers/bubble_provider.dart';
+import 'features/bubble/providers/notification_bubble_button.dart';
 import 'features/bubble/ui/lyrics_bubble.dart';
 import 'features/player/data/audio_player_service.dart';
 import 'features/player/providers/lyrics_provider.dart';
@@ -262,6 +263,8 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
     ref.read(favoritesReconcilerProvider);
     // Widget d'écran d'accueil (Android) : morceau en cours et commandes.
     startHomeWidgetBridge(ref);
+    // Notification : le bouton de la bulle de paroles à la place de Stop.
+    startNotificationBubbleButton(ref);
     // Ouverture du lecteur sans à-coup : le schéma de couleurs dérivé de
     // la pochette est calculé dès que le morceau change, pas au moment où
     // l'écran monte. Quand il arrivait en pleine transition, tout l'écran
@@ -306,6 +309,8 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
         // Another app may have rewritten the current file's tag while we were
         // away (Musicolet, a tag editor): re-read the lyrics if it did.
         refreshLyricsOnForeground(ref);
+        // L'autorisation « par-dessus » a pu être donnée entre-temps.
+        unawaited(refreshNotificationBubbleButton(ref));
       }
     }
   }

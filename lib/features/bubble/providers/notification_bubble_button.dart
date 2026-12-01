@@ -1,0 +1,78 @@
+/// The lyrics-bubble button of the media notification, in place of Stop.
+///
+/// The notification is drawn by the vendored just_audio_background, which
+/// asks the app for this one control (see
+/// `JustAudioBackground.replaceStopWith`) and hands its taps back
+/// (`JustAudioBackground.onCustomAction`).
+library;
+
+import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:audio_service/audio_service.dart';
+import 'package:flutter_overlay_window/flutter_overlay_window.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio_background/just_audio_background.dart';
+import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/bubble/providers/bubble_provider.dart';
+
+/// The custom action's name.
+const String kToggleBubbleAction = 'musync_toggle_bubble';
+
+/// The control for a bubble that is [active] or not.
+MediaControl bubbleControl({required bool active}) => MediaControl.custom(
+  androidIcon: active
+      ? 'drawable/ic_notification_bubble_off'
+      : 'drawable/ic_notification_bubble',
+  label: active ? 'Masquer la bulle' : 'Afficher la bulle',
+  name: kToggleBubbleAction,
+);
+
+/// Installs the button and keeps it in step with the bubble. Android only.
+///
+/// Without the « display over other apps » permission the button is left
+/// out and Stop stays: from a notification, Android 12+ cannot open the
+/// settings page where that permission is granted, so the tap could only
+/// fail. The permission is checked again whenever the bubble's state moves
+/// and when the app returns to the foreground ([refreshNotificationBubbleButton]).
+void startNotificationBubbleButton(WidgetRef ref) {
+  if (!Platform.isAndroid) return;
+  JustAudioBackground.onCustomAction = (name) async {
+    if (name != kToggleBubbleAction) return;
+    try {
+      final bubble = ref.read(lyricsBubbleProvider.notifier);
+      if (ref.read(lyricsBubbleProvider).active) {
+        await bubble.stop();
+      } else {
+        await bubble.start();
+      }
+    } catch (error, stack) {
+      DebugLog.instance.error(
+        'Bulle',
+        'Bouton de la notification : bascule impossible',
+        error: error,
+        stackTrace: stack,
+      );
+    }
+  };
+  ref.listenManual<bool>(
+    lyricsBubbleProvider.select((s) => s.active),
+    (_, _) => unawaited(refreshNotificationBubbleButton(ref)),
+  );
+  unawaited(refreshNotificationBubbleButton(ref));
+}
+
+/// Redraws the button for the bubble's current state and permission.
+Future<void> refreshNotificationBubbleButton(WidgetRef ref) async {
+  if (!Platform.isAndroid) return;
+  var granted = false;
+  try {
+    granted = await FlutterOverlayWindow.isPermissionGranted();
+  } catch (_) {
+    // Unknown: the safe side is Stop, which always works.
+  }
+  JustAudioBackground.replaceStopWith = granted
+      ? bubbleControl(active: ref.read(lyricsBubbleProvider).active)
+      : null;
+  JustAudioBackground.refreshControls();
+}
