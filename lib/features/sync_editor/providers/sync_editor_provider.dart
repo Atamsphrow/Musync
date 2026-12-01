@@ -407,10 +407,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
     // Words that no longer spell the line are dropped with the edit: kept,
     // they would be saved against the new text and light the wrong words.
     // A change of spacing only keeps them.
-    String glued(String s) => s.replaceAll(RegExp(r'\s+'), '');
-    final stillFits =
-        line.words.isNotEmpty &&
-        glued(line.words.map((w) => w.text).join()) == glued(text);
+    final stillFits = wordsFitText(line.words, text);
     _replaceLine(
       index,
       line.copyWith(text: text, words: stillFits ? line.words : const []),

@@ -109,4 +109,24 @@ void main() {
     // Non modifiée, juste sauvée sans ses mots : elle les retrouve.
     expect(_hasWords(attached, 'six sept huit'), isTrue);
   });
+
+  test('un texte de ligne sans le chœur garde quand même ses mots', () async {
+    final withBacking = SyncedLyrics([
+      LyricLine(
+        timestamp: const Duration(seconds: 10),
+        text: 'yeah ooh',
+        words: const [
+          LyricWord(start: Duration(seconds: 10), duration: Duration(milliseconds: 200), text: 'yeah'),
+          LyricWord(start: Duration(seconds: 10, milliseconds: 200), duration: Duration(milliseconds: 200), text: 'ooh', isBackground: true),
+        ],
+      ),
+      _line(20, 'deux'),
+    ]);
+    await store.saveWords(path, withBacking);
+    final attached = await store.attachWords(
+      path,
+      _plain([_line(10, 'yeah'), _line(21, 'deux bis')]),
+    );
+    expect(attached.lines[0].words, hasLength(2));
+  });
 }

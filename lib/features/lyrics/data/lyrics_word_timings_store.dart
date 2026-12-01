@@ -299,10 +299,21 @@ final lyricsWordTimingsStoreProvider = Provider<LyricsWordTimingsStore>(
 );
 
 /// [text] without any whitespace: the key a line and its words share. Words
-/// fit a line exactly when their texts, glued, are the line's text without
-/// its spaces — the same coverage the karaoke view demands before it draws a
-/// line word by word, so a match here is a line it will render.
+/// fit a line when their texts, glued, are the line's text without its
+/// spaces — so a spacing fix (« Per co cet » → « Percocet ») keeps them,
+/// and any real change of wording does not.
 String _contentKey(String text) => text.replaceAll(RegExp(r'\s+'), '');
+
+/// The keys [words] can match a line by: all of them glued, and the lead
+/// vocal alone — a source may leave the backing vocals out of the line text.
+Set<String> wordsContentKeys(List<LyricWord> words) => {
+  _contentKey(words.map((w) => w.text).join()),
+  _contentKey(words.where((w) => !w.isBackground).map((w) => w.text).join()),
+}..remove('');
+
+/// Whether [words] still spell [text] (see [wordsContentKeys]).
+bool wordsFitText(List<LyricWord> words, String text) =>
+    words.isNotEmpty && wordsContentKeys(words).contains(_contentKey(text));
 
 /// The stored word lists of [stored] (by old line index) placed on the lines
 /// of [synced] whose text they still fit, by new line index.
@@ -319,17 +330,21 @@ Map<int, List<LyricWord>> _matchByContent(
   for (final index in indexes) {
     final words = stored[index]!;
     if (words.isEmpty) continue;
-    final key = _contentKey(words.map((w) => w.text).join());
-    if (key.isEmpty) continue;
-    (available[key] ??= []).add(words);
+    for (final key in wordsContentKeys(words)) {
+      (available[key] ??= []).add(words);
+    }
   }
+  final used = <List<LyricWord>>{};
   final matched = <int, List<LyricWord>>{};
   for (var i = 0; i < synced.lines.length; i++) {
     final line = synced.lines[i];
     if (line.timestamp == null) continue;
     final candidates = available[_contentKey(line.text)];
-    if (candidates == null || candidates.isEmpty) continue;
-    matched[i] = candidates.removeAt(0);
+    if (candidates == null) continue;
+    final pick = candidates.where((w) => !used.contains(w)).firstOrNull;
+    if (pick == null) continue;
+    used.add(pick);
+    matched[i] = pick;
   }
   return matched;
 }
