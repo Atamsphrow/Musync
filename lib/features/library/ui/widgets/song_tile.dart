@@ -35,12 +35,19 @@ class SongTile extends ConsumerWidget {
   /// [kSongTileHeight] never changes.
   final bool highlighted;
 
+  /// A short count shown before the duration — the number of listens in
+  /// « Les plus écoutés » — read out as [badgeLabel]. Null shows nothing.
+  final String? badge;
+  final String? badgeLabel;
+
   const SongTile({
     super.key,
     required this.song,
     required this.onTap,
     this.status,
     this.highlighted = false,
+    this.badge,
+    this.badgeLabel,
   });
 
   String _formatDuration(int milliseconds) {
@@ -144,6 +151,34 @@ class SongTile extends ConsumerWidget {
                     size: 18,
                     color: scheme.primary,
                     semanticLabel: 'Lecture en cours',
+                  ),
+                ],
+                if (badge != null) ...[
+                  const SizedBox(width: 10),
+                  Tooltip(
+                    message: badgeLabel ?? badge!,
+                    child: Semantics(
+                      label: badgeLabel,
+                      excludeSemantics: badgeLabel != null,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          badge!,
+                          style: textTheme.labelMedium?.copyWith(
+                            color: scheme.onSecondaryContainer,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
                 const SizedBox(width: 10),

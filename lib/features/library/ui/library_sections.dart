@@ -86,6 +86,11 @@ class _HistorySectionState extends ConsumerState<HistorySection> {
           ? recentSongsProvider
           : mostPlayedSongsProvider,
     );
+    // « Les plus écoutés » shows how many times: the order alone did not
+    // say whether the first track was played 3 times or 300.
+    final history = _order == _HistoryOrder.mostPlayed
+        ? ref.watch(listeningHistoryProvider)
+        : null;
     return Column(
       children: [
         Padding(
@@ -113,6 +118,9 @@ class _HistorySectionState extends ConsumerState<HistorySection> {
             songs,
             (list) => SongCollectionList(
               songs: list,
+              badgeFor: history == null
+                  ? null
+                  : (song) => listenCountBadge(history[song.filePath]?.count),
               empty: const CollectionEmptyState(
                 icon: Icons.history,
                 title: 'Rien pour l’instant',
@@ -153,4 +161,11 @@ Future<void> confirmClearHistory(BuildContext context, WidgetRef ref) async {
   if (confirmed == true) {
     await ref.read(listeningHistoryProvider.notifier).clear();
   }
+}
+
+/// The badge for [count] listens: « 12× », read as « 12 écoutes ». Null for
+/// no count.
+({String badge, String label})? listenCountBadge(int? count) {
+  if (count == null || count <= 0) return null;
+  return (badge: '$count×', label: '$count écoute${count > 1 ? 's' : ''}');
 }
