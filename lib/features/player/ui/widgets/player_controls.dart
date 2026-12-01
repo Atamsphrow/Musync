@@ -47,13 +47,17 @@ class PlayerControls extends ConsumerWidget {
 
     final isPlaying = ref.watch(isPlayingProvider);
 
-    // « all » gets its own icon: it used to differ from « off » by colour
-    // alone, which a colour-blind user cannot see and TalkBack never says.
+    // The plain icons, never the « _on » variants: those draw a filled
+    // square with the symbol cut out, which reads as a blank blue square.
+    // An active mode gets a tinted round background instead, so « all » still
+    // differs from « off » by shape, not by colour alone.
     final repeatIcon = switch (loopMode) {
-      LoopMode.one => Icons.repeat_one_on,
-      LoopMode.all => Icons.repeat_on,
-      LoopMode.off => Icons.repeat,
+      LoopMode.one => Icons.repeat_one,
+      LoopMode.all || LoopMode.off => Icons.repeat,
     };
+    final activeStyle = IconButton.styleFrom(
+      backgroundColor: scheme.primary.withValues(alpha: 0.16),
+    );
     final repeatTooltip = switch (loopMode) {
       LoopMode.one => 'Répétition : ce morceau',
       LoopMode.all => 'Répétition : toute la file',
@@ -70,8 +74,9 @@ class PlayerControls extends ConsumerWidget {
           // isSelected: TalkBack announces « activé / désactivé », and the
           // icon changes too — the state no longer rests on colour alone.
           isSelected: isShuffle,
+          style: isShuffle ? activeStyle : null,
           icon: Icon(Icons.shuffle, color: scheme.onSurfaceVariant),
-          selectedIcon: Icon(Icons.shuffle_on, color: scheme.primary),
+          selectedIcon: Icon(Icons.shuffle, color: scheme.primary),
           tooltip: 'Lecture aléatoire',
           onPressed: shuffleReady
               ? () => run(playerService.toggleShuffle)
@@ -126,6 +131,7 @@ class PlayerControls extends ConsumerWidget {
         ),
         IconButton(
           isSelected: loopMode != LoopMode.off,
+          style: loopMode != LoopMode.off ? activeStyle : null,
           icon: Icon(repeatIcon, color: repeatColor),
           tooltip: repeatTooltip,
           onPressed:

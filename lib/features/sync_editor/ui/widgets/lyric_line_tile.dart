@@ -133,7 +133,10 @@ class LyricLineTile extends StatelessWidget {
                   // « Modifier le texte » with the play button beside it:
                   // listening from a line is a one-tap check, an icon says
                   // enough.
-                  _EditAndPlayEntry(canPlay: line.timestamp != null),
+                  _EditAndPlayEntry(
+                    canPlay: line.timestamp != null,
+                    onPlay: () => onAction(LyricLineAction.playFromHere),
+                  ),
                   PopupMenuDivider(),
                   // One ±100 ms row: this line only. « Décaler à partir
                   // d'ici » was removed at the user's request — « Caler ici
@@ -274,10 +277,14 @@ class _TimestampChip extends StatelessWidget {
 /// it as usual.
 /// « Modifier le texte », and a ▶ beside it that plays from the line.
 class _EditAndPlayEntry extends PopupMenuEntry<LyricLineAction> {
-  const _EditAndPlayEntry({required this.canPlay});
+  const _EditAndPlayEntry({required this.canPlay, required this.onPlay});
 
   /// Only a timed line has a place to play from.
   final bool canPlay;
+
+  /// Plays from the line without closing the menu: listening, then nudging
+  /// or editing the same line, must not cost a reopening each time.
+  final VoidCallback onPlay;
 
   @override
   double get height => kMinInteractiveDimension;
@@ -328,9 +335,7 @@ class _EditAndPlayEntryState extends State<_EditAndPlayEntry> {
           IconButton(
             icon: const Icon(Icons.play_arrow),
             tooltip: 'Écouter à partir d\'ici',
-            onPressed: widget.canPlay
-                ? () => Navigator.of(context).pop(LyricLineAction.playFromHere)
-                : null,
+            onPressed: widget.canPlay ? widget.onPlay : null,
           ),
         ],
       ),

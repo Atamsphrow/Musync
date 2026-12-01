@@ -60,7 +60,8 @@ void main() {
     expect(_playButton(tester).onPressed, isNotNull);
   });
 
-  testWidgets('écouter envoie playFromHere', (tester) async {
+  testWidgets('écouter envoie playFromHere sans fermer le menu',
+      (tester) async {
     LyricLineAction? tapped;
     await tester.pumpWidget(
       _tile(
@@ -75,6 +76,8 @@ void main() {
     await tester.tap(find.byTooltip('Écouter à partir d\'ici'));
     await tester.pumpAndSettle();
     expect(tapped, LyricLineAction.playFromHere);
+    // Le menu reste ouvert : on peut réécouter, puis ajuster la ligne.
+    expect(find.text('Modifier le texte'), findsOneWidget);
   });
 
   testWidgets('décaler à partir d\'ici envoie syncFromHere', (tester) async {
