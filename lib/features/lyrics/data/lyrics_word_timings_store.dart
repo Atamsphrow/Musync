@@ -25,6 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/core/utils/unreadable_file.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// One stored entry: the words of one file's lyrics.
@@ -63,23 +64,27 @@ String lyricsWordsHash(SyncedLyrics synced) {
 ///
 /// Illisible = aucune parole mot à mot : le comportement d'avant, les
 /// lignes s'affichent sans karaoké.
-Map<String, _WordEntry> _chargerEntrees(String path) {
+///
+/// Rend aussi `unreadable` : le fichier existe mais n'est pas un store —
+/// l'appelant le met de côté (sur l'isolate principal, où vit le journal)
+/// avant que la prochaine sauvegarde ne l'écrase.
+({Map<String, _WordEntry> entries, bool unreadable}) _chargerEntrees(
+  String path,
+) {
   final loaded = <String, _WordEntry>{};
+  final file = File(path);
   try {
-    final file = File(path);
-    if (file.existsSync()) {
-      final decoded = jsonDecode(file.readAsStringSync());
-      if (decoded is Map) {
-        for (final entry in decoded.entries) {
-          final parsed = _entryFromJson(entry.value);
-          if (parsed != null) loaded['${entry.key}'] = parsed;
-        }
-      }
+    if (!file.existsSync()) return (entries: loaded, unreadable: false);
+    final decoded = jsonDecode(file.readAsStringSync());
+    if (decoded is! Map) return (entries: loaded, unreadable: true);
+    for (final entry in decoded.entries) {
+      final parsed = _entryFromJson(entry.value);
+      if (parsed != null) loaded['${entry.key}'] = parsed;
     }
+    return (entries: loaded, unreadable: false);
   } catch (_) {
-    // Voir la doc de la fonction.
+    return (entries: <String, _WordEntry>{}, unreadable: true);
   }
-  return loaded;
 }
 
 _WordEntry? _entryFromJson(Object? raw) {
@@ -150,13 +155,16 @@ class LyricsWordTimingsStore {
     final sw = Stopwatch()..start();
     Map<String, _WordEntry> loaded;
     try {
-      final path = (await _file()).path;
+      final file = await _file();
+      ({Map<String, _WordEntry> entries, bool unreadable}) result;
       try {
-        loaded = await compute(_chargerEntrees, path);
+        result = await compute(_chargerEntrees, file.path);
       } catch (_) {
         // Pas d'isolate de fond disponible : même travail, sur place.
-        loaded = _chargerEntrees(path);
+        result = _chargerEntrees(file.path);
       }
+      loaded = result.entries;
+      if (result.unreadable) await setAsideUnreadable(file, 'Paroles');
     } catch (_) {
       loaded = <String, _WordEntry>{};
     }

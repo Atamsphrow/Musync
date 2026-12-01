@@ -16,6 +16,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/core/utils/unreadable_file.dart';
 import 'package:musync/core/id3/audio_container.dart';
 import 'package:musync/core/id3/id3_tag.dart';
 import 'package:musync/core/id3/m4a_writer.dart';
@@ -159,12 +160,18 @@ class TagBackupStore {
 
   /// Newest first.
   Future<List<TagBackup>> list() async {
+    File? file;
     try {
-      final file = await _indexFile();
+      file = await _indexFile();
       if (!await file.exists()) return const [];
 
       final decoded = jsonDecode(await file.readAsString());
-      if (decoded is! List) return const [];
+      if (decoded is! List) {
+        // The next capture would write a one-entry index over it, and every
+        // older backup would become unreachable for good.
+        await setAsideUnreadable(file, 'Sauvegarde');
+        return const [];
+      }
 
       final entries = [for (final e in decoded) ?TagBackup.fromJson(e)];
       // Newest first. `sort` is not stable, and the stored name carries the
@@ -185,6 +192,7 @@ class TagBackupStore {
         error: error,
         stackTrace: stack,
       );
+      if (file != null) await setAsideUnreadable(file, 'Sauvegarde', error);
       return const [];
     }
   }
