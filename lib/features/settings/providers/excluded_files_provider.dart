@@ -49,14 +49,16 @@ class ExcludedFilesNotifier extends AsyncNotifier<List<String>> {
   Future<void> add(String path) async {
     final file = ExcludedFilesStore.normalise(path);
     if (file.isEmpty) return;
-    final current = state.valueOrNull ?? const <String>[];
+    // Waits for the stored list when it is still loading: starting from an
+    // empty list would overwrite every exclusion already saved.
+    final current = state.valueOrNull ?? await future;
     if (current.any((f) => f.toLowerCase() == file.toLowerCase())) return;
     await _commit([...current, file]..sort());
   }
 
   Future<void> remove(String path) async {
     final file = ExcludedFilesStore.normalise(path);
-    final current = state.valueOrNull ?? const <String>[];
+    final current = state.valueOrNull ?? await future;
     await _commit([
       for (final f in current)
         if (f.toLowerCase() != file.toLowerCase()) f,

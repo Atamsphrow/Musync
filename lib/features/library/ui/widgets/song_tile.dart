@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/library/ui/widgets/song_artwork.dart';
@@ -6,9 +8,10 @@ import 'package:musync/features/library/data/lyrics_status.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/providers/named_queue_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
+import 'package:musync/features/settings/providers/excluded_files_provider.dart';
 
 /// Actions of the tile's ⋯ menu.
-enum _TileMenu { playNext }
+enum _TileMenu { playNext, exclude }
 
 /// Exact height of every [SongTile]: 3 + 3 outer padding, 8 + 8 inner
 /// padding, and a 48 px content row at the default text scale (artwork and
@@ -225,6 +228,15 @@ class SongTile extends ConsumerWidget {
                         dense: true,
                       ),
                     ),
+                    PopupMenuItem(
+                      value: _TileMenu.exclude,
+                      child: ListTile(
+                        leading: Icon(Icons.block),
+                        title: Text('Exclure de la bibliothèque'),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -233,6 +245,27 @@ class SongTile extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  /// Hides this file from the library — the rest of its folder untouched —
+  /// with an « Annuler » that puts it back. Réglages › Bibliothèque lists
+  /// the excluded files too.
+  Future<void> _exclude(BuildContext context, WidgetRef ref) async {
+    // Captured before the await: the rescan removes this tile.
+    final messenger = ScaffoldMessenger.of(context);
+    final excluded = ref.read(excludedFilesProvider.notifier);
+    await excluded.add(song.filePath);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('« ${song.title} » exclu de la bibliothèque'),
+          action: SnackBarAction(
+            label: 'Annuler',
+            onPressed: () => unawaited(excluded.remove(song.filePath)),
+          ),
+        ),
+      );
   }
 
   /// F6 hook: mirrors the player's queue into the active named queue, so the
@@ -254,6 +287,8 @@ class SongTile extends ConsumerWidget {
     // otherwise go unhandled. Catch them here and tell the user.
     try {
       switch (value) {
+        case _TileMenu.exclude:
+          await _exclude(context, ref);
         case _TileMenu.playNext:
           final queued = await ref
               .read(audioPlayerServiceProvider)
