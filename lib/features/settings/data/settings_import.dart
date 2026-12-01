@@ -12,6 +12,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'dart:typed_data';
 
@@ -266,7 +267,9 @@ class SettingsImporter {
           'Fichier trop volumineux pour être un export Musync.',
         );
       }
-      decoded = jsonDecode(utf8.decode(bytes));
+      // Off the UI isolate: with the word timings the bundle reaches tens
+      // of MB, about a second of decoding on a desktop, several on a phone.
+      decoded = await Isolate.run(() => jsonDecode(utf8.decode(bytes)));
     } on FileSystemException {
       throw const ImportFormatException('Fichier illisible.');
     } on FormatException {

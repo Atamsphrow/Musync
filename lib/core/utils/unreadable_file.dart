@@ -10,7 +10,21 @@ import 'package:musync/core/utils/atomic_file.dart';
 /// the journal under [area]: the store then starts empty without its next
 /// save destroying the only copy of the user's data. [error] is what made
 /// the file unreadable, when there was one. Never throws.
+///
+/// A file that could not be *read* ([error] is a [FileSystemException]) is
+/// not corrupt as far as anyone knows — the error may pass. It stays where
+/// it is, only protected from being written over for the rest of the run.
 Future<void> setAsideUnreadable(File file, String area, [Object? error]) async {
+  if (error is FileSystemException) {
+    AtomicFile.quarantine(file);
+    DebugLog.instance.warning(
+      area,
+      'Fichier impossible à lire : laissé en place et protégé de toute '
+      'écriture jusqu’au prochain démarrage',
+      error: error,
+    );
+    return;
+  }
   try {
     final copy = await AtomicFile.setAside(file);
     if (copy == null) return;

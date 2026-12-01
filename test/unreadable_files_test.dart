@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
+import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/core/utils/unreadable_file.dart';
 import 'package:musync/features/ai_assistant/data/automation_store.dart';
 import 'package:musync/features/library/data/listening_history_store.dart';
 import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
@@ -76,5 +78,22 @@ void main() {
     final store = AutomationStore(fileLocator: () async => auto);
     expect((await store.load()).actions, isEmpty);
     expect(at('automations.json.corrupt').readAsStringSync(), 'pas du json');
+  });
+
+  test('illisible à la LECTURE : laissé en place, mais jamais réécrit',
+      () async {
+    final file = at('lu.json')..writeAsStringSync('intact');
+    await setAsideUnreadable(
+      file,
+      'Test',
+      FileSystemException('E/S', file.path),
+    );
+    expect(file.readAsStringSync(), 'intact');
+    expect(at('lu.json.corrupt').existsSync(), isFalse);
+    await expectLater(
+      AtomicFile.writeString(file, 'vide'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(file.readAsStringSync(), 'intact');
   });
 }

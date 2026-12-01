@@ -68,22 +68,37 @@ String lyricsWordsHash(SyncedLyrics synced) {
 /// Rend aussi `unreadable` : le fichier existe mais n'est pas un store —
 /// l'appelant le met de côté (sur l'isolate principal, où vit le journal)
 /// avant que la prochaine sauvegarde ne l'écrase.
-({Map<String, _WordEntry> entries, bool unreadable}) _chargerEntrees(
-  String path,
-) {
+///
+/// `readFailed` : le fichier n'a pas pu être lu (E/S), à ne pas renommer.
+({Map<String, _WordEntry> entries, bool unreadable, bool readFailed})
+_chargerEntrees(String path) {
   final loaded = <String, _WordEntry>{};
   final file = File(path);
+  final String raw;
   try {
-    if (!file.existsSync()) return (entries: loaded, unreadable: false);
-    final decoded = jsonDecode(file.readAsStringSync());
-    if (decoded is! Map) return (entries: loaded, unreadable: true);
+    if (!file.existsSync()) {
+      return (entries: loaded, unreadable: false, readFailed: false);
+    }
+    raw = file.readAsStringSync();
+  } on FileSystemException {
+    return (entries: loaded, unreadable: true, readFailed: true);
+  }
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      return (entries: loaded, unreadable: true, readFailed: false);
+    }
     for (final entry in decoded.entries) {
       final parsed = _entryFromJson(entry.value);
       if (parsed != null) loaded['${entry.key}'] = parsed;
     }
-    return (entries: loaded, unreadable: false);
+    return (entries: loaded, unreadable: false, readFailed: false);
   } catch (_) {
-    return (entries: <String, _WordEntry>{}, unreadable: true);
+    return (
+      entries: <String, _WordEntry>{},
+      unreadable: true,
+      readFailed: false,
+    );
   }
 }
 
@@ -152,11 +167,13 @@ class LyricsWordTimingsStore {
   }
 
   Future<Map<String, _WordEntry>> _loadFromDisk() async {
+    final generation = _generation;
     final sw = Stopwatch()..start();
     Map<String, _WordEntry> loaded;
     try {
       final file = await _file();
-      ({Map<String, _WordEntry> entries, bool unreadable}) result;
+      ({Map<String, _WordEntry> entries, bool unreadable, bool readFailed})
+      result;
       try {
         result = await compute(_chargerEntrees, file.path);
       } catch (_) {
@@ -164,7 +181,15 @@ class LyricsWordTimingsStore {
         result = _chargerEntrees(file.path);
       }
       loaded = result.entries;
-      if (result.unreadable) await setAsideUnreadable(file, 'Paroles');
+      if (result.unreadable) {
+        await setAsideUnreadable(
+          file,
+          'Paroles',
+          result.readFailed
+              ? FileSystemException('Lecture impossible', file.path)
+              : null,
+        );
+      }
     } catch (_) {
       loaded = <String, _WordEntry>{};
     }
@@ -173,6 +198,7 @@ class LyricsWordTimingsStore {
       'store mots : chargé en ${sw.elapsedMilliseconds}ms '
       '(${loaded.length} morceau(x), lecture + parse hors UI)',
     );
+    if (generation != _generation) return _load(); // Reloaded meanwhile.
     _loading = null;
     return _entries = loaded;
   }
@@ -271,10 +297,15 @@ class LyricsWordTimingsStore {
   /// settings import wrote the file, the old cache must neither be shown nor
   /// saved back over the imported words.
   void reload() {
+    _generation++;
     _entries = null;
     _loading = null;
     _dirty = false;
   }
+
+  /// Bumped by [reload]: a load already in flight when the import wrote the
+  /// file must not put the old words back when it lands.
+  int _generation = 0;
 
   /// The words of a file that moved: the app renamed or moved [oldPath] to
   /// [newPath]. The moved entry wins over anything [newPath] already had.

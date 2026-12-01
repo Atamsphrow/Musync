@@ -17,6 +17,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:musync/core/app_info.dart';
 import 'package:musync/core/id3/tag_backup.dart';
@@ -102,7 +103,9 @@ class SettingsExporter {
       );
       if (!await file.exists()) continue;
       try {
-        final decoded = jsonDecode(await file.readAsString());
+        final text = await file.readAsString();
+        // Off the UI isolate: the word timings alone can be tens of MB.
+        final decoded = await Isolate.run(() => jsonDecode(text));
         // The on-disk file is intentionally secret-free. A user explicitly
         // requesting a portable export can opt in to adding vault-held keys.
         if (includeSecrets &&

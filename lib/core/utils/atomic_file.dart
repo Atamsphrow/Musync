@@ -80,6 +80,12 @@ abstract final class AtomicFile {
   /// written again in this run, so their contents survive for a later look.
   static final Set<String> _quarantined = <String>{};
 
+  /// Refuses every later write to [file] in this run, leaving it where it
+  /// is: for a file that could not be *read* (an I/O error, perhaps
+  /// passing), which must not be renamed away nor overwritten with the
+  /// empty state its store fell back to.
+  static void quarantine(File file) => _quarantined.add(file.path);
+
   /// Moves [file] — present on disk but unreadable — out of the way, to
   /// `<name>.corrupt` or, when that exists already, `<name>.<time>.corrupt`,
   /// so an earlier copy is never overwritten either.
