@@ -224,9 +224,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
-  /// Glissement horizontal sur la zone pochette/paroles :
-  /// vers la droite la file d'attente en cours (suit le doigt), vers la
-  /// gauche les files d'attente. Mêmes destinations que le menu ⋮.
+  /// Glissement horizontal sur la zone pochette/paroles : vers la droite,
+  /// la file d'attente en cours (suit le doigt). Vers la gauche, plus rien :
+  /// les files d'attente enregistrées s'ouvrent depuis le menu ⋯ Plus.
   void _onHorizontalSwipe(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0;
     if (_queueDragDx > 0 || _queueController.value > 0) {
@@ -236,8 +236,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       } else {
         _closeQueue();
       }
-    } else if (velocity <= -_queueSwipeVelocity) {
-      showQueuesSheet(context);
     }
     _queueDragDx = 0;
   }
@@ -510,8 +508,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         // child fills. The inner panes keep their own gestures —
                         // a vertical scroll still scrolls, a tap still taps; only
                         // horizontal drags reach here: right pulls the queue
-                        // panel in (it follows the finger), left flings open
-                        // the queues sheet.
+                        // panel in (it follows the finger); left does nothing.
                         behavior: HitTestBehavior.opaque,
                         onHorizontalDragStart: _onQueueDragStart,
                         onHorizontalDragUpdate: _onQueueDragUpdate,
