@@ -149,6 +149,7 @@ void main() {
     expect(r.verdict, LyricsFindVerdict.integrated);
     expect(repo.embedded, 1);
     expect(r.queriedTitle, 'Titre');
+    expect(r.viaFilename, isFalse);
     expect(r.note, contains('Trouvées en cherchant « Titre » — Artiste'));
   });
 

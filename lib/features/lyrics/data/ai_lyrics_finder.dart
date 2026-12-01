@@ -387,8 +387,11 @@ class AiLyricsFinder {
       }
     }
 
-    // Le meilleur vient d'une recherche reformulée : on le dit.
-    final rewordedNote = bestQuery != null && reworded.contains(bestQuery)
+    // Le meilleur vient d'une recherche reformulée : on le dit, et ce
+    // n'est pas une trouvaille « via le nom de fichier ».
+    final fromReworded = bestQuery != null && reworded.contains(bestQuery);
+    if (fromReworded) viaFilename = false;
+    final rewordedNote = fromReworded
         ? ' Trouvées en cherchant « ${bestQuery.title} »'
               '${bestQuery.artist.isEmpty ? '' : ' — ${bestQuery.artist}'}.'
         : '';
