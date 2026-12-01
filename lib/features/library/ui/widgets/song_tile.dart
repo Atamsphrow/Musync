@@ -47,6 +47,13 @@ class SongTile extends ConsumerWidget {
   /// album when the title and artist did not match. Null shows the album.
   final String? lyricsMatch;
 
+  /// Opens or extends the library's multiple selection. Null: no long press.
+  final VoidCallback? onLongPress;
+
+  /// Null outside a selection; true/false while one is open — the artwork
+  /// then gives way to a check mark and the ⋯ menu to nothing.
+  final bool? selected;
+
   const SongTile({
     super.key,
     required this.song,
@@ -56,6 +63,8 @@ class SongTile extends ConsumerWidget {
     this.badge,
     this.badgeLabel,
     this.lyricsMatch,
+    this.onLongPress,
+    this.selected,
   });
 
   String _formatDuration(int milliseconds) {
@@ -80,7 +89,9 @@ class SongTile extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       child: Material(
-        color: highlighted
+        color: selected == true
+            ? scheme.secondaryContainer
+            : highlighted
             ? scheme.primaryContainer.withValues(alpha: 0.35)
             : scheme.surfaceContainerLow,
         // A shape replaces borderRadius when both are set; keep the rounded
@@ -92,12 +103,28 @@ class SongTile extends ConsumerWidget {
               : BorderSide.none,
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: Semantics(
+          selected: selected,
+          child: InkWell(
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
+                if (selected != null)
+                  SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Icon(
+                      selected!
+                          ? Icons.check_circle
+                          : Icons.radio_button_unchecked,
+                      size: 28,
+                      color: selected! ? scheme.primary : scheme.outline,
+                    ),
+                  )
+                else
                 ClipRRect(
                   borderRadius: BorderRadius.circular(10),
                   child: SongArtwork(
@@ -209,6 +236,7 @@ class SongTile extends ConsumerWidget {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
+                if (selected == null)
                 PopupMenuButton<_TileMenu>(
                   icon: Icon(
                     Icons.more_vert,
@@ -242,6 +270,7 @@ class SongTile extends ConsumerWidget {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

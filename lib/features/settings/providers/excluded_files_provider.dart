@@ -56,6 +56,33 @@ class ExcludedFilesNotifier extends AsyncNotifier<List<String>> {
     await _commit([...current, file]..sort());
   }
 
+  /// Adds every one of [paths] in a single save and a single rescan: one
+  /// [add] per file would rescan the library once per file.
+  Future<void> addAll(Iterable<String> paths) async {
+    final current = state.valueOrNull ?? await future;
+    final next = [...current];
+    for (final path in paths) {
+      final file = ExcludedFilesStore.normalise(path);
+      if (file.isEmpty) continue;
+      if (next.any((f) => f.toLowerCase() == file.toLowerCase())) continue;
+      next.add(file);
+    }
+    if (next.length == current.length) return;
+    await _commit(next..sort());
+  }
+
+  /// Puts every one of [paths] back, in a single save and rescan.
+  Future<void> removeAll(Iterable<String> paths) async {
+    final drop = {
+      for (final path in paths) ExcludedFilesStore.normalise(path).toLowerCase(),
+    };
+    final current = state.valueOrNull ?? await future;
+    await _commit([
+      for (final f in current)
+        if (!drop.contains(f.toLowerCase())) f,
+    ]);
+  }
+
   Future<void> remove(String path) async {
     final file = ExcludedFilesStore.normalise(path);
     final current = state.valueOrNull ?? await future;

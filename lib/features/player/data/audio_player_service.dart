@@ -1540,6 +1540,33 @@ class AudioPlayerService {
     return true;
   }
 
+  /// Adds [songs] at the end of the queue, in order, skipping those already
+  /// in it. With no queue loaded, plays them as a new queue.
+  ///
+  /// Returns how many were added. Under shuffle they land wherever the
+  /// shuffled order puts them, like any queued track.
+  Future<int> addToQueue(List<Song> songs) async {
+    final unique = <Song>[];
+    for (final song in songs) {
+      if (!unique.contains(song)) unique.add(song);
+    }
+    if (unique.isEmpty) return 0;
+    final source = _player.audioSource;
+    if (source is! ConcatenatingAudioSource || _queue.isEmpty) {
+      await playSong(unique.first, queue: unique, index: 0);
+      return unique.length;
+    }
+    final fresh = [
+      for (final song in unique)
+        if (!_queue.contains(song)) song,
+    ];
+    if (fresh.isEmpty) return 0;
+    _queue = List.unmodifiable([..._queue, ...fresh]);
+    await source.addAll([for (final song in fresh) _toSource(song)]);
+    await _reconcileCurrentIndex();
+    return fresh.length;
+  }
+
   /// Re-aligns the player's index with [_queue] after an in-place mutation.
   ///
   /// The platform usually follows moves/inserts/removals on its own, but its

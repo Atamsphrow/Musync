@@ -16,6 +16,8 @@ import 'package:musync/features/library/data/lyrics_status.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/catalogue_provider.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
+import 'package:musync/features/library/providers/library_selection_provider.dart';
+import 'package:musync/features/library/ui/library_selection_actions.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/library/ui/library_sections.dart';
 import 'package:musync/features/library/ui/play_actions.dart';
@@ -124,6 +126,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   void _selectSection(LibrarySection section) {
     if (section == _section) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    ref.read(librarySelectionProvider.notifier).clear();
     setState(() => _section = section);
   }
 
@@ -948,7 +951,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     final libraryIsEmpty =
         ref.watch(songListProvider).valueOrNull?.isEmpty ?? false;
 
+    final selecting = ref.watch(
+      librarySelectionProvider.select((s) => s.isNotEmpty),
+    );
     final showBatchButton = permissionIssue == null &&
+        !selecting &&
         _section == LibrarySection.songs &&
         !_showChat &&
         tab != LyricsStatus.synced &&
@@ -970,6 +977,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        // Back first closes a multiple selection.
+        if (ref.read(librarySelectionProvider).isNotEmpty) {
+          ref.read(librarySelectionProvider.notifier).clear();
+          return;
+        }
         // Back from another view returns to « Morceaux » before it ever
         // offers to leave the app.
         if (_section != LibrarySection.songs) {
@@ -1164,6 +1176,7 @@ class _TabSongListState extends ConsumerState<_TabSongList>
     final songsAsync = ref.watch(filteredSongsForTabProvider(widget.status));
     final query = ref.watch(librarySearchProvider).trim();
     final lyricHits = ref.watch(lyricsSearchMatchesProvider).snippets;
+    final selection = ref.watch(librarySelectionProvider);
     final foldedQuery = foldForSearch(query);
     // The verse is shown only for songs the title and artist did not find.
     String? verseFor(Song song) {
@@ -1247,15 +1260,30 @@ class _TabSongListState extends ConsumerState<_TabSongList>
                       // it has been scrolled away from its header.
                       status: status,
                       lyricsMatch: verseFor(value[index]),
-                      onTap: () => Navigator.pushNamed(
-                        context,
-                        AppRoutes.player,
-                        arguments: SongRouteArgs(
-                          song: value[index],
-                          queue: value,
-                          index: index,
-                        ),
-                      ),
+                      selected: selection.isEmpty
+                          ? null
+                          : selection.containsKey(value[index].filePath),
+                      // A long press opens the selection; while it is open,
+                      // a tap adds or removes instead of playing.
+                      onLongPress: () {
+                        HapticFeedback.selectionClick();
+                        ref
+                            .read(librarySelectionProvider.notifier)
+                            .toggle(value[index]);
+                      },
+                      onTap: selection.isNotEmpty
+                          ? () => ref
+                                .read(librarySelectionProvider.notifier)
+                                .toggle(value[index])
+                          : () => Navigator.pushNamed(
+                              context,
+                              AppRoutes.player,
+                              arguments: SongRouteArgs(
+                                song: value[index],
+                                queue: value,
+                                index: index,
+                              ),
+                            ),
                     ),
                   ),
                 ],
@@ -1336,10 +1364,31 @@ class _LibraryAppBar extends ConsumerWidget implements PreferredSizeWidget {
     // A plain AppBar, not a sliver: the header lives outside the scrollable
     // so the scrollbar spans exactly the song list — never the header above
     // it, never the mini player below.
+    final selection = ref.watch(librarySelectionProvider);
     return AppBar(
-      title: const Text('Musync'),
-      backgroundColor: scheme.surface,
-      actions: [
+      title: selection.isEmpty
+          ? const Text('Musync')
+          : Text(
+              '${selection.length} sélectionné${selection.length > 1 ? 's' : ''}',
+            ),
+      leading: selection.isEmpty
+          ? null
+          : IconButton(
+              icon: const Icon(Icons.close),
+              tooltip: 'Fermer la sélection',
+              onPressed: () =>
+                  ref.read(librarySelectionProvider.notifier).clear(),
+            ),
+      backgroundColor: selection.isEmpty
+          ? scheme.surface
+          : scheme.secondaryContainer,
+      actions: selection.isNotEmpty
+          ? [
+              LibrarySelectionActions(
+                visibleSongs: songsAsync.valueOrNull ?? const [],
+              ),
+            ]
+          : [
         // No track count here any more: each tab says it above its list,
         // with Tout lire / Aléatoire, and the tabs carry their own counts.
         // The batch search moved to the floating button, in the thumb's
