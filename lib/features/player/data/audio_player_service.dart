@@ -10,6 +10,7 @@ import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/data/artwork_bytes_cache.dart';
 import 'package:musync/features/player/data/artwork_cache.dart';
+import 'package:musync/features/player/data/idle_stop_timer.dart';
 import 'package:musync/features/player/data/last_song_store.dart';
 import 'package:musync/features/player/data/playback_state_store.dart';
 import 'package:musync/features/player/data/queue_shuffle_order.dart';
@@ -145,6 +146,17 @@ class AudioPlayerService {
   /// false when something cancelled it (pause, skip, a new track…).
   Completer<bool>? _fadeOutCompleter;
 
+  /// How long a pause lasts before the player stops and the media
+  /// notification goes away. The next play reloads the queue where it was.
+  static const Duration notificationIdleTimeout = Duration(minutes: 5);
+
+  late final IdleStopTimer _idleStop = IdleStopTimer(
+    timeout: notificationIdleTimeout,
+    onExpire: _stopForIdle,
+  );
+  StreamSubscription<PlayerState>? _idleStateSubscription;
+  StreamSubscription<PositionDiscontinuity>? _idleTouchSubscription;
+
   /// Vrai quand la lecture a été mise en pause par le début d'une
   /// interruption audio (appel) : sert à décider de la reprise auto à la fin.
   bool _wasPlayingBeforeInterruption = false;
@@ -205,6 +217,48 @@ class AudioPlayerService {
       onError: _onPlaybackError,
     );
     unawaited(_watchBecomingNoisy());
+    // Paused for [notificationIdleTimeout] without anyone touching the
+    // player: it stops, and the notification with it.
+    _idleStateSubscription = _player.playerStateStream.listen((state) {
+      _idleStop.update(
+        playing: isEffectivelyPlaying(
+          playing: state.playing,
+          processingState: state.processingState,
+        ),
+        active:
+            state.processingState != ProcessingState.idle &&
+            _player.audioSource != null,
+      );
+    });
+    // A seek or a skip — from the app or the notification — restarts it.
+    _idleTouchSubscription = _player.positionDiscontinuityStream.listen(
+      (_) => _idleStop.touch(),
+    );
+  }
+
+  /// The pause has lasted [notificationIdleTimeout]: stop the player, which
+  /// removes the media notification. The queue, its shuffled order and the
+  /// position stay: the next play reloads them where they were.
+  Future<void> _stopForIdle() async {
+    if (isPlaying) return;
+    try {
+      await checkpointPosition();
+      _persistPlaybackState();
+      _orderOf(_player.audioSource)?.keepOrderOnNextShuffle();
+      DebugLog.instance.info(
+        'Player',
+        'pause depuis ${notificationIdleTimeout.inMinutes} min : '
+        'arrêt, la notification disparaît',
+      );
+      await _player.stop();
+    } catch (error, stack) {
+      DebugLog.instance.error(
+        'Player',
+        'Arrêt après la pause prolongée impossible',
+        error: error,
+        stackTrace: stack,
+      );
+    }
   }
 
   /// Headphones unplugged (or Bluetooth dropped) mid-playback: pause at
@@ -1483,6 +1537,9 @@ class AudioPlayerService {
   /// stream callback, where nothing was waiting to catch it.
   Future<void> dispose() async {
     _cancelVolumeFade();
+    _idleStop.cancel();
+    await _idleStateSubscription?.cancel();
+    await _idleTouchSubscription?.cancel();
     await _positionSubscription?.cancel();
     _positionSubscription = null;
     await _loopWatchSubscription?.cancel();

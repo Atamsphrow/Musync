@@ -109,4 +109,15 @@ void main() {
     order.shuffle(initialIndex: 2);
     expect(order.indices.first, 2);
   });
+
+  test('rechargé après l\'arrêt de la notification : même ordre', () {
+    final order = _orderOf([3, 0, 4, 1, 2]);
+    order.keepOrderOnNextShuffle();
+    order.shuffle(initialIndex: 0);
+    expect(order.indices, [3, 0, 4, 1, 2]);
+    // Une seule fois : le mélange suivant mélange.
+    order.shuffle(initialIndex: 4);
+    expect(order.indices.first, 4);
+  });
 }
+

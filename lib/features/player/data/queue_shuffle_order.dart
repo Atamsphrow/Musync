@@ -40,6 +40,15 @@ class QueueShuffleOrder extends ShuffleOrder {
   /// Set by [startNextShuffleAt]: the child the next [shuffle] puts first.
   int? _nextShuffleStart;
 
+  /// Set by [keepOrderOnNextShuffle]: the next [shuffle] keeps the order.
+  bool _keepOrderOnce = false;
+
+  /// The next [shuffle] leaves the order as it is: just_audio reshuffles a
+  /// source each time it loads it, and a player stopped to clear the
+  /// notification reloads the same queue on the next play — which must go
+  /// on in the same shuffled run, not a new one.
+  void keepOrderOnNextShuffle() => _keepOrderOnce = true;
+
   /// The next insert lands right after [childIndex] in the shuffled order —
   /// « play next » under shuffle.
   void placeNextInsertAfter(int childIndex) {
@@ -64,6 +73,10 @@ class QueueShuffleOrder extends ShuffleOrder {
 
   @override
   void shuffle({int? initialIndex}) {
+    if (_keepOrderOnce) {
+      _keepOrderOnce = false;
+      if (indices.isNotEmpty) return;
+    }
     final start = _nextShuffleStart ?? initialIndex;
     _nextShuffleStart = null;
     // Same as DefaultShuffleOrder: random order, current item first.
@@ -135,5 +148,6 @@ class QueueShuffleOrder extends ShuffleOrder {
     _keepSlot = false;
     _freedSlot = null;
     _nextShuffleStart = null;
+    _keepOrderOnce = false;
   }
 }
