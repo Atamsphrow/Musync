@@ -2,14 +2,33 @@
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
 import 'package:musync/features/library/providers/listening_history_provider.dart';
+import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 
 /// The app renamed or moved [oldPath] to [newPath]: what is kept by path —
-/// the favourite, the listening history — follows the file. Both save
-/// their own errors to the journal; this never throws on their account.
+/// the favourite, the listening history, the word-by-word timings — follows
+/// the file. Each saves its own errors to the journal; this never throws on
+/// their account.
 Future<void> followMovedSong(Ref ref, String oldPath, String newPath) =>
     Future.wait([
       ref.read(favoritesProvider.notifier).movePath(oldPath, newPath),
       ref.read(listeningHistoryProvider.notifier).movePath(oldPath, newPath),
+      _moveWordTimings(ref, oldPath, newPath),
     ]);
+
+/// The karaoke of a renamed track used to stay on the old path: the file
+/// played line by line from then on.
+Future<void> _moveWordTimings(Ref ref, String oldPath, String newPath) async {
+  try {
+    await ref.read(lyricsWordTimingsStoreProvider).movePath(oldPath, newPath);
+  } catch (error, stack) {
+    DebugLog.instance.error(
+      'Paroles',
+      'Mots du morceau non déplacés vers $newPath',
+      error: error,
+      stackTrace: stack,
+    );
+  }
+}
