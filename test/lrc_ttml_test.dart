@@ -172,6 +172,16 @@ void main() {
           ["I'm", 'on', 'a', 'Per', 'co', 'cet,', 'yeah']);
     });
 
+    test('une source à un mot par span, sans aucun blanc, reste espacée', () {
+      final ttml =
+          '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+          '<p begin="1.000">'
+          '${span('I', 1000)}${span('am', 1100)}${span('the', 1200)}'
+          '${span('best', 1300)}'
+          '</p></div></body></tt>';
+      expect(parseTtmlLyrics(ttml)!.single.text, 'I am the best');
+    });
+
     test('un chœur collé au mot d\'avant en reste séparé', () {
       const ttml =
           '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'

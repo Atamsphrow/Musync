@@ -176,6 +176,7 @@ LyricWord? _parseWord(XmlElement span) {
 /// become « ligneooh ».
 String _collectText(XmlNode node) {
   final buffer = StringBuffer();
+  final glueSyllables = !_oneWordPerSpan(node);
   XmlElement? previousSpan;
   for (final child in node.children) {
     if (child is XmlText) {
@@ -188,7 +189,8 @@ String _collectText(XmlNode node) {
         previousSpan = null;
       } else if (child.name.local == 'span') {
         final previous = previousSpan;
-        if (previous != null && !_sameWord(previous, child)) {
+        if (previous != null &&
+            !(glueSyllables && _sameWord(previous, child))) {
           buffer.write(' ');
         }
         buffer.write(_collectText(child));
@@ -203,6 +205,30 @@ String _collectText(XmlNode node) {
       .toString()
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
+}
+
+/// Fewest timed spans for a line with no blank between any of them to read
+/// as one span per word rather than one word cut in syllables.
+const int _minSpansForWordPerSpan = 4;
+
+/// Whether [node]'s spans are whole words written back to back, with no
+/// blank anywhere between them: a source that puts one word per span and
+/// leaves the spacing to the span boundaries. Gluing those would turn the
+/// line into « Iamonthebest », so they are spaced as before. A real line in
+/// syllables always has a blank between its words somewhere.
+bool _oneWordPerSpan(XmlNode node) {
+  var timedSpans = 0;
+  for (final child in node.children) {
+    if (child is XmlText && child.value.isNotEmpty) {
+      return false;
+    }
+    if (child is XmlElement &&
+        child.name.local == 'span' &&
+        child.getAttribute('begin') != null) {
+      timedSpans++;
+    }
+  }
+  return timedSpans >= _minSpansForWordPerSpan;
 }
 
 /// Whether [next], written right after [previous] with nothing between
