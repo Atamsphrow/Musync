@@ -40,6 +40,10 @@ class SongTile extends ConsumerWidget {
   final String? badge;
   final String? badgeLabel;
 
+  /// The verse a library search found this song by, shown in place of the
+  /// album when the title and artist did not match. Null shows the album.
+  final String? lyricsMatch;
+
   const SongTile({
     super.key,
     required this.song,
@@ -48,6 +52,7 @@ class SongTile extends ConsumerWidget {
     this.highlighted = false,
     this.badge,
     this.badgeLabel,
+    this.lyricsMatch,
   });
 
   String _formatDuration(int milliseconds) {
@@ -128,14 +133,27 @@ class SongTile extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        '${song.artist} • ${song.album}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                      if (lyricsMatch case final verse?)
+                        Text(
+                          '${song.artist} • « $verse »',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          semanticsLabel:
+                              '${song.artist}, paroles : « $verse »',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: scheme.primary,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        )
+                      else
+                        Text(
+                          '${song.artist} • ${song.album}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
                     ],
                     ),
                   ),

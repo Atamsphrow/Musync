@@ -11,6 +11,7 @@ import 'package:musync/core/id3/id3_reader.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/services/media_store.dart';
 import 'package:musync/core/services/permission_service.dart';
+import 'package:musync/core/utils/text_search.dart';
 import 'package:musync/features/library/data/lyrics_status.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/catalogue_provider.dart';
@@ -1162,6 +1163,18 @@ class _TabSongListState extends ConsumerState<_TabSongList>
     super.build(context);
     final songsAsync = ref.watch(filteredSongsForTabProvider(widget.status));
     final query = ref.watch(librarySearchProvider).trim();
+    final lyricHits = ref.watch(lyricsSearchMatchesProvider).snippets;
+    final foldedQuery = foldForSearch(query);
+    // The verse is shown only for songs the title and artist did not find.
+    String? verseFor(Song song) {
+      if (lyricHits.isEmpty) return null;
+      final verse = lyricHits[song.filePath];
+      if (verse == null || songSearchKey(song).contains(foldedQuery)) {
+        return null;
+      }
+      return verse;
+    }
+
     final hasCurrentSong =
         ref.watch(currentSongProvider.select((s) => s != null));
     final status = widget.status;
@@ -1233,6 +1246,7 @@ class _TabSongListState extends ConsumerState<_TabSongList>
                       // construction; showing it keeps a row readable once
                       // it has been scrolled away from its header.
                       status: status,
+                      lyricsMatch: verseFor(value[index]),
                       onTap: () => Navigator.pushNamed(
                         context,
                         AppRoutes.player,
@@ -1491,7 +1505,7 @@ class _SearchField extends ConsumerWidget {
             ref.read(librarySearchProvider.notifier).state =
                 searchFilterFor(text),
         decoration: InputDecoration(
-          hintText: 'Titre ou artiste — ! pour commander l’IA',
+          hintText: 'Titre, artiste ou paroles — ! pour l’IA',
           prefixIcon: const Icon(Icons.search),
           suffixIcon: value.text.isEmpty
               ? null
@@ -1544,6 +1558,8 @@ class _ListHeader extends ConsumerWidget {
     final noun = query.isEmpty
         ? 'morceau${count > 1 ? 'x' : ''}'
         : 'résultat${count > 1 ? 's' : ''}';
+    final indexing =
+        query.isNotEmpty && ref.watch(lyricsSearchMatchesProvider).indexing;
     return SizedBox(
       height: kLibraryListHeaderHeight,
       child: Padding(
@@ -1552,7 +1568,11 @@ class _ListHeader extends ConsumerWidget {
           children: [
             Expanded(
               child: Text(
-                '$count $noun',
+                indexing
+                    ? '$count $noun · recherche dans les paroles…'
+                    : '$count $noun',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -1636,6 +1656,14 @@ class _EmptyTab extends ConsumerWidget {
             child: const Text('Afficher toutes les synchronisées'),
           ),
         ],
+      );
+    }
+    if (query.isNotEmpty && ref.watch(lyricsSearchMatchesProvider).indexing) {
+      return const _CenteredMessage(
+        icon: Icons.manage_search,
+        title: 'Recherche dans les paroles…',
+        message: 'La première recherche lit les paroles de toute la '
+            'bibliothèque : quelques secondes.',
       );
     }
     if (query.isNotEmpty) {

@@ -4,6 +4,7 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/utils/text_search.dart';
 import 'package:musync/features/library/data/lyrics_status.dart';
+import 'package:musync/features/library/data/lyrics_text_index.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
@@ -26,7 +27,8 @@ final lyricsStatusProvider = FutureProvider<Map<String, LyricsStatus>>((
   return result;
 });
 
-/// The live filter. Matched against title and artist, case-insensitively.
+/// The live filter. Matched against title and artist, case-insensitively,
+/// then against the lyrics (see [lyricsSearchMatchesProvider]).
 final librarySearchProvider = StateProvider<String>((ref) => '');
 
 /// Which of the three tabs is showing.
@@ -102,6 +104,62 @@ final _searchKeysProvider = Provider<Map<String, String>>((ref) {
   };
 });
 
+/// The lyrics text of every track that has some, for searching by a verse.
+final lyricsTextIndexProvider = Provider<LyricsTextIndex>(
+  (ref) => LyricsTextIndex(),
+);
+
+/// Shorter than this, a query would match a verse of almost every song:
+/// the lyrics are only searched from this many folded characters on.
+const int kLyricsSearchMinLength = 4;
+
+/// The index, refreshed whenever the statuses are (a lyric written, a file
+/// edited elsewhere): only files whose modification time moved are re-read.
+///
+/// Only ever built once someone searches: [lyricsSearchMatchesProvider]
+/// watches it past [kLyricsSearchMinLength] characters, never before.
+final lyricsSearchIndexProvider =
+    FutureProvider<Map<String, LyricsTextEntry>>((ref) async {
+      final statuses = await ref.watch(lyricsStatusProvider.future);
+      return ref.read(lyricsTextIndexProvider).refresh([
+        for (final MapEntry(:key, :value) in statuses.entries)
+          if (value != LyricsStatus.none) key,
+      ]);
+    });
+
+/// The songs whose lyrics contain the search, with the verse to show.
+class LyricsSearchMatches {
+  /// File path → the line (or the two lines) where the search was found.
+  final Map<String, String> snippets;
+
+  /// True while the index is being built: the first search after a launch
+  /// reads every file with lyrics, which takes a few seconds.
+  final bool indexing;
+
+  const LyricsSearchMatches(this.snippets, {this.indexing = false});
+
+  static const none = LyricsSearchMatches({});
+}
+
+/// The lyrics side of the library search, computed once for all three tabs
+/// rather than once per tab on every keystroke.
+final lyricsSearchMatchesProvider = Provider<LyricsSearchMatches>((ref) {
+  final query = foldLyricsForSearch(ref.watch(librarySearchProvider));
+  if (query.length < kLyricsSearchMinLength) return LyricsSearchMatches.none;
+
+  final index = ref.watch(lyricsSearchIndexProvider);
+  final entries = index.valueOrNull;
+  if (entries == null) {
+    return LyricsSearchMatches(const {}, indexing: index.isLoading);
+  }
+  final snippets = <String, String>{};
+  for (final MapEntry(:key, :value) in entries.entries) {
+    if (!value.folded.contains(query)) continue;
+    snippets[key] = lyricsSnippet(value.lines, query) ?? '';
+  }
+  return LyricsSearchMatches(snippets, indexing: index.isLoading);
+});
+
 /// How many tracks sit in each tab, for the counts on the tab labels.
 /// Null value = statuses still scanning; the UI shows "…" instead of a
 /// misleading zero.
@@ -145,6 +203,8 @@ final filteredSongsForTabProvider =
       // Watched here rather than inside the branch below, so the dependency
       // does not appear and disappear as the box is typed into and cleared.
       final keys = ref.watch(_searchKeysProvider);
+      // Watched unconditionally too; it is itself empty for short queries.
+      final lyricHits = ref.watch(lyricsSearchMatchesProvider).snippets;
       // Fallback while statuses load: the raw song list, unfiltered by tab.
       final songsAsync = ref.watch(songListProvider);
 
@@ -166,10 +226,17 @@ final filteredSongsForTabProvider =
                   if (timed.contains(song.filePath)) song,
               ];
         if (query.isEmpty) return byWords;
-        return [
-          for (final song in byWords)
-            if ((keys[song.filePath] ?? '').contains(query)) song,
-        ];
+        // Title and artist hits first, then the songs found by a verse.
+        final byName = <Song>[];
+        final byLyrics = <Song>[];
+        for (final song in byWords) {
+          if ((keys[song.filePath] ?? '').contains(query)) {
+            byName.add(song);
+          } else if (lyricHits.containsKey(song.filePath)) {
+            byLyrics.add(song);
+          }
+        }
+        return byLyrics.isEmpty ? byName : [...byName, ...byLyrics];
       }
 
       return grouped.when(
