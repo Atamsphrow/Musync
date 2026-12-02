@@ -202,6 +202,7 @@ class AudioPlayerService {
     // early (the new track's position, near zero); this keeps the stored
     // position close to where playback really is.
     _positionSubscription = _player.positionStream.listen((position) {
+      _applyTrackFade(position);
       final song = _currentSong;
       if (song == null || !_player.playing || position <= Duration.zero) {
         return;
@@ -235,7 +236,10 @@ class AudioPlayerService {
     });
     // A seek or a skip — from the app or the notification — restarts it.
     _idleTouchSubscription = _player.positionDiscontinuityStream.listen(
-      (_) => _idleStop.touch(),
+      (discontinuity) {
+        _idleStop.touch();
+        _onTrackFadeDiscontinuity(discontinuity);
+      },
     );
   }
 
@@ -738,6 +742,7 @@ class AudioPlayerService {
   /// [_cancelVolumeFade] : pause, stop, suivant/précédent, nouveau playSong.
   void _startVolumeFade(Duration duration) {
     _cancelVolumeFade();
+    _resetTrackFade();
     _fadeTargetVolume = _player.volume <= 0 ? 1.0 : _player.volume;
     final target = _fadeTargetVolume;
     unawaited(_player.setVolume(VolumeFade.startVolume * target));
@@ -821,6 +826,7 @@ class AudioPlayerService {
   /// [_endFadeQuietly]); the call then returns false. True when it paused.
   Future<bool> fadeOutAndPause(Duration duration) async {
     _cancelVolumeFade();
+    _resetTrackFade();
     if (!isPlaying) return true; // Nothing to land: already silent.
     if (duration <= Duration.zero) {
       await pause();
@@ -1052,6 +1058,100 @@ class AudioPlayerService {
       _recentSeekTargets.removeAt(0);
     }
     return _player.seek(position, index: index);
+  }
+
+  // ── Fondu entre morceaux ──
+
+  /// Durée du fondu entre morceaux (Paramètres › Bibliothèque) ; zéro :
+  /// désactivé. Un seul lecteur : la fin descend, le suivant monte, sans
+  /// superposition — le passage reste sans blanc grâce à la file préparée.
+  Duration _trackFade = Duration.zero;
+
+  /// Le gain posé par le fondu (1 : volume plein).
+  double _trackFadeGain = 1.0;
+
+  /// Vrai juste après un passage automatique au morceau suivant : son début
+  /// monte en fondu. Faux après un saut, un « suivant » ou un seek.
+  bool _fadingIn = false;
+
+  Duration get trackFade => _trackFade;
+
+  set trackFade(Duration value) {
+    _trackFade = value < Duration.zero ? Duration.zero : value;
+    if (_trackFade == Duration.zero) _resetTrackFade();
+  }
+
+  /// Pure gain of the track fade at [position], exposed for tests.
+  ///
+  /// Falls over the last [fade] of a track that is followed by another
+  /// ([fadeOut]), rises over the first [fade] after an automatic advance
+  /// ([fadeIn]); squared, like the alarm fade, because the ear hears
+  /// loudness logarithmically. A track shorter than two fades is left alone.
+  @visibleForTesting
+  static double trackFadeGain({
+    required Duration position,
+    required Duration? duration,
+    required Duration fade,
+    required bool fadeOut,
+    required bool fadeIn,
+  }) {
+    if (fade <= Duration.zero) return 1.0;
+    final fadeMs = fade.inMilliseconds;
+    var linear = 1.0;
+    if (fadeOut && duration != null && duration > fade * 2) {
+      final left = (duration - position).inMilliseconds;
+      if (left < fadeMs) linear = (left / fadeMs).clamp(0.0, 1.0);
+    }
+    if (fadeIn && position < fade) {
+      final rising = (position.inMilliseconds / fadeMs).clamp(0.0, 1.0);
+      if (rising < linear) linear = rising;
+    }
+    return linear * linear;
+  }
+
+  void _applyTrackFade(Duration position) {
+    if (_trackFade == Duration.zero) return;
+    // The alarm's fade-in and the sleep timer's fade-out own the volume
+    // while they run.
+    if (_fadeTimer != null || _fadeOutCompleter != null) return;
+    if (_fadingIn && position >= _trackFade) _fadingIn = false;
+    final loop = _player.loopMode;
+    final gain = trackFadeGain(
+      position: position,
+      duration: _player.duration,
+      fade: _trackFade,
+      fadeOut: loop != LoopMode.one && (_player.hasNext || loop == LoopMode.all),
+      fadeIn: _fadingIn,
+    );
+    _setTrackFadeGain(gain);
+  }
+
+  void _setTrackFadeGain(double gain) {
+    // Small steps are not worth a platform call; reaching 1 always is.
+    if ((gain - _trackFadeGain).abs() < 0.02 &&
+        !(gain == 1.0 && _trackFadeGain != 1.0)) {
+      return;
+    }
+    _trackFadeGain = gain;
+    unawaited(_player.setVolume(gain).catchError((Object _) {}));
+  }
+
+  void _onTrackFadeDiscontinuity(PositionDiscontinuity discontinuity) {
+    if (_trackFade == Duration.zero) return;
+    if (discontinuity.reason == PositionDiscontinuityReason.autoAdvance) {
+      // The previous track faded out: this one rises from silence.
+      _fadingIn = true;
+      _setTrackFadeGain(0.0);
+    } else {
+      // A seek or a skip: full volume at once, wherever it lands.
+      _resetTrackFade();
+    }
+  }
+
+  /// Back to full volume, no fade in progress.
+  void _resetTrackFade() {
+    _fadingIn = false;
+    if (_trackFadeGain != 1.0) _setTrackFadeGain(1.0);
   }
 
   /// A jump of ours that does not go through [_seekWithRecord] (next,

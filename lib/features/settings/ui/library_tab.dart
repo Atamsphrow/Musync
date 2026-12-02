@@ -13,6 +13,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/library/ui/cover_art_screen.dart';
+import 'package:musync/features/settings/data/playback_settings.dart';
+import 'package:musync/features/settings/providers/playback_settings_provider.dart';
 import 'package:musync/features/library/ui/tag_cleanup_screen.dart';
 
 import 'package:musync/core/utils/snackbar.dart';
@@ -34,6 +36,9 @@ class LibraryTab extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
               children: [
                 if (Platform.isIOS) const _IosImportHelp(),
+                const _SectionHeader(title: 'Lecture'),
+                const _TrackFadeSetting(),
+                const SizedBox(height: 4),
                 const _SectionHeader(title: 'Entretien'),
                 ListTile(
                   leading: const Icon(Icons.cleaning_services_outlined),
@@ -357,4 +362,45 @@ Future<String?> _askForPath(BuildContext context) async {
     ),
   );
   return result;
+}
+
+/// « Fondu entre morceaux » : de 0 (désactivé) à 12 s.
+class _TrackFadeSetting extends ConsumerWidget {
+  const _TrackFadeSetting();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final seconds = ref.watch(
+      playbackSettingsProvider.select((s) => s.trackFadeSeconds),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            leading: const Icon(Icons.graphic_eq),
+            title: const Text('Fondu entre morceaux'),
+            subtitle: Text(
+              seconds == 0
+                  ? 'Désactivé — les morceaux s’enchaînent sans blanc'
+                  : 'La fin descend et le suivant monte sur $seconds s',
+            ),
+          ),
+          Slider(
+            value: seconds.toDouble(),
+            max: PlaybackSettings.maxTrackFadeSeconds.toDouble(),
+            divisions: PlaybackSettings.maxTrackFadeSeconds,
+            label: seconds == 0 ? 'Désactivé' : '$seconds s',
+            semanticFormatterCallback: (v) =>
+                v == 0 ? 'Désactivé' : '${v.round()} secondes',
+            onChanged: (v) => ref
+                .read(playbackSettingsProvider.notifier)
+                .setTrackFade(v.round()),
+          ),
+        ],
+      ),
+    );
+  }
 }

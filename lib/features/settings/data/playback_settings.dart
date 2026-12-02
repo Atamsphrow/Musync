@@ -24,9 +24,19 @@ class PlaybackSettings {
   /// non-zero default would be a guess applied to every file.
   final int lyricsOffsetMs;
 
+  /// Fondu entre morceaux, en secondes : la fin d'un morceau descend, le
+  /// suivant monte. 0 : désactivé (par défaut).
+  final int trackFadeSeconds;
+
   const PlaybackSettings({
     this.lyricsOffsetMs = 0,
+    this.trackFadeSeconds = 0,
   });
+
+  /// Au-delà, le fondu mangerait une part sensible de chaque morceau.
+  static const int maxTrackFadeSeconds = 12;
+
+  Duration get trackFade => Duration(seconds: trackFadeSeconds);
 
   /// The bound is not arbitrary: beyond a second the lines have moved past the
   /// neighbouring ones, so a larger value could only ever be a mistake — and a
@@ -37,13 +47,16 @@ class PlaybackSettings {
 
   PlaybackSettings copyWith({
     int? lyricsOffsetMs,
+    int? trackFadeSeconds,
   }) =>
       PlaybackSettings(
         lyricsOffsetMs: lyricsOffsetMs ?? this.lyricsOffsetMs,
+        trackFadeSeconds: trackFadeSeconds ?? this.trackFadeSeconds,
       );
 
   Map<String, Object?> toJson() => {
         'lyricsOffsetMs': lyricsOffsetMs,
+        'trackFadeSeconds': trackFadeSeconds,
       };
 
   /// Clamped on the way in, not only in the UI: a hand-edited or truncated file
@@ -51,14 +64,20 @@ class PlaybackSettings {
   static PlaybackSettings fromJson(Object? raw) {
     if (raw is! Map) return const PlaybackSettings();
     final offset = raw['lyricsOffsetMs'];
+    final fade = raw['trackFadeSeconds'];
     // A JSON number: jsonDecode yields a double for `250.0`, and rejecting
     // it as "not an int" silently dropped the user's offset. Any num reads.
-    if (offset is! num) return const PlaybackSettings();
+    // Each key on its own: a missing one keeps its default, not the other's.
     // Les anciennes clés (alarmFadeIn, autoResumeAfterCall…) sont
     // ignorées : le fondu de réveil et la reprise auto sont intégrés,
     // sans réglage, depuis le 2026-10-21.
     return PlaybackSettings(
-      lyricsOffsetMs: offset.toInt().clamp(-maxOffsetMs, maxOffsetMs),
+      lyricsOffsetMs: offset is num
+          ? offset.toInt().clamp(-maxOffsetMs, maxOffsetMs)
+          : 0,
+      trackFadeSeconds: fade is num
+          ? fade.toInt().clamp(0, maxTrackFadeSeconds)
+          : 0,
     );
   }
 
@@ -66,10 +85,11 @@ class PlaybackSettings {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is PlaybackSettings &&
-          other.lyricsOffsetMs == lyricsOffsetMs;
+          other.lyricsOffsetMs == lyricsOffsetMs &&
+          other.trackFadeSeconds == trackFadeSeconds;
 
   @override
-  int get hashCode => lyricsOffsetMs.hashCode;
+  int get hashCode => Object.hash(lyricsOffsetMs, trackFadeSeconds);
 }
 
 class PlaybackSettingsStore {

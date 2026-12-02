@@ -102,7 +102,7 @@ void main() {
         'autoResumeAfterCall': false,
       });
       expect(s.lyricsOffsetMs, 10);
-      expect(s.toJson(), {'lyricsOffsetMs': 10});
+      expect(s.toJson(), {'lyricsOffsetMs': 10, 'trackFadeSeconds': 0});
     });
   });
   group('the store', () {
