@@ -12,6 +12,7 @@ import 'dart:io' show Platform;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/library/ui/cover_art_screen.dart';
 import 'package:musync/features/library/ui/tag_cleanup_screen.dart';
 
 import 'package:musync/core/utils/snackbar.dart';
@@ -45,6 +46,20 @@ class LibraryTab extends ConsumerWidget {
                     context,
                     MaterialPageRoute<void>(
                       builder: (_) => const TagCleanupScreen(),
+                    ),
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.image_search_outlined),
+                  title: const Text('Pochettes manquantes'),
+                  subtitle: const Text(
+                    'Chercher en ligne (Deezer, iTunes) la pochette des '
+                    'morceaux qui n’en ont pas — à valider avant d’intégrer',
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CoverArtScreen(),
                     ),
                   ),
                 ),
