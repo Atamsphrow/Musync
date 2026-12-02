@@ -1136,9 +1136,30 @@ class AudioPlayerService {
     unawaited(_player.setVolume(gain).catchError((Object _) {}));
   }
 
+  /// Pure fade-in decision at a track change, exposed for tests: only when
+  /// the previous track really faded out (its gain is low) — never at a
+  /// repeat-one loop, after a track too short to fade, or while the alarm
+  /// or the sleep timer owns the volume.
+  @visibleForTesting
+  static bool shouldFadeIn({
+    required bool autoAdvance,
+    required double gainBefore,
+    required bool loopOne,
+    required bool otherFadeRunning,
+  }) =>
+      autoAdvance && gainBefore < 0.5 && !loopOne && !otherFadeRunning;
+
   void _onTrackFadeDiscontinuity(PositionDiscontinuity discontinuity) {
     if (_trackFade == Duration.zero) return;
-    if (discontinuity.reason == PositionDiscontinuityReason.autoAdvance) {
+    final otherFade = _fadeTimer != null || _fadeOutCompleter != null;
+    if (otherFade) return;
+    if (shouldFadeIn(
+      autoAdvance:
+          discontinuity.reason == PositionDiscontinuityReason.autoAdvance,
+      gainBefore: _trackFadeGain,
+      loopOne: _player.loopMode == LoopMode.one,
+      otherFadeRunning: otherFade,
+    )) {
       // The previous track faded out: this one rises from silence.
       _fadingIn = true;
       _setTrackFadeGain(0.0);

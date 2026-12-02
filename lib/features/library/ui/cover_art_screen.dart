@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/id3/safe_tag_writer.dart';
 import 'package:musync/core/id3/tag_metadata.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/core/services/media_store.dart';
 import 'package:musync/core/services/shared_http_client.dart';
 import 'package:musync/features/library/data/cover_art_search.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -18,6 +19,7 @@ import 'package:musync/features/library/data/music_scanner.dart';
 import 'package:musync/features/library/data/tag_cleanup.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/library/ui/widgets/song_artwork.dart';
+import 'package:musync/features/player/data/artwork_cache.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 
 /// Vrai quand [song] a déjà une pochette.
@@ -33,8 +35,19 @@ typedef CoverWriter = Future<String?> Function(Song song, Uint8List artwork);
 /// Lectures et recherches menées en parallèle.
 const int _concurrency = 4;
 
-Future<bool> _defaultChecker(Song song) async =>
-    await ThumbnailCache.instance.entryFor(song.id).future != null;
+/// Morceaux cherchés en ligne par appui : chaque pochette pèse 100 à 300 Ko,
+/// en mémoire jusqu'à l'intégration, et en données téléchargées.
+const int kCoverBatch = 50;
+
+/// Without a cover only when both MediaStore and the file itself say so:
+/// MediaStore can miss an embedded picture, and writing over one would
+/// replace it — and « Annuler » would then remove the original too.
+Future<bool> _defaultChecker(Song song) async {
+  if (await ThumbnailCache.instance.entryFor(song.id).future != null) {
+    return true;
+  }
+  return await ArtworkCache.embeddedPictureState(song.filePath) != false;
+}
 
 Future<String?> _defaultWriter(Song song, Uint8List artwork) =>
     writeTagsSafely(
@@ -55,6 +68,7 @@ Future<String?> _defaultWriter(Song song, Uint8List artwork) =>
         comment: null,
         artwork: artwork,
       ) as TrackMetadata,
+      askEachFile: false,
     );
 
 /// Le titre et l'artiste à chercher : ceux que le nettoyage proposerait,
@@ -74,7 +88,16 @@ class CoverArtScreen extends ConsumerStatefulWidget {
   final CoverFinder? finder;
   final CoverWriter? writer;
 
-  const CoverArtScreen({super.key, this.checker, this.finder, this.writer});
+  /// Whether the phone is on Wi-Fi; remplaçable pour les tests.
+  final Future<bool> Function()? onWifi;
+
+  const CoverArtScreen({
+    super.key,
+    this.checker,
+    this.finder,
+    this.writer,
+    this.onWifi,
+  });
 
   @override
   ConsumerState<CoverArtScreen> createState() => _CoverArtScreenState();
@@ -85,6 +108,8 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
   final Set<String> _checked = {};
   int _missing = 0;
   int _searched = 0;
+  List<Song> _missingSongs = const [];
+  bool _onMobileData = false;
   int _notFound = 0;
   String? _phase;
   bool _writing = false;
@@ -92,6 +117,8 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
   late final CoverChecker _checker = widget.checker ?? _defaultChecker;
   late final CoverWriter _writer = widget.writer ?? _defaultWriter;
   late final CoverFinder _finder = widget.finder ?? _searchOnline;
+  late final Future<bool> Function() _onWifi =
+      widget.onWifi ?? MediaStore.isWifiConnected;
 
   @override
   void initState() {
@@ -143,11 +170,26 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
       }
     });
     if (!mounted) return;
+    _missingSongs = missing;
+    final wifi = await _onWifi();
+    if (!mounted) return;
     setState(() {
       _missing = missing.length;
-      _phase = missing.isEmpty ? null : 'Recherche en ligne : 0 / $_missing';
+      _phase = null;
+      _onMobileData = !wifi;
     });
-    await _pool(missing, (song) async {
+    // On Wi-Fi the first batch starts by itself; on mobile data it waits
+    // for a tap that says what it will cost.
+    if (wifi && missing.isNotEmpty) await _searchNextBatch();
+  }
+
+  /// Searches the next [kCoverBatch] songs without a cover.
+  Future<void> _searchNextBatch() async {
+    final end = (_searched + kCoverBatch).clamp(0, _missingSongs.length);
+    final batch = _missingSongs.sublist(_searched, end);
+    if (batch.isEmpty) return;
+    setState(() => _phase = 'Recherche en ligne : $_searched / $end');
+    await _pool(batch, (song) async {
       FoundCover? cover;
       try {
         cover = await _finder(song);
@@ -163,8 +205,8 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
           _found.add((song: song, cover: cover));
           _checked.add(song.filePath);
         }
-        _phase = _searched < _missing
-            ? 'Recherche en ligne : $_searched / $_missing'
+        _phase = _searched < end
+            ? 'Recherche en ligne : $_searched / $end'
             : null;
       });
     });
@@ -177,6 +219,10 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
         if (_checked.contains(f.song.filePath)) f,
     ];
     if (chosen.isEmpty) return;
+    if (widget.writer == null && !await ensureBatchWriteAccess()) {
+      messenger.showSnackBar(const SnackBar(content: Text(kBatchWriteDenied)));
+      return;
+    }
     setState(() => _writing = true);
     final done = <Song>[];
     var failed = 0;
@@ -242,6 +288,9 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
     }
   }
 
+  int _remainingInBatch() =>
+      (_missingSongs.length - _searched).clamp(0, kCoverBatch);
+
   @override
   Widget build(BuildContext context) {
     final busy = _phase != null || _writing;
@@ -249,7 +298,8 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
     final summary = _phase ??
         (_missing == 0
             ? 'Tous les morceaux ont une pochette.'
-            : '$_missing sans pochette · ${_found.length} trouvée'
+            : '$_missing sans pochette · $_searched cherchée'
+                  '${_searched > 1 ? 's' : ''} · ${_found.length} trouvée'
                   '${_found.length > 1 ? 's' : ''} · $_notFound introuvable'
                   '${_notFound > 1 ? 's' : ''}. Rien n’est écrit avant '
                   '« Intégrer ».');
@@ -286,6 +336,23 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: Text(summary, style: Theme.of(context).textTheme.bodySmall),
           ),
+          if (!busy && _searched < _missingSongs.length)
+            ListTile(
+              leading: const Icon(Icons.travel_explore),
+              title: Text(
+                _searched == 0
+                    ? 'Chercher en ligne '
+                          '(${_remainingInBatch()} morceaux)'
+                    : 'Chercher les ${_remainingInBatch()} suivants',
+              ),
+              subtitle: Text(
+                '${_missingSongs.length - _searched} restant'
+                '${_missingSongs.length - _searched > 1 ? 's' : ''} · '
+                '${_onMobileData ? 'données mobiles, ' : ''}'
+                'environ ${(_remainingInBatch() * 0.2).ceil()} Mo',
+              ),
+              onTap: _searchNextBatch,
+            ),
           for (final item in _found)
             CheckboxListTile(
               value: _checked.contains(item.song.filePath),

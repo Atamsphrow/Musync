@@ -61,6 +61,30 @@ void main() {
     });
   });
 
+  group('fondu entrant', () {
+    bool decide({
+      bool autoAdvance = true,
+      double gainBefore = 0.0,
+      bool loopOne = false,
+      bool otherFadeRunning = false,
+    }) =>
+        AudioPlayerService.shouldFadeIn(
+          autoAdvance: autoAdvance,
+          gainBefore: gainBefore,
+          loopOne: loopOne,
+          otherFadeRunning: otherFadeRunning,
+        );
+
+    test('seulement après une vraie fin en fondu', () {
+      expect(decide(), isTrue);
+      // Morceau trop court pour descendre : le suivant ne part pas du silence.
+      expect(decide(gainBefore: 1.0), isFalse);
+      expect(decide(autoAdvance: false), isFalse);
+      expect(decide(loopOne: true), isFalse);
+      expect(decide(otherFadeRunning: true), isFalse);
+    });
+  });
+
   group('réglage', () {
     test('aller-retour JSON, borné, clés indépendantes', () {
       const s = PlaybackSettings(lyricsOffsetMs: 120, trackFadeSeconds: 6);

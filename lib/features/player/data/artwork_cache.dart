@@ -116,6 +116,49 @@ class ArtworkCache {
     }
   }
 
+  /// Whether the MP3 at [filePath] carries an embedded picture, read from
+  /// the file itself: true (an APIC frame), false (no ID3 tag, or a tag
+  /// walked to its end without one), null when it cannot be told — another
+  /// container, an unsynchronised or extended-header tag, an unreadable
+  /// file. Only a false may be treated as « no cover ».
+  static Future<bool?> embeddedPictureState(String filePath) async {
+    if (!filePath.toLowerCase().endsWith('.mp3')) return null;
+    RandomAccessFile? handle;
+    try {
+      handle = await File(filePath).open();
+      final header = await handle.read(10);
+      if (header.length < 10) return null;
+      if (header[0] != 0x49 || header[1] != 0x44 || header[2] != 0x33) {
+        return false; // no ID3v2 tag at all
+      }
+      final major = header[3];
+      if (major != 3 && major != 4) return null;
+      if (header[5] & 0xC0 != 0) return null;
+      final declared = Id3Tag.readSynchsafe(header, 6);
+      var walked = 0;
+      while (walked + 10 <= declared) {
+        final frame = await handle.read(10);
+        if (frame.length < 10) return null;
+        // Padding: the frames are over, none was a picture.
+        if (frame[0] == 0) return false;
+        final id = String.fromCharCodes(frame, 0, 4);
+        if (!Id3Tag.isFrameId(id)) return null;
+        if (id == 'APIC') return true;
+        final size = major == 4
+            ? Id3Tag.readSynchsafe(frame, 4)
+            : Id3Tag.readBigEndian(frame, 4);
+        if (size < 0 || walked + 10 + size > declared) return null;
+        walked += 10 + size;
+        await handle.setPosition(await handle.position() + size);
+      }
+      return false;
+    } on FileSystemException {
+      return null;
+    } finally {
+      await handle?.close();
+    }
+  }
+
   /// The image bytes of the first APIC frame.
   ///
   /// Walks the frame headers and reads only that one body — the same trick the

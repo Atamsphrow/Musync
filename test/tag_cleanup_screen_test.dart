@@ -68,4 +68,37 @@ void main() {
     expect(writes.last,
         '1:Ed Sheeran - Perfect (Official Music Video)|');
   });
+
+  testWidgets('tags illisibles : compté en échec, rien écrit, écran libre',
+      (tester) async {
+    final writes = <String>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          songListProvider.overrideWith(
+            () => _Songs([
+              _song(1, 'Adele - Hello (Lyrics)', MusicScanner.unknownArtist),
+            ]),
+          ),
+        ],
+        child: MaterialApp(
+          home: TagCleanupScreen(
+            reader: (song) async => throw const FormatException('illisible'),
+            writer: (song, {title, artist}) async {
+              writes.add('${song.id}');
+              return null;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Corriger (1)'));
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    expect(find.text('0 morceau corrigé — 1 échec'), findsOneWidget);
+    // Plus de barre de progression : l'écran n'est pas resté occupé.
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await tester.pump(const Duration(seconds: 5)); // le message se retire
+  });
 }

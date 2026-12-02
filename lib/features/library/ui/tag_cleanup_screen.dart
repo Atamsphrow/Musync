@@ -10,6 +10,7 @@ import 'package:musync/core/id3/safe_tag_writer.dart';
 import 'package:musync/core/id3/tag_metadata.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/library/data/models/song.dart';
+import 'package:musync/features/library/data/music_scanner.dart';
 import 'package:musync/features/library/data/tag_cleanup.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
@@ -54,9 +55,19 @@ Future<String?> _defaultWriter(Song song, {String? title, String? artist}) =>
       mediaStoreId: song.id,
       filePath: song.filePath,
       metadata: _titleArtist(title, artist),
+      askEachFile: false,
     );
 
 Future<({String? title, String? artist})> _defaultReader(Song song) async {
+  // The ID3 reader knows MP3 only: for another container, the values the
+  // library shows are the file's own (MediaStore reads every format), a
+  // placeholder meaning « no tag ».
+  if (!song.filePath.toLowerCase().endsWith('.mp3')) {
+    return (
+      title: song.title,
+      artist: MusicScanner.isUnknown(song.artist) ? null : song.artist,
+    );
+  }
   final tags = await Id3Reader.readMetadata(song.filePath);
   return (title: tags.title, artist: tags.artist);
 }
@@ -232,6 +243,10 @@ class _TagCleanupScreenState extends ConsumerState<TagCleanupScreen> {
           p,
     ];
     if (chosen.isEmpty) return;
+    if (!await ensureBatchWriteAccess()) {
+      messenger.showSnackBar(const SnackBar(content: Text(kBatchWriteDenied)));
+      return;
+    }
     final undo = <({Song song, String? title, String? artist})>[];
     final done = <String>{};
     var failed = 0;
@@ -239,7 +254,18 @@ class _TagCleanupScreenState extends ConsumerState<TagCleanupScreen> {
       if (!mounted) return;
       setState(() => _progress = 'Écriture : ${i + 1} / ${chosen.length}');
       final proposal = chosen[i];
-      final before = await widget.reader(proposal.song);
+      // Never written without what it takes to undo it.
+      ({String? title, String? artist}) before;
+      try {
+        before = await widget.reader(proposal.song);
+      } on Exception catch (e) {
+        failed++;
+        DebugLog.instance.warning(
+          'Tags',
+          'Lecture impossible pour ${proposal.song.filePath} : $e',
+        );
+        continue;
+      }
       final error = await widget.writer(
         proposal.song,
         title: proposal.title,

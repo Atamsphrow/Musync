@@ -64,6 +64,7 @@ void main() {
         overrides: [songListProvider.overrideWith(() => _Songs(songs))],
         child: MaterialApp(
           home: CoverArtScreen(
+            onWifi: () async => true,
             checker: (song) async => song.id == 1,
             finder: (song) async {
               searched.add(song.id);
@@ -103,5 +104,45 @@ void main() {
     await tester.tap(find.text('Annuler'));
     await tester.pumpAndSettle();
     expect(writes.last, '2:0');
+  });
+
+  testWidgets('données mobiles : rien ne part sans un appui, par lots de 50',
+      (tester) async {
+    final songs = [for (var i = 1; i <= 60; i++) _song(i, 'T$i', 'A')];
+    final searched = <int>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [songListProvider.overrideWith(() => _Songs(songs))],
+        child: MaterialApp(
+          home: CoverArtScreen(
+            onWifi: () async => false,
+            checker: (song) async => false,
+            finder: (song) async {
+              searched.add(song.id);
+              return null;
+            },
+            writer: (song, artwork) async => null,
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(searched, isEmpty);
+    expect(find.text('Chercher en ligne (50 morceaux)'), findsOneWidget);
+    expect(find.textContaining('données mobiles'), findsOneWidget);
+
+    await tester.tap(find.text('Chercher en ligne (50 morceaux)'));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(searched, hasLength(50));
+    await tester.tap(find.text('Chercher les 10 suivants'));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(searched, hasLength(60));
+    expect(find.textContaining('suivants'), findsNothing);
   });
 }
