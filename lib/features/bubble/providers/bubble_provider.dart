@@ -220,6 +220,16 @@ class LyricsBubbleController extends Notifier<BubbleState> {
     return next;
   }
 
+  /// Whether Android lets the bubble show over other apps — asked without
+  /// opening any settings page.
+  Future<bool> permissionGranted() async {
+    try {
+      return await FlutterOverlayWindow.isPermissionGranted();
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> stop() {
     final next = _toggleQueue.then((_) => _stopNow());
     _toggleQueue = next.then((_) {}, onError: (_) {});

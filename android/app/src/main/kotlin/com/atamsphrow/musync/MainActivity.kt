@@ -303,6 +303,27 @@ class MainActivity : AudioServiceActivity() {
                     runOnUiThread { setShowOverLock(on) }
                     result.success(null)
                 }
+                // Paroles partout : l'écran éteint n'existe que sur les
+                // téléphones à affichage permanent (Always On Display,
+                // écrans AMOLED). Réglage AOSP (Pixel…) et Samsung ; null
+                // quand le téléphone ne dit rien.
+                "alwaysOnDisplay" -> {
+                    val keys = listOf(
+                        { Settings.Secure.getInt(contentResolver, "doze_always_on", -1) },
+                        { Settings.System.getInt(contentResolver, "aod_mode", -1) },
+                        { Settings.System.getInt(contentResolver, "aod_show_state", -1) },
+                    )
+                    val values = keys.map { read ->
+                        try { read() } catch (e: Exception) { -1 }
+                    }
+                    result.success(
+                        when {
+                            values.any { it == 1 } -> true
+                            values.any { it == 0 } -> false
+                            else -> null
+                        },
+                    )
+                }
                 "isLocked" -> {
                     val keyguard = getSystemService(Context.KEYGUARD_SERVICE)
                         as android.app.KeyguardManager

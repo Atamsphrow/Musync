@@ -4,17 +4,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/features/bubble/providers/notification_bubble_button.dart';
 
 void main() {
-  test('bulle masquée : « Afficher la bulle », action personnalisée', () {
+  test('inactif : « Paroles partout », action personnalisée', () {
     final control = bubbleControl(active: false);
     expect(control.action, MediaAction.custom);
     expect(control.customAction?.name, kToggleBubbleAction);
-    expect(control.label, 'Afficher la bulle');
+    expect(control.label, 'Paroles partout');
     expect(control.androidIcon, 'drawable/ic_notification_bubble');
   });
 
-  test('bulle affichée : « Masquer la bulle », icône barrée', () {
+  test('actif : « Arrêter Paroles partout », icône barrée', () {
     final control = bubbleControl(active: true);
-    expect(control.label, 'Masquer la bulle');
+    expect(control.label, 'Arrêter Paroles partout');
     expect(control.androidIcon, 'drawable/ic_notification_bubble_off');
   });
 }

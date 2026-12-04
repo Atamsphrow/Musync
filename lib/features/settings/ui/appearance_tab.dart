@@ -256,7 +256,7 @@ class _BubbleSetting extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Bulle de paroles flottante',
+          'Bulle flottante (Paroles partout)',
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 12),

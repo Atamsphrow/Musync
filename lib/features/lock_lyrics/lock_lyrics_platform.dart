@@ -47,6 +47,18 @@ class LockLyricsPlatform {
     }
   }
 
+  /// Whether the phone's always-on display is on: true, false, or null
+  /// when the phone does not say (or has none it reports).
+  static Future<bool?> alwaysOnDisplay() async {
+    try {
+      return await _channel.invokeMethod<bool>('alwaysOnDisplay');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   static Future<void> _call(String method, [Object? args]) async {
     try {
       await _channel.invokeMethod<void>(method, args);

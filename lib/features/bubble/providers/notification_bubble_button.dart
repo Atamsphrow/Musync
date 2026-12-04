@@ -13,9 +13,9 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:musync/features/bubble/providers/lyrics_everywhere.dart';
 import 'package:musync/features/lock_lyrics/lock_lyrics_screen.dart';
 import 'package:musync/core/services/debug_log.dart';
-import 'package:musync/features/bubble/providers/bubble_provider.dart';
 
 /// The custom action's name.
 const String kToggleBubbleAction = 'musync_toggle_bubble';
@@ -36,7 +36,9 @@ MediaControl bubbleControl({required bool active}) => MediaControl.custom(
   androidIcon: active
       ? 'drawable/ic_notification_bubble_off'
       : 'drawable/ic_notification_bubble',
-  label: active ? 'Masquer la bulle' : 'Afficher la bulle',
+  label: active
+      ? 'Arrêter $kLyricsEverywhereName'
+      : kLyricsEverywhereName,
   name: kToggleBubbleAction,
 );
 
@@ -56,11 +58,12 @@ void startNotificationBubbleButton(WidgetRef ref) {
     }
     if (name != kToggleBubbleAction) return;
     try {
-      final bubble = ref.read(lyricsBubbleProvider.notifier);
-      if (ref.read(lyricsBubbleProvider).active) {
-        await bubble.stop();
+      // « Paroles partout » : the same switch as the player's button. No
+      // settings page from a notification: the bubble only if allowed.
+      if (ref.read(lyricsEverywhereActiveProvider)) {
+        await stopLyricsEverywhere(ref);
       } else {
-        await bubble.start();
+        await startLyricsEverywhere(ref, askBubblePermission: false);
       }
     } catch (error, stack) {
       DebugLog.instance.error(
@@ -72,7 +75,7 @@ void startNotificationBubbleButton(WidgetRef ref) {
     }
   };
   ref.listenManual<bool>(
-    lyricsBubbleProvider.select((s) => s.active),
+    lyricsEverywhereActiveProvider,
     (_, _) => unawaited(refreshNotificationBubbleButton(ref)),
   );
   unawaited(refreshNotificationBubbleButton(ref));
@@ -88,7 +91,7 @@ Future<void> refreshNotificationBubbleButton(WidgetRef ref) async {
     // Unknown: the safe side is Stop, which always works.
   }
   JustAudioBackground.replaceStopWith = granted
-      ? bubbleControl(active: ref.read(lyricsBubbleProvider).active)
+      ? bubbleControl(active: ref.read(lyricsEverywhereActiveProvider))
       : null;
   // Bringing Musync forward from a notification is only allowed with the
   // same permission.
