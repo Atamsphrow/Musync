@@ -154,7 +154,52 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onDestroy() {
         batchReviewHandler.removeCallbacks(batchReviewRetry)
+        unregisterUnlockReceiver()
         super.onDestroy()
+    }
+
+    /// Veille paroles : fires when the user unlocks the phone.
+    private var unlockReceiver: android.content.BroadcastReceiver? = null
+
+    private fun setShowOverLock(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(on)
+            setTurnScreenOn(on)
+        } else {
+            @Suppress("DEPRECATION")
+            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (on) window.addFlags(flags) else window.clearFlags(flags)
+        }
+        // Keep-screen-on stays with ScreenAwake (counted, Dart side): the
+        // lyrics pane may hold it too.
+        if (on) registerUnlockReceiver() else unregisterUnlockReceiver()
+    }
+
+    private fun registerUnlockReceiver() {
+        if (unlockReceiver != null) return
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                screenChannel?.invokeMethod("unlocked", null)
+            }
+        }
+        unlockReceiver = receiver
+        val filter = android.content.IntentFilter(Intent.ACTION_USER_PRESENT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, filter)
+        }
+    }
+
+    private fun unregisterUnlockReceiver() {
+        val receiver = unlockReceiver ?: return
+        unlockReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (e: IllegalArgumentException) {
+            // Already gone.
+        }
     }
 
     /// Records a crash on the Android side, which Dart structurally cannot see.
@@ -245,6 +290,36 @@ class MainActivity : AudioServiceActivity() {
                             window.clearFlags(
                                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                             )
+                        }
+                    }
+                    result.success(null)
+                }
+                // Veille paroles : la page s'affiche par-dessus l'écran
+                // verrouillé (comme un réveil ou un appel), et le
+                // déverrouillage est signalé à Dart pour la fermer.
+                "setShowOverLock" -> {
+                    val on = call.argument<Boolean>("on") ?: false
+                    runOnUiThread { setShowOverLock(on) }
+                    result.success(null)
+                }
+                "isLocked" -> {
+                    val keyguard = getSystemService(Context.KEYGUARD_SERVICE)
+                        as android.app.KeyguardManager
+                    result.success(keyguard.isKeyguardLocked)
+                }
+                // Depuis la notification : ramène Musync devant, par-dessus
+                // le verrouillage s'il le faut (setShowOverLock d'abord).
+                "bringToFront" -> {
+                    runOnUiThread {
+                        try {
+                            startActivity(
+                                Intent(this, MainActivity::class.java).addFlags(
+                                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                        Intent.FLAG_ACTIVITY_NEW_TASK,
+                                ),
+                            )
+                        } catch (e: Exception) {
+                            // Lancement refusé (arrière-plan) : rien de plus.
                         }
                     }
                     result.success(null)

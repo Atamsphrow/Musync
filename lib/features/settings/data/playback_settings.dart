@@ -28,13 +28,36 @@ class PlaybackSettings {
   /// suivant monte. 0 : désactivé (par défaut).
   final int trackFadeSeconds;
 
+  /// La ligne en cours à la place de l'artiste dans la notification de
+  /// lecture (écran de verrouillage, Always On Display, voiture, montre).
+  /// Désactivé par défaut : les applis qui enregistrent les écoutes
+  /// (Last.fm…) pourraient noter la ligne au lieu de l'artiste.
+  final bool lyricsInNotification;
+
+  /// Veille paroles : luminosité du texte, 0 faible, 1 moyenne, 2 normale.
+  final int lockBrightness;
+
+  /// Veille paroles : la ligne suivante, en plus petit, sous la ligne en
+  /// cours.
+  final bool lockShowNext;
+
+  /// Veille paroles : se ferme après tant de minutes de pause (1, 5 ou 10).
+  final int lockCloseAfterPauseMinutes;
+
   const PlaybackSettings({
     this.lyricsOffsetMs = 0,
     this.trackFadeSeconds = 0,
+    this.lyricsInNotification = false,
+    this.lockBrightness = 1,
+    this.lockShowNext = true,
+    this.lockCloseAfterPauseMinutes = 5,
   });
 
   /// Au-delà, le fondu mangerait une part sensible de chaque morceau.
   static const int maxTrackFadeSeconds = 12;
+
+  /// Les choix proposés pour [lockCloseAfterPauseMinutes].
+  static const List<int> lockPauseChoices = [1, 5, 10];
 
   Duration get trackFade => Duration(seconds: trackFadeSeconds);
 
@@ -48,15 +71,29 @@ class PlaybackSettings {
   PlaybackSettings copyWith({
     int? lyricsOffsetMs,
     int? trackFadeSeconds,
+    bool? lyricsInNotification,
+    int? lockBrightness,
+    bool? lockShowNext,
+    int? lockCloseAfterPauseMinutes,
   }) =>
       PlaybackSettings(
         lyricsOffsetMs: lyricsOffsetMs ?? this.lyricsOffsetMs,
         trackFadeSeconds: trackFadeSeconds ?? this.trackFadeSeconds,
+        lyricsInNotification:
+            lyricsInNotification ?? this.lyricsInNotification,
+        lockBrightness: lockBrightness ?? this.lockBrightness,
+        lockShowNext: lockShowNext ?? this.lockShowNext,
+        lockCloseAfterPauseMinutes:
+            lockCloseAfterPauseMinutes ?? this.lockCloseAfterPauseMinutes,
       );
 
   Map<String, Object?> toJson() => {
         'lyricsOffsetMs': lyricsOffsetMs,
         'trackFadeSeconds': trackFadeSeconds,
+        'lyricsInNotification': lyricsInNotification,
+        'lockBrightness': lockBrightness,
+        'lockShowNext': lockShowNext,
+        'lockCloseAfterPauseMinutes': lockCloseAfterPauseMinutes,
       };
 
   /// Clamped on the way in, not only in the UI: a hand-edited or truncated file
@@ -65,6 +102,8 @@ class PlaybackSettings {
     if (raw is! Map) return const PlaybackSettings();
     final offset = raw['lyricsOffsetMs'];
     final fade = raw['trackFadeSeconds'];
+    final brightness = raw['lockBrightness'];
+    final pause = raw['lockCloseAfterPauseMinutes'];
     // A JSON number: jsonDecode yields a double for `250.0`, and rejecting
     // it as "not an int" silently dropped the user's offset. Any num reads.
     // Each key on its own: a missing one keeps its default, not the other's.
@@ -78,6 +117,13 @@ class PlaybackSettings {
       trackFadeSeconds: fade is num
           ? fade.toInt().clamp(0, maxTrackFadeSeconds)
           : 0,
+      lyricsInNotification: raw['lyricsInNotification'] == true,
+      lockBrightness: brightness is num ? brightness.toInt().clamp(0, 2) : 1,
+      lockShowNext: raw['lockShowNext'] != false,
+      lockCloseAfterPauseMinutes:
+          pause is num && lockPauseChoices.contains(pause.toInt())
+          ? pause.toInt()
+          : 5,
     );
   }
 
@@ -86,10 +132,21 @@ class PlaybackSettings {
       identical(this, other) ||
       other is PlaybackSettings &&
           other.lyricsOffsetMs == lyricsOffsetMs &&
-          other.trackFadeSeconds == trackFadeSeconds;
+          other.trackFadeSeconds == trackFadeSeconds &&
+          other.lyricsInNotification == lyricsInNotification &&
+          other.lockBrightness == lockBrightness &&
+          other.lockShowNext == lockShowNext &&
+          other.lockCloseAfterPauseMinutes == lockCloseAfterPauseMinutes;
 
   @override
-  int get hashCode => Object.hash(lyricsOffsetMs, trackFadeSeconds);
+  int get hashCode => Object.hash(
+    lyricsOffsetMs,
+    trackFadeSeconds,
+    lyricsInNotification,
+    lockBrightness,
+    lockShowNext,
+    lockCloseAfterPauseMinutes,
+  );
 }
 
 class PlaybackSettingsStore {

@@ -33,6 +33,7 @@ import 'package:musync/features/settings/providers/lyrics_appearance_provider.da
 import 'package:musync/features/settings/providers/backup_provider.dart';
 import 'package:musync/features/player/data/artwork_bytes_cache.dart';
 import 'package:musync/features/player/data/audio_player_service.dart';
+import 'package:musync/features/lock_lyrics/lock_lyrics_screen.dart';
 import 'package:musync/features/player/providers/named_queue_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/widgets/player_controls.dart';
@@ -1555,6 +1556,15 @@ class _PlayerActions extends ConsumerWidget {
                       title: const Text('Minuteur d’arrêt'),
                       subtitle: Text(timerSubtitle),
                       onTap: () => go(() => showSleepTimerSheet(context)),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.nightlight_outlined),
+                      title: const Text('Veille paroles'),
+                      subtitle: const Text(
+                        'Paroles en grand sur fond noir, même verrouillé — '
+                        'l’écran reste allumé',
+                      ),
+                      onTap: () => go(() => unawaited(openLockLyrics(context))),
                     ),
                     ListTile(
                       leading: const Icon(Icons.playlist_play),

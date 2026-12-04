@@ -25,6 +25,7 @@ import 'features/player/data/audio_player_service.dart';
 import 'features/player/providers/lyrics_provider.dart';
 import 'features/settings/providers/lyrics_appearance_provider.dart';
 import 'core/ui/keyboard_focus_guard.dart';
+import 'features/player/providers/notification_lyric_line.dart';
 import 'features/player/providers/player_provider.dart';
 import 'features/settings/providers/playback_settings_provider.dart';
 import 'features/ai_assistant/data/automation_runner.dart';
@@ -267,6 +268,8 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
     startHomeWidgetBridge(ref);
     // Notification : le bouton de la bulle de paroles à la place de Stop.
     startNotificationBubbleButton(ref);
+    // La ligne en cours dans la notification (Paramètres › Lecture).
+    startNotificationLyricLine(ref);
     // Fondu entre morceaux : le réglage suit le lecteur, chargé ou modifié.
     ref.listenManual(playbackSettingsProvider, (_, settings) {
       ref.read(audioPlayerServiceProvider).trackFade = settings.trackFade;

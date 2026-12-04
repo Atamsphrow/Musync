@@ -31,4 +31,4 @@
 -->
 <resources
     xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/ic_notification,@drawable/ic_notification_bubble,@drawable/ic_notification_bubble_off,@drawable/audio_service_*" />
+    tools:keep="@drawable/ic_notification,@drawable/ic_notification_bubble,@drawable/ic_notification_bubble_off,@drawable/ic_notification_lock_lyrics,@drawable/audio_service_*" />

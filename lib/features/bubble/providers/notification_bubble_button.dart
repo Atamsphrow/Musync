@@ -13,11 +13,23 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:musync/features/lock_lyrics/lock_lyrics_screen.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/bubble/providers/bubble_provider.dart';
 
 /// The custom action's name.
 const String kToggleBubbleAction = 'musync_toggle_bubble';
+
+/// The custom action that opens « Veille paroles ».
+const String kLockLyricsAction = 'musync_lock_lyrics';
+
+/// « Veille paroles » in the expanded notification.
+const MediaControl lockLyricsControl = MediaControl(
+  androidIcon: 'drawable/ic_notification_lock_lyrics',
+  label: 'Veille paroles',
+  action: MediaAction.custom,
+  customAction: CustomMediaAction(name: kLockLyricsAction),
+);
 
 /// The control for a bubble that is [active] or not.
 MediaControl bubbleControl({required bool active}) => MediaControl.custom(
@@ -38,6 +50,10 @@ MediaControl bubbleControl({required bool active}) => MediaControl.custom(
 void startNotificationBubbleButton(WidgetRef ref) {
   if (!Platform.isAndroid) return;
   JustAudioBackground.onCustomAction = (name) async {
+    if (name == kLockLyricsAction) {
+      await openLockLyricsFromNotification();
+      return;
+    }
     if (name != kToggleBubbleAction) return;
     try {
       final bubble = ref.read(lyricsBubbleProvider.notifier);
@@ -74,5 +90,9 @@ Future<void> refreshNotificationBubbleButton(WidgetRef ref) async {
   JustAudioBackground.replaceStopWith = granted
       ? bubbleControl(active: ref.read(lyricsBubbleProvider).active)
       : null;
+  // Bringing Musync forward from a notification is only allowed with the
+  // same permission.
+  JustAudioBackground.extraControls =
+      granted ? const [lockLyricsControl] : const [];
   JustAudioBackground.refreshControls();
 }

@@ -38,6 +38,8 @@ class LibraryTab extends ConsumerWidget {
                 if (Platform.isIOS) const _IosImportHelp(),
                 const _SectionHeader(title: 'Lecture'),
                 const _TrackFadeSetting(),
+                const _NotificationLineSetting(),
+                const _LockLyricsSettings(),
                 const SizedBox(height: 4),
                 const _SectionHeader(title: 'Entretien'),
                 ListTile(
@@ -398,6 +400,99 @@ class _TrackFadeSetting extends ConsumerWidget {
             onChanged: (v) => ref
                 .read(playbackSettingsProvider.notifier)
                 .setTrackFade(v.round()),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// « Ligne en cours dans la notification » : écran de verrouillage, écran
+/// éteint, voiture, montre.
+class _NotificationLineSetting extends ConsumerWidget {
+  const _NotificationLineSetting();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(playbackSettingsProvider);
+    return SwitchListTile(
+      secondary: const Icon(Icons.lock_clock_outlined),
+      title: const Text('Ligne en cours dans la notification'),
+      subtitle: const Text(
+        'La ligne synchronisée remplace l’artiste dans la notification : '
+        'l’écran de verrouillage et l’écran éteint montreront les paroles, '
+        'ligne par ligne. Sur l’écran éteint, activez Infos musique dans '
+        'les réglages du téléphone (Samsung : Always On Display). Les applis '
+        'qui enregistrent vos écoutes (Last.fm…) pourraient noter la ligne '
+        'à la place de l’artiste.',
+      ),
+      isThreeLine: true,
+      value: settings.lyricsInNotification,
+      onChanged: (on) => ref
+          .read(playbackSettingsProvider.notifier)
+          .update(settings.copyWith(lyricsInNotification: on)),
+    );
+  }
+}
+
+/// Les réglages de « Veille paroles » (lancée depuis le lecteur ou la
+/// notification).
+class _LockLyricsSettings extends ConsumerWidget {
+  const _LockLyricsSettings();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(playbackSettingsProvider);
+    final notifier = ref.read(playbackSettingsProvider.notifier);
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Veille paroles', style: textTheme.titleSmall),
+          const SizedBox(height: 2),
+          Text(
+            'Lecteur › ⋯ Plus › Veille paroles, ou le bouton de la '
+            'notification : les paroles en grand sur fond noir, par-dessus '
+            'l’écran verrouillé. L’écran reste allumé tant qu’elle est '
+            'ouverte.',
+            style: textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          Text('Luminosité du texte', style: textTheme.bodyMedium),
+          const SizedBox(height: 6),
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text('Faible')),
+              ButtonSegment(value: 1, label: Text('Moyenne')),
+              ButtonSegment(value: 2, label: Text('Normale')),
+            ],
+            selected: {settings.lockBrightness},
+            showSelectedIcon: false,
+            onSelectionChanged: (s) => notifier.update(
+              settings.copyWith(lockBrightness: s.first),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Afficher la ligne suivante'),
+            value: settings.lockShowNext,
+            onChanged: (on) =>
+                notifier.update(settings.copyWith(lockShowNext: on)),
+          ),
+          Text('Fermer après la pause', style: textTheme.bodyMedium),
+          const SizedBox(height: 6),
+          SegmentedButton<int>(
+            segments: [
+              for (final m in PlaybackSettings.lockPauseChoices)
+                ButtonSegment(value: m, label: Text('$m min')),
+            ],
+            selected: {settings.lockCloseAfterPauseMinutes},
+            showSelectedIcon: false,
+            onSelectionChanged: (s) => notifier.update(
+              settings.copyWith(lockCloseAfterPauseMinutes: s.first),
+            ),
           ),
         ],
       ),

@@ -48,8 +48,26 @@ class JustAudioBackground {
   /// [refreshControls] to redraw the notification.
   static MediaControl? replaceStopWith;
 
+  /// Musync: more app controls, after the others in the expanded view —
+  /// only alongside [replaceStopWith] (the « display over other apps »
+  /// permission, which also lets a notification bring the app forward).
+  static List<MediaControl> extraControls = const [];
+
   /// Musync: runs the custom actions of [replaceStopWith], by name.
   static Future<void> Function(String name)? onCustomAction;
+
+  /// Musync: what the notification shows in place of the artist (the
+  /// current lyric line), or null for the artist. Display only: the media
+  /// item the app holds keeps its real artist.
+  static String? get subtitleOverride => _subtitleOverride;
+  static String? _subtitleOverride;
+
+  /// Sets [subtitleOverride] and redraws the notification at once.
+  static void setSubtitleOverride(String? text) {
+    if (text == _subtitleOverride) return;
+    _subtitleOverride = text;
+    _playerAudioHandler._rebroadcastMediaItem();
+  }
 
   /// Musync: the custom action that stands for « previous » while the app's
   /// control takes its slot.
@@ -455,10 +473,24 @@ class _PlayerAudioHandler extends BaseAudioHandler
                       currentQueue[index!].copyWith(duration: track.duration);
                   queue.add(currentQueue);
                 }
-                mediaItem.add(currentMediaItem!);
+                mediaItem.add(_shown(currentMediaItem!));
               }
             }, onError: (Object e, [StackTrace? st]) {});
       });
+
+  /// Musync: [item] as the notification should show it — the lyric line in
+  /// place of the artist while [JustAudioBackground.subtitleOverride] is set.
+  MediaItem _shown(MediaItem item) {
+    final override = JustAudioBackground.subtitleOverride;
+    return override == null ? item : item.copyWith(artist: override);
+  }
+
+  /// Musync: re-sends the current item, after the override changed.
+  void _rebroadcastMediaItem() {
+    final item = currentMediaItem;
+    if (item == null) return;
+    mediaItem.add(_shown(item));
+  }
 
   Future<void> cancelStreamSubscriptions() async {
     final trackInfoSubscription = _trackInfoSubscription;
@@ -838,6 +870,7 @@ class _PlayerAudioHandler extends BaseAudioHandler
             if (_playing) MediaControl.pause else MediaControl.play,
             if (hasNext) MediaControl.skipToNext,
             if (hasPrevious) JustAudioBackground.previousAsCustom,
+            ...JustAudioBackground.extraControls,
           ];
     playbackState.add(playbackState.nvalue!.copyWith(
       controls: controls,
