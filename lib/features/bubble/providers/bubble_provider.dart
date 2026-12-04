@@ -34,6 +34,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum BubbleStart { started, permissionDenied, failed }
 
+
+/// Pure: whether the bubble may open now. Only once the current track's
+/// synced lyrics are confirmed — unknown (still loading) is not enough.
+/// A decision to close is never held back.
+bool bubbleMayOpen({required bool shouldShow, required bool? hasSyncedLyrics}) =>
+    !shouldShow || hasSyncedLyrics == true;
+
 class BubbleState {
   final bool active;
 
@@ -464,7 +471,8 @@ class LyricsBubbleController extends Notifier<BubbleState> {
   /// with nothing to say is just in the way, so a confirmed lyrics-less song
   /// hides the bubble instead of parking it on the idle note.
   void _syncOverlayVisibility() {
-    if (_hasSyncedLyrics() == false) {
+    final synced = _hasSyncedLyrics();
+    if (synced == false) {
       if (_overlayUp) {
         _overlayUp = false;
         _overlayUpSince = null;
@@ -478,6 +486,13 @@ class LyricsBubbleController extends Notifier<BubbleState> {
     final backgrounded = !ref.read(appForegroundProvider);
     final shouldShow = state.active && _playing && backgrounded;
     if (shouldShow == _overlayUp) return;
+    // Opening waits for the lyrics: at the start of a track they are still
+    // loading, and opening then closing once they turn out plain flashed
+    // the « Paroles flottantes affichées » notification for under a second.
+    // Closing never waits.
+    if (!bubbleMayOpen(shouldShow: shouldShow, hasSyncedLyrics: synced)) {
+      return;
+    }
     _overlayUp = shouldShow;
     if (!shouldShow) _overlayUpSince = null;
     // Journaled on purpose: a bubble that never comes back after a resume
