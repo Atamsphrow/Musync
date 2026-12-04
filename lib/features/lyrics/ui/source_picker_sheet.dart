@@ -14,7 +14,6 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/lyrics/data/filename_guess.dart';
 import 'package:musync/features/lyrics/data/lyrics_source_health.dart';
 import 'package:musync/features/lyrics/providers/search_provider.dart';
@@ -41,7 +40,7 @@ Future<void> showSourcePickerSheet({
   );
 }
 
-class _SourcePickerSheet extends ConsumerWidget {
+class _SourcePickerSheet extends ConsumerStatefulWidget {
   const _SourcePickerSheet({
     required this.title,
     required this.artist,
@@ -57,7 +56,23 @@ class _SourcePickerSheet extends ConsumerWidget {
   final FilenameGuess? filenameGuess;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SourcePickerSheet> createState() =>
+      _SourcePickerSheetState();
+}
+
+class _SourcePickerSheetState extends ConsumerState<_SourcePickerSheet> {
+  /// The answer of the last source asked, shown in the sheet itself: a
+  /// snackbar would land behind the sheet, on the page below, unseen.
+  String? _message;
+
+  String get title => widget.title;
+  String get artist => widget.artist;
+  String? get album => widget.album;
+  int? get durationMs => widget.durationMs;
+  FilenameGuess? get filenameGuess => widget.filenameGuess;
+
+  @override
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final repository = ref.watch(lyricsRepositoryProvider);
@@ -98,6 +113,13 @@ class _SourcePickerSheet extends ConsumerWidget {
                 color: scheme.onSurfaceVariant,
               ),
             ),
+            if (_message != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _message!,
+                style: textTheme.bodyMedium?.copyWith(color: scheme.error),
+              ),
+            ],
             const SizedBox(height: 12),
             Flexible(
               child: ListView.builder(
@@ -154,7 +176,7 @@ class _SourcePickerSheet extends ConsumerWidget {
                         : null,
                     onTap: isLoading
                         ? null
-                        : () => _askOne(context, ref, name),
+                        : () => _askOne(name),
                   );
                 },
               ),
@@ -165,12 +187,11 @@ class _SourcePickerSheet extends ConsumerWidget {
     );
   }
 
-  Future<void> _askOne(
-    BuildContext context,
-    WidgetRef ref,
-    String sourceName,
-  ) async {
-    final messenger = ScaffoldMessenger.of(context);
+  Future<void> _askOne(String sourceName) async {
+    setState(() => _message = null);
+    // Kept to put back: one source finding nothing must not empty the list
+    // the full search had found.
+    final before = ref.read(lyricsSearchResultsProvider);
     final found = await performLyricsSearch(
       ref,
       title: title,
@@ -181,21 +202,14 @@ class _SourcePickerSheet extends ConsumerWidget {
       sourceName: sourceName,
       filenameGuess: filenameGuess,
     );
-    if (!context.mounted) return;
+    if (!mounted) return;
     final error = ref.read(lyricsSearchErrorProvider);
-    if (error != null) {
-      messenger.showOnly(
-        SnackBar(content: Text(error), duration: const Duration(seconds: 6)),
-      );
-      return;
-    }
-    if (found.isEmpty) {
-      messenger.showOnly(
-        SnackBar(
-          content: Text('$sourceName n’a rien trouvé pour ce morceau.'),
-          duration: const Duration(seconds: 4),
-        ),
-      );
+    if (error != null || found.isEmpty) {
+      ref.read(lyricsSearchErrorProvider.notifier).state = null;
+      ref.read(lyricsSearchResultsProvider.notifier).state = before;
+      setState(() {
+        _message = error ?? '$sourceName n’a rien trouvé pour ce morceau.';
+      });
       return;
     }
     Navigator.pop(context);

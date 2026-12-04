@@ -512,9 +512,40 @@ class AiFilenameReader {
   static FilenameGuess _parseAnswer(String raw) {
     final decoded = _decodeObject(raw);
     return (
-      artist: '${decoded['artist'] ?? ''}'.trim(),
-      title: '${decoded['title'] ?? ''}'.trim(),
+      artist: bareGuessField('${decoded['artist'] ?? ''}'),
+      title: bareGuessField('${decoded['title'] ?? ''}'),
     );
+  }
+
+  /// The innermost bracketed group: nesting comes off one level per pass.
+  static final RegExp _bracketed = RegExp(
+    r'\s*[\(\[\{【][^\(\)\[\]\{\}【】]*[\)\]\}】]',
+  );
+  static final RegExp _featuring = RegExp(
+    r'\s+(?:feat\.?|ft\.?|featuring)\s.*$',
+    caseSensitive: false,
+  );
+
+  /// Ce que « Deviner Artiste/Titre » promet : l'artiste principal et le
+  /// vrai titre, sans parenthèses ni crochets (et ce qu'ils contiennent),
+  /// sans « feat. … », sans soulignés — même quand le modèle désobéit.
+  /// Un champ réduit à rien reste vide.
+  static String bareGuessField(String value) {
+    var text = value.replaceAll('_', ' ');
+    // Repeated: a bracket can hide inside another (« (Remix [Live]) »).
+    for (var i = 0; i < 3; i++) {
+      final next = text.replaceAll(_bracketed, '');
+      if (next == text) break;
+      text = next;
+    }
+    text = text.replaceFirst(_featuring, '');
+    // An unclosed bracket and what follows it: never part of a real title.
+    text = text.replaceFirst(RegExp(r'\s*[\(\[\{【].*$'), '');
+    text = text.replaceAll(RegExp(r'[\)\]\}】]'), '');
+    return text
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'^[\s\-–—:|]+|[\s\-–—:|]+$'), '')
+        .trim();
   }
 
   /// The first balanced JSON object in [raw], decoded.

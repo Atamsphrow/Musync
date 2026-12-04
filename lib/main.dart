@@ -24,6 +24,7 @@ import 'features/bubble/ui/lyrics_bubble.dart';
 import 'features/player/data/audio_player_service.dart';
 import 'features/player/providers/lyrics_provider.dart';
 import 'features/settings/providers/lyrics_appearance_provider.dart';
+import 'core/ui/keyboard_focus_guard.dart';
 import 'features/player/providers/player_provider.dart';
 import 'features/settings/providers/playback_settings_provider.dart';
 import 'features/ai_assistant/data/automation_runner.dart';
@@ -387,6 +388,9 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
             navigatorObservers: [appRouteObserver],
             scaffoldMessengerKey: appMessengerKey,
             navigatorKey: appNavigatorKey,
+            // No field keeps its focus once the keyboard is gone.
+            builder: (context, child) =>
+                KeyboardFocusGuard(child: child ?? const SizedBox.shrink()),
           ),
         );
       },

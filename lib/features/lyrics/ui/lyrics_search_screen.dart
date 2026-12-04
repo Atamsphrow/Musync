@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/lyrics/data/providers/lyrics_provider_interface.dart';
 import 'package:musync/features/settings/providers/ai_settings_provider.dart';
+import 'package:musync/features/lyrics/data/ai_filename_reader.dart';
 import 'package:musync/features/lyrics/data/filename_guess.dart';
+import 'package:musync/features/lyrics/data/lyrics_confidence.dart';
 import 'package:musync/features/lyrics/data/search_prefill.dart';
 import 'package:musync/features/lyrics/data/search_variants.dart';
 import 'package:musync/features/lyrics/providers/search_provider.dart';
@@ -35,6 +37,43 @@ bool shouldAutoRetryWithGuess({
 }) {
   if (cancelled || loading || hasError || fieldsChanged) return false;
   return !hasResults || !hasSyncedResult;
+}
+
+/// Recherches lancées seules à l'ouverture, au plus : la première, puis une
+/// autre version de la requête si rien de synchronisé n'est venu.
+const int kAutoSearchAttempts = 2;
+
+extension on String {
+  /// [fallback] when this is empty.
+  String ifEmpty(String fallback) => isEmpty ? fallback : this;
+}
+
+/// L'ordre d'affichage des résultats : mot à mot, puis synchronisés, puis
+/// texte seul — et le texte seul n'apparaît que sans aucun synchronisé.
+/// Dans chaque groupe, l'ordre de confiance est gardé. Les résultats sous
+/// le seuil de proposition (des morceaux probablement autres) passent
+/// après les plausibles, dans le même ordre de groupes.
+List<LyricsSearchResult> lyricsDisplayOrder(List<LyricsSearchResult> results) {
+  final anySynced = results.any((r) => r.hasSyncedLyrics);
+  int tier(LyricsSearchResult r) => r.hasWordTimings && r.hasSyncedLyrics
+      ? 0
+      : r.hasSyncedLyrics
+      ? 1
+      : 2;
+  final kept = [
+    for (final (index, r) in results.indexed)
+      if (!anySynced || r.hasSyncedLyrics) (index: index, result: r),
+  ];
+  kept.sort((a, b) {
+    final aPlausible =
+        a.result.confidence >= LyricsConfidence.proposeConfidence ? 0 : 1;
+    final bPlausible =
+        b.result.confidence >= LyricsConfidence.proposeConfidence ? 0 : 1;
+    if (aPlausible != bPlausible) return aPlausible - bPlausible;
+    final byTier = tier(a.result) - tier(b.result);
+    return byTier != 0 ? byTier : a.index - b.index;
+  });
+  return [for (final k in kept) k.result];
 }
 
 /// Online lyrics lookup (plan §3.4).
@@ -71,17 +110,13 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
     text: widget.initialArtist ?? widget.song.artist,
   );
 
-  /// Valeurs de départ des champs (tags du fichier) : la vérification
-  /// avant recherche ne remplace un champ que s'il n'a pas été retouché
-  /// à la main — une correction tapée par l'utilisateur prime sur le deviné.
-  late final String _initialTitle =
-      widget.initialTitle ?? widget.song.title;
-  late final String _initialArtist =
-      widget.initialArtist ?? widget.song.artist;
-
   /// True while a model is being asked. It can take a few seconds, and a
   /// button that looks idle invites a second press.
   bool _guessing = false;
+
+  /// What the automatic part is doing or has concluded, under the fields;
+  /// null once the user takes over.
+  String? _autoNote;
 
   /// The last full guess (heuristic, completed by the model when one
   /// answered), and which model gave it. The file does not change while the
@@ -121,7 +156,7 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _search());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openFlow());
   }
 
   @override
@@ -228,22 +263,21 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
     return null;
   }
 
-  /// Rewrites the two fields from what the file is called.
-  ///
-  /// For the common case where the tags are wrong — a library built from
-  /// downloads is full of tracks whose artist is "Unknown" and whose title is
-  /// the whole file name, decoration and all — while the name itself says
-  /// perfectly clearly who and what.
-  ///
-  /// Only the fields are touched. Nothing reaches the file until the user picks
-  /// a result, so a wrong guess costs one correction, not a bad tag.
-  ///
-  /// When the guess changes a field, the search runs again at once with it:
-  /// pressing Deviner then Rechercher was always the next step. A guess the
-  /// fields already hold says so instead of searching the same thing again.
+  /// The guess, as « Deviner Artiste/Titre » promises it: the main artist
+  /// and the bare title, no brackets — the heuristic's half included.
+  FilenameGuess _bare(FilenameGuess guess) => (
+    artist: AiFilenameReader.bareGuessField(guess.artist),
+    title: AiFilenameReader.bareGuessField(guess.title),
+  );
+
+  /// « Deviner Artiste/Titre » : the fields take the guess, then one search
+  /// with them — no automatic retry after it, the user is steering now.
+  /// A guess the fields already hold says so instead of searching again.
   Future<void> _fillFromFilename() async {
-    final guess = await _guessFromFilename();
-    if (guess == null || !mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final raw = await _guessFromFilename();
+    if (raw == null || !mounted) return;
+    final guess = _bare(raw);
     final title = guess.title.isNotEmpty ? guess.title : _titleController.text;
     final artist =
         guess.artist.isNotEmpty ? guess.artist : _artistController.text;
@@ -258,7 +292,8 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
           !changed
               ? '${source}les champs disent déjà ce que dit le nom du fichier.'
               : guess.artist.isEmpty
-              ? '${source}titre deviné, pas d’artiste dans le nom.'
+              ? '${source}titre deviné, pas d’artiste dans le nom — '
+                    'ajoutez-le si vous le connaissez.'
               : '$source${guess.artist} — ${guess.title}',
         ),
       ),
@@ -268,7 +303,7 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
       _titleController.text = title;
       _artistController.text = artist;
     });
-    await _search(explicit: true, prefill: false);
+    await _manualSearch();
   }
 
   /// Interrompt la recherche en cours (le × dans le cercle de chargement).
@@ -277,76 +312,199 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
     cancelLyricsSearch(ref);
   }
 
-  /// Lance la recherche des champs courants. Le Future rendu se termine
-  /// quand la recherche — et son éventuel 2e essai automatique — est finie.
+  /// Ce que la page fait seule, une fois, à l'ouverture :
   ///
-  /// [prefill] : remplace un champ encore à sa valeur d'origine quand ce
-  /// n'est pas vraiment un nom — inconnu, nom de fichier brut, décoration
-  /// de téléchargement — par ce que dit le nom du fichier, ou par le tag
-  /// nettoyé (voir [prefillTitle]). Coupé pour les variantes de la cascade,
-  /// dont les champs sont déjà ce qu'on veut chercher.
+  /// 1. Deviner Artiste/Titre remplit les champs (l'IA quand un modèle est
+  ///    configuré ; sinon l'analyse du nom, qui ne remplace qu'un champ qui
+  ///    n'est pas vraiment un nom). Pas quand la page arrive avec sa propre
+  ///    requête (vérificateur, assistant).
+  /// 2. Recherche avec les champs.
+  /// 3. Rien de synchronisé : UN essai automatique de plus
+  ///    ([kAutoSearchAttempts] en tout), avec l'autre version de la requête
+  ///    (les tags nettoyés, ou une variante) — sans toucher aux champs, une
+  ///    ligne dit ce qui est cherché.
   ///
-  /// [maxWait] : plafond d'attente de cette recherche (voir
-  /// [performLyricsSearch]). Null pour la 1re recherche.
-  Future<void> _search({
-    bool autoRetry = true,
-    bool explicit = false,
-    bool prefill = true,
-    Duration? maxWait,
-  }) {
-    if (autoRetry) _cascadeEpoch++;
-    final epoch = _cascadeEpoch;
-    // Assurer l'artiste et le titre AVANT de chercher, sans gâcher de bons
-    // tags : un champ n'est remplacé que s'il n'est pas vraiment un nom
-    // (artiste « Unknown », titre = nom du fichier entier, « (Lyrics) »…).
-    // Remplacer systématiquement par le nom du fichier transformait un
-    // « Bohemian Rhapsody » propre en « Bohemian Rhapsody (Remastered
-    // 2011) », que les sources exactes ne trouvent pas. L'heuristique locale
-    // suffit ici — instantanée, sans réseau — et le deviné complet
-    // (heuristique puis IA) reste sur le bouton Deviner et sur le 2e essai
-    // automatique. Seuls les champs encore à leur valeur d'origine sont
-    // concernés : une correction tapée à la main n'est jamais écrasée.
-    if (prefill) {
-      final filenameGuess = FilenameParser.parse(widget.song.filePath);
-      var changed = false;
-      if (_titleController.text == _initialTitle) {
-        final next = prefillTitle(
-          _titleController.text,
-          filePath: widget.song.filePath,
-          guess: filenameGuess,
-        );
-        if (next != _titleController.text) {
-          _titleController.text = next;
-          changed = true;
-        }
-      }
-      if (_artistController.text == _initialArtist) {
-        final next = prefillArtist(
-          _artistController.text,
-          guess: filenameGuess,
-        );
-        if (next != _artistController.text) {
-          _artistController.text = next;
-          changed = true;
-        }
-      }
-      if (changed) setState(() {});
+  /// Ensuite tout est manuel : Rechercher (ou la touche du clavier) cherche
+  /// exactement les champs, Deviner les remplit puis cherche une fois.
+  /// Toucher un champ, Rechercher ou Deviner arrête l'automatique.
+  Future<void> _openFlow() async {
+    final epoch = ++_cascadeEpoch;
+    final tagsTitle = _titleController.text;
+    final tagsArtist = _artistController.text;
+    final ownQuery = widget.initialTitle != null || widget.initialArtist != null;
+    if (!ownQuery) await _applyGuessToFields();
+    if (!mounted || epoch != _cascadeEpoch) return;
+
+    final firstTitle = _titleController.text;
+    final firstArtist = _artistController.text;
+    await _runSearch(firstTitle, firstArtist);
+    if (!_mayTryAgain(epoch, firstTitle, firstArtist)) return;
+
+    final alternate = _alternateQuery(
+      firstTitle: firstTitle,
+      firstArtist: firstArtist,
+      tagsTitle: tagsTitle,
+      tagsArtist: tagsArtist,
+    );
+    if (alternate == null) {
+      _giveUpNote();
+      return;
     }
-    final title = _titleController.text;
-    final artist = _artistController.text;
-    return performLyricsSearch(
-      ref,
-      title: title,
-      artist: artist,
-      album: widget.song.album,
-      durationMs: widget.song.duration,
-      explicit: explicit,
-      maxWait: maxWait,
-      filenameGuess: _rankingGuess,
-    ).then((_) async {
-      if (mounted && autoRetry) await _autoRetryWithGuess(title, artist, epoch);
+    final partial = ref.read(lyricsSearchResultsProvider);
+    setState(() {
+      _autoNote =
+          'Essai automatique $kAutoSearchAttempts/$kAutoSearchAttempts : '
+          '« ${alternate.title} »'
+          '${alternate.artist.isEmpty ? '' : ' — ${alternate.artist}'}';
+    });
+    await _runSearch(
+      alternate.title,
+      alternate.artist,
+      maxWait: _variantMaxWait,
+    );
+    if (!mounted || epoch != _cascadeEpoch) return;
+    final found = ref.read(lyricsSearchResultsProvider);
+    // The second try found nothing at all: the first one's plain hits are
+    // still better than an empty page.
+    if (found.isEmpty &&
+        partial.isNotEmpty &&
+        !ref.read(lyricsSearchLoadingProvider) &&
+        ref.read(lyricsSearchErrorProvider) == null) {
+      ref.read(lyricsSearchResultsProvider.notifier).state = partial;
+    }
+    if (found.any((r) => r.hasSyncedLyrics)) {
+      setState(() {
+        _autoNote =
+            'Trouvé en cherchant « ${alternate.title} »'
+            '${alternate.artist.isEmpty ? '' : ' — ${alternate.artist}'}.';
+      });
+    } else {
+      _giveUpNote();
+    }
+  }
+
+  /// Après les essais automatiques : la suite est entre les mains de
+  /// l'utilisateur, et la page le dit.
+  void _giveUpNote() {
+    if (!mounted) return;
+    setState(() {
+      _autoNote =
+          'Rien de synchronisé après $kAutoSearchAttempts essais '
+          'automatiques. Corrigez le titre ou l’artiste, puis Rechercher.';
     });
   }
+
+  /// Deviner Artiste/Titre, appliqué aux champs pour l'ouverture.
+  Future<void> _applyGuessToFields() async {
+    final raw = await _guessFromFilename(silent: true);
+    if (!mounted) return;
+    final answeredByModel = _guessedBy != null;
+    if (raw != null && answeredByModel) {
+      final guess = _bare(raw);
+      if (guess.title.isNotEmpty) _titleController.text = guess.title;
+      if (guess.artist.isNotEmpty) _artistController.text = guess.artist;
+    } else {
+      // No model: the heuristic replaces only what is not really a name —
+      // an unknown artist, the whole file name as title, a downloader's
+      // decoration. « Bohemian Rhapsody » by Queen stays as it is.
+      final heuristic = FilenameParser.parse(widget.song.filePath);
+      _titleController.text = AiFilenameReader.bareGuessField(
+        prefillTitle(
+          _titleController.text,
+          filePath: widget.song.filePath,
+          guess: heuristic,
+        ),
+      ).ifEmpty(_titleController.text);
+      _artistController.text = AiFilenameReader.bareGuessField(
+        prefillArtist(_artistController.text, guess: heuristic),
+      ).ifEmpty(_artistController.text);
+    }
+    setState(() {});
+  }
+
+  /// Whether the second automatic try may run: nothing synced came back,
+  /// and nobody touched the fields, cancelled, or searched since.
+  bool _mayTryAgain(int epoch, String title, String artist) {
+    if (!mounted || epoch != _cascadeEpoch) return false;
+    final results = ref.read(lyricsSearchResultsProvider);
+    return shouldAutoRetryWithGuess(
+      cancelled: ref.read(lyricsSearchCancelledProvider),
+      loading: ref.read(lyricsSearchLoadingProvider),
+      hasError: ref.read(lyricsSearchErrorProvider) != null,
+      hasResults: results.isNotEmpty,
+      hasSyncedResult: results.any((r) => r.hasSyncedLyrics),
+      fieldsChanged:
+          _titleController.text != title || _artistController.text != artist,
+    );
+  }
+
+  /// The other way to ask: the tags, cleaned, when the guess changed them;
+  /// else the first variant (see [buildSearchVariants]) that differs.
+  ({String title, String artist})? _alternateQuery({
+    required String firstTitle,
+    required String firstArtist,
+    required String tagsTitle,
+    required String tagsArtist,
+  }) {
+    String fold(String v) => v.trim().toLowerCase();
+    bool same(String t, String a) =>
+        fold(t) == fold(firstTitle) && fold(a) == fold(firstArtist);
+
+    final heuristic = FilenameParser.parse(widget.song.filePath);
+    final cleanTitle = AiFilenameReader.bareGuessField(
+      prefillTitle(tagsTitle, filePath: widget.song.filePath, guess: heuristic),
+    );
+    final cleanArtist = AiFilenameReader.bareGuessField(
+      prefillArtist(tagsArtist, guess: heuristic),
+    );
+    if (cleanTitle.isNotEmpty && !same(cleanTitle, cleanArtist)) {
+      return (title: cleanTitle, artist: cleanArtist);
+    }
+    final guess = _guessed ?? heuristic;
+    for (final variant in buildSearchVariants(
+      usedTitle: firstTitle,
+      usedArtist: firstArtist,
+      guessTitle: guess.title,
+      guessArtist: guess.artist,
+      mayBeReversed: _guessedBy == null,
+    )) {
+      if (variant.title.trim().isEmpty) continue;
+      if (!same(variant.title, variant.artist)) {
+        return (title: variant.title, artist: variant.artist);
+      }
+    }
+    return null;
+  }
+
+  /// Rechercher, la touche Rechercher du clavier, Réessayer : exactement
+  /// les champs, une fois, sans rien d'automatique derrière.
+  Future<void> _manualSearch() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _cascadeEpoch++;
+    setState(() => _autoNote = null);
+    return _runSearch(
+      _titleController.text,
+      _artistController.text,
+      explicit: true,
+    );
+  }
+
+  Future<void> _runSearch(
+    String title,
+    String artist, {
+    bool explicit = false,
+    Duration? maxWait,
+  }) =>
+      performLyricsSearch(
+        ref,
+        title: title,
+        artist: artist,
+        album: widget.song.album,
+        durationMs: widget.song.duration,
+        explicit: explicit,
+        maxWait: maxWait,
+        filenameGuess: _rankingGuess,
+      );
 
   /// Opens the "try another source" sheet for the current query.
   void _openSourcePicker() {
@@ -360,117 +518,9 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
     );
   }
 
-  /// 2e essai automatique : quand la recherche ne donne rien — ou ne donne
-  /// aucune parole synchronisée, typiquement un fournisseur flou qui trouve
-  /// du texte brut pendant que les fournisseurs exacts restent vides —,
-  /// Deviner Artiste/Titre (heuristique puis IA) est appliqué tout seul,
-  /// puis une cascade de variantes est essayée (voir [buildSearchVariants]) :
-  /// complet, nettoyé, titre seul. Elle s'arrête dès qu'une variante donne
-  /// des paroles synchronisées. Jamais deux fois la même requête.
-  ///
-  /// Chaque variante est plafonnée à [_variantMaxWait]. Les résultats
-  /// partiels de la 1re recherche ne sont pas perdus : si aucune variante
-  /// ne trouve rien, ils reviennent à l'écran (à défaut, ceux de la
-  /// première variante qui en a donné).
-  ///
-  /// [epoch] : valeur de [_cascadeEpoch] au départ ; la cascade s'arrête
-  /// si une autre recherche a été lancée depuis.
-  Future<void> _autoRetryWithGuess(
-    String usedTitle,
-    String usedArtist,
-    int epoch,
-  ) async {
-    // Ce que les champs doivent contenir si personne n'y a touché : la
-    // requête de la 1re recherche, puis celle de chaque variante lancée.
-    var expectedTitle = usedTitle;
-    var expectedArtist = usedArtist;
-
-    // Les gardes, réévaluées telles quelles après chaque attente :
-    // annulée par le × (il ne doit pas relancer une recherche derrière),
-    // recherche relancée entre-temps, erreur, champs corrigés à la main.
-    bool allowed() {
-      if (!mounted || epoch != _cascadeEpoch) return false;
-      final results = ref.read(lyricsSearchResultsProvider);
-      return shouldAutoRetryWithGuess(
-        cancelled: ref.read(lyricsSearchCancelledProvider),
-        loading: ref.read(lyricsSearchLoadingProvider),
-        hasError: ref.read(lyricsSearchErrorProvider) != null,
-        hasResults: results.isNotEmpty,
-        hasSyncedResult: results.any((r) => r.hasSyncedLyrics),
-        fieldsChanged:
-            _titleController.text != expectedTitle ||
-            _artistController.text != expectedArtist,
-      );
-    }
-
-    if (!allowed()) return;
-    var partial = ref.read(lyricsSearchResultsProvider);
-    // A name that says nothing still leaves the query itself to clean and
-    // to try without its artist: an empty guess falls back to it.
-    final guess =
-        await _guessFromFilename(silent: true) ?? (artist: '', title: '');
-    if (!mounted) return;
-    if (!allowed()) return;
-
-    final variants = buildSearchVariants(
-      usedTitle: usedTitle,
-      usedArtist: usedArtist,
-      guessTitle: guess.title,
-      guessArtist: guess.artist,
-      // The heuristic alone always reads `artist - title`; a model that
-      // answered decided the order from the meaning.
-      mayBeReversed: _guessedBy == null,
-    );
-    if (variants.isEmpty) return;
-
-    for (final variant in variants) {
-      if (!allowed()) return;
-      setState(() {
-        _titleController.text = variant.title;
-        _artistController.text = variant.artist;
-      });
-      expectedTitle = variant.title;
-      expectedArtist = variant.artist;
-      await _search(
-        autoRetry: false,
-        prefill: false,
-        maxWait: _variantMaxWait,
-      );
-      if (!mounted) return;
-      // Chaque variante remet la liste à zéro en démarrant : on garde en
-      // réserve les premiers résultats partiels rencontrés.
-      final found = ref.read(lyricsSearchResultsProvider);
-      if (partial.isEmpty && found.isNotEmpty) partial = found;
-    }
-
-    // Toutes les variantes ont été essayées sans paroles synchronisées
-    // (sinon la garde du tour suivant aurait arrêté la boucle, et on est
-    // sorti plus haut). Restauration seulement si personne n'a rien relancé
-    // ni retouché entre-temps.
-    if (!mounted || epoch != _cascadeEpoch) return;
-    if (_titleController.text != expectedTitle ||
-        _artistController.text != expectedArtist) {
-      return;
-    }
-    if (ref.read(lyricsSearchLoadingProvider) ||
-        ref.read(lyricsSearchErrorProvider) != null ||
-        ref.read(lyricsSearchResultsProvider).isNotEmpty ||
-        ref.read(lyricsSearchCancelledProvider)) {
-      return;
-    }
-    ref.read(lyricsSearchResultsProvider.notifier).state = partial;
-    // Les champs reviennent au meilleur deviné (le complet), pas à la
-    // dernière variante — « titre seul, sans artiste » n'est pas ce que
-    // l'utilisateur doit retrouver à l'écran.
-    setState(() {
-      _titleController.text = variants.first.title;
-      _artistController.text = variants.first.artist;
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    final results = ref.watch(lyricsSearchResultsProvider);
+    final results = lyricsDisplayOrder(ref.watch(lyricsSearchResultsProvider));
     final isLoading = ref.watch(lyricsSearchLoadingProvider);
     final error = ref.watch(lyricsSearchErrorProvider);
 
@@ -486,7 +536,9 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
                   controller: _titleController,
                   label: 'Titre',
                   icon: Icons.music_note,
-                  textInputAction: TextInputAction.next,
+                  // The keyboard's key searches from either field.
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _manualSearch(),
                 ),
                 const SizedBox(height: 12),
                 _ClearableField(
@@ -494,7 +546,7 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
                   label: 'Artiste',
                   icon: Icons.person_outline,
                   textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _search(explicit: true),
+                  onSubmitted: (_) => _manualSearch(),
                 ),
                 Align(
                   alignment: Alignment.centerRight,
@@ -520,7 +572,7 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
                   child: FilledButton.icon(
                     onPressed: isLoading
                         ? null
-                        : () => _search(explicit: true),
+                        : _manualSearch,
                     icon: const Icon(Icons.search, size: 18),
                     label: Text(isLoading ? 'Recherche…' : 'Rechercher'),
                   ),
@@ -533,6 +585,14 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
                     label: const Text('Essayer une autre source'),
                   ),
                 ),
+                if (_autoNote != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      _autoNote!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -573,7 +633,7 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
         title: 'Recherche impossible',
         message: error,
         action: FilledButton.icon(
-          onPressed: _search,
+          onPressed: _manualSearch,
           icon: const Icon(Icons.refresh, size: 18),
           label: const Text('Réessayer'),
         ),
@@ -809,8 +869,10 @@ class _Message extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
+    // Scrollable: with the keyboard up, the space under the fields is
+    // smaller than the message.
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
