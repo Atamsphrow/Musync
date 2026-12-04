@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/bubble/providers/bubble_provider.dart';
@@ -94,6 +95,9 @@ Future<void> importSettings(BuildContext context) async {
       // instead of saving their old in-memory list on top of it.
       ..invalidate(favoritesProvider)
       ..invalidate(listeningHistoryProvider);
+    // A single store instance for the whole app: reloaded, not invalidated,
+    // so nobody keeps a stale copy that would save over the imported words.
+    container.read(lyricsWordTimingsStoreProvider).reload();
     // The bubble reads its line count at start; applying it live too keeps a
     // visible bubble in sync instead of waiting for its next start.
     final lines = report.appliedPreferences.contains('bubble_lines')

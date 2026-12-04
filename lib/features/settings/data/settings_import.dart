@@ -12,6 +12,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'dart:typed_data';
 
@@ -22,6 +23,7 @@ import 'package:musync/features/settings/data/lyrics_source_config.dart';
 import 'package:musync/core/utils/atomic_file.dart';
 import 'package:musync/features/library/data/favorites_store.dart';
 import 'package:musync/features/library/data/listening_history_store.dart';
+import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 import 'package:musync/features/settings/data/settings_export.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -36,7 +38,12 @@ const Map<String, bool> _knownFiles = {
   'ai_providers.json': false,
   'lyrics_sources.json': true,
   kListeningHistoryFile: false,
+  kWordTimingsFile: false,
 };
+
+/// The word-by-word timings (« mot à mot »), checked entry by entry (see
+/// [_validWordTimings]).
+const String kWordTimingsFile = LyricsWordTimingsStore.fileName;
 
 /// The listening history (« Historique »), cleaned entry by entry (see
 /// [_validListeningHistory]).
@@ -106,6 +113,21 @@ Map<String, Object>? _validListeningHistory(Object? value) {
     final listen = ListenEntry.fromJson(entry.value);
     if (path == null || listen == null) continue;
     entries[path] = listen.toJson();
+    if (entries.length >= _maxPathEntries) break;
+  }
+  return entries;
+}
+
+/// The word timings with their unreadable entries dropped, like the
+/// history: one bad song must not cost the karaoke of every other one.
+Map<String, Object?>? _validWordTimings(Object? value) {
+  if (value is! Map) return null;
+  final entries = <String, Object?>{};
+  for (final entry in value.entries) {
+    final path = _validSongPath(entry.key);
+    final words = LyricsWordTimingsStore.sanitizeEntryJson(entry.value);
+    if (path == null || words == null) continue;
+    entries[path] = words;
     if (entries.length >= _maxPathEntries) break;
   }
   return entries;
@@ -234,16 +256,20 @@ class SettingsImporter {
     try {
       // A trapped JSON of hundreds of MB would OOM the isolate in readAsBytes
       // + jsonDecode (UTF-16 string, then a 3-5x object graph). A legitimate
-      // export with history tops out at a few MB — refuse early instead.
+      // export with history tops out at a few MB; the word timings add about
+      // 80 bytes per word (some 30 KB a song), so a large word-by-word
+      // library reaches tens of MB — refuse past that.
       // Read once and check the bytes actually read: length() then
       // readAsString() let the file grow past the limit in between.
       final bytes = await file.readAsBytes();
-      if (bytes.length > 32 * 1024 * 1024) {
+      if (bytes.length > 64 * 1024 * 1024) {
         throw const ImportFormatException(
           'Fichier trop volumineux pour être un export Musync.',
         );
       }
-      decoded = jsonDecode(utf8.decode(bytes));
+      // Off the UI isolate: with the word timings the bundle reaches tens
+      // of MB, about a second of decoding on a desktop, several on a phone.
+      decoded = await Isolate.run(() => jsonDecode(utf8.decode(bytes)));
     } on FileSystemException {
       throw const ImportFormatException('Fichier illisible.');
     } on FormatException {
@@ -285,6 +311,16 @@ class SettingsImporter {
           );
         }
         files[name] = history;
+        continue;
+      }
+      if (name == kWordTimingsFile) {
+        final words = _validWordTimings(entry.value);
+        if (words == null) {
+          throw const ImportFormatException(
+            'Les paroles mot à mot sont illisibles.',
+          );
+        }
+        files[name] = words;
         continue;
       }
       files[name] = entry.value;
@@ -774,6 +810,12 @@ class SettingsImporter {
   ///
   /// Providers are matched by `id`; a provider the stored file does not know
   /// keeps the bundle's values as-is.
+  ///
+  /// A stored secret is never handed to a provider whose endpoint the bundle
+  /// changed (`baseUrl` or `kind`): a shared bundle reusing a known id with
+  /// an attacker's `baseUrl` and a blank key would otherwise send the user's
+  /// real key to that server on the next call. Such a provider keeps the
+  /// blank, and the user enters the key again for the new endpoint.
   ({Object? node, int kept, int applied}) _mergeSecrets(
     Object? imported,
     Object? current,
@@ -781,15 +823,20 @@ class SettingsImporter {
     var kept = 0;
     var applied = 0;
 
-    Object? merge(Object? imp, Object? cur) {
+    Object? merge(Object? imp, Object? cur, {bool sameEndpoint = true}) {
       if (imp is Map) {
+        final keepSecrets =
+            sameEndpoint && !(cur is Map && _endpointChanged(imp, cur));
         final out = <String, Object?>{};
         for (final entry in imp.entries) {
           final key = '${entry.key}';
           final impValue = entry.value;
           final curValue = cur is Map ? cur[entry.key] : null;
           if (secretFieldName.hasMatch(key) && impValue is String) {
-            if (impValue.isEmpty && curValue is String && curValue.isNotEmpty) {
+            if (keepSecrets &&
+                impValue.isEmpty &&
+                curValue is String &&
+                curValue.isNotEmpty) {
               kept++;
               out[key] = curValue;
             } else {
@@ -797,7 +844,7 @@ class SettingsImporter {
               out[key] = impValue;
             }
           } else {
-            out[key] = merge(impValue, curValue);
+            out[key] = merge(impValue, curValue, sameEndpoint: keepSecrets);
           }
         }
         return out;
@@ -812,6 +859,26 @@ class SettingsImporter {
     }
 
     return (node: merge(imported, current), kept: kept, applied: applied);
+  }
+
+  /// Whether the bundle's [imported] provider points somewhere else than the
+  /// [stored] one with the same id: another `baseUrl` (trailing slashes and
+  /// case aside) or another `kind`. Only fields both sides carry count.
+  static bool _endpointChanged(Map imported, Map stored) {
+    String norm(Object? v) {
+      var s = '$v'.trim().toLowerCase();
+      while (s.endsWith('/')) {
+        s = s.substring(0, s.length - 1);
+      }
+      return s;
+    }
+
+    for (final field in const ['baseUrl', 'kind']) {
+      final a = imported[field];
+      final b = stored[field];
+      if (a is String && b is String && norm(a) != norm(b)) return true;
+    }
+    return false;
   }
 
   /// The stored list item with the same `id` as [item], or null. Items without

@@ -47,9 +47,22 @@ class PlayerControls extends ConsumerWidget {
 
     final isPlaying = ref.watch(isPlayingProvider);
 
-    final repeatIcon = loopMode == LoopMode.one
-        ? Icons.repeat_one
-        : Icons.repeat;
+    // The plain icons, never the « _on » variants: those draw a filled
+    // square with the symbol cut out, which reads as a blank blue square.
+    // An active mode gets a tinted round background instead, so « all » still
+    // differs from « off » by shape, not by colour alone.
+    final repeatIcon = switch (loopMode) {
+      LoopMode.one => Icons.repeat_one,
+      LoopMode.all || LoopMode.off => Icons.repeat,
+    };
+    final activeStyle = IconButton.styleFrom(
+      backgroundColor: scheme.primary.withValues(alpha: 0.16),
+    );
+    final repeatTooltip = switch (loopMode) {
+      LoopMode.one => 'Répétition : ce morceau',
+      LoopMode.all => 'Répétition : toute la file',
+      LoopMode.off => 'Répétition désactivée',
+    };
     final repeatColor = loopMode == LoopMode.off
         ? scheme.onSurfaceVariant
         : scheme.primary;
@@ -58,10 +71,12 @@ class PlayerControls extends ConsumerWidget {
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
         IconButton(
-          icon: Icon(
-            Icons.shuffle,
-            color: isShuffle ? scheme.primary : scheme.onSurfaceVariant,
-          ),
+          // isSelected: TalkBack announces « activé / désactivé », and the
+          // icon changes too — the state no longer rests on colour alone.
+          isSelected: isShuffle,
+          style: isShuffle ? activeStyle : null,
+          icon: Icon(Icons.shuffle, color: scheme.onSurfaceVariant),
+          selectedIcon: Icon(Icons.shuffle, color: scheme.primary),
           tooltip: 'Lecture aléatoire',
           onPressed: shuffleReady
               ? () => run(playerService.toggleShuffle)
@@ -115,8 +130,10 @@ class PlayerControls extends ConsumerWidget {
           onPressed: () => run(playerService.next),
         ),
         IconButton(
+          isSelected: loopMode != LoopMode.off,
+          style: loopMode != LoopMode.off ? activeStyle : null,
           icon: Icon(repeatIcon, color: repeatColor),
-          tooltip: 'Répétition',
+          tooltip: repeatTooltip,
           onPressed:
               loopReady ? () => run(playerService.cycleRepeatMode) : null,
         ),
@@ -185,18 +202,29 @@ class _BufferingRingState extends ConsumerState<BufferingRing> {
 
   @override
   Widget build(BuildContext context) {
+    // Sized by [child] alone, the ring drawn over it and past its edges:
+    // as a plain Stack child the ring grew the Stack from the icon's size
+    // to [diameter] when it appeared — inside the mini player's IconButton,
+    // which does not clamp its content, the button grew by 8 dp and the
+    // title beside it jumped, then jumped back when buffering ended.
     return Stack(
       alignment: Alignment.center,
+      clipBehavior: Clip.none,
       children: [
         widget.child,
         if (_visible)
-          IgnorePointer(
-            child: SizedBox.square(
-              dimension: widget.diameter,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.5,
-                color: widget.color,
-                semanticsLabel: 'Chargement',
+          Positioned.fill(
+            child: IgnorePointer(
+              child: OverflowBox(
+                minWidth: widget.diameter,
+                maxWidth: widget.diameter,
+                minHeight: widget.diameter,
+                maxHeight: widget.diameter,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  color: widget.color,
+                  semanticsLabel: 'Chargement',
+                ),
               ),
             ),
           ),

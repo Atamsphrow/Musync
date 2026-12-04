@@ -46,6 +46,13 @@ class SongListNotifier extends AsyncNotifier<List<Song>> {
   List<Song>? _lastScan;
   LibrarySort? _lastSort;
 
+  /// The scan still running, if any. A sort change that lands while a
+  /// rescan is in flight (an AI rename invalidated the list, say) waits for
+  /// it instead of re-sorting [_lastScan]: Riverpod drops the superseded
+  /// build's result, so the shortcut used to put the pre-rename paths back
+  /// on screen — and a tap on one said « Fichier introuvable ».
+  Future<List<Song>>? _scanInFlight;
+
   @override
   Future<List<Song>> build() async {
     // Rebuilds when the sort changes, which keeps the ordering logic in one
@@ -53,21 +60,37 @@ class SongListNotifier extends AsyncNotifier<List<Song>> {
     final sort = ref.watch(librarySortProvider);
     final previousSort = _lastSort;
     _lastSort = sort;
-    final cached = _lastScan;
-    if (cached != null && previousSort != null && previousSort != sort) {
-      return _sorted(cached, sort);
+    if (previousSort != null && previousSort != sort) {
+      final pending = _scanInFlight;
+      if (pending != null) return _sorted(await pending, sort);
+      final cached = _lastScan;
+      if (cached != null) return _sorted(cached, sort);
+    }
+    return _sorted(await _scan(), sort);
+  }
+
+  /// Scans the library (empty without the audio permission) and keeps the
+  /// result as [_lastScan], tracked in [_scanInFlight] while it runs.
+  Future<List<Song>> _scan() {
+    final scan = () async {
+      // Scanning without permission returns an empty list on Android, which
+      // is indistinguishable from "no music"; the screen needs to tell them
+      // apart.
+      if (!await PermissionService.hasAudioAccess()) {
+        _lastScan = null;
+        return const <Song>[];
+      }
+      final songs = await ref.read(musicScannerProvider).scanAllSongs();
+      _lastScan = songs;
+      return songs;
+    }();
+    _scanInFlight = scan;
+    void settle() {
+      if (identical(_scanInFlight, scan)) _scanInFlight = null;
     }
 
-    // Scanning without permission returns an empty list on Android, which is
-    // indistinguishable from "no music"; the screen needs to tell them apart.
-    if (!await PermissionService.hasAudioAccess()) {
-      _lastScan = null;
-      return const [];
-    }
-
-    final songs = await ref.read(musicScannerProvider).scanAllSongs();
-    _lastScan = songs;
-    return _sorted(songs, sort);
+    scan.then((_) => settle(), onError: (Object _) => settle());
+    return scan;
   }
 
   /// Replaces one song in the emitted list after a tag edit, keeping the
@@ -98,15 +121,10 @@ class SongListNotifier extends AsyncNotifier<List<Song>> {
     ThumbnailCache.instance.clear();
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      if (!await PermissionService.hasAudioAccess()) {
-        _lastScan = null;
-        return const <Song>[];
-      }
       // Cache only: the refresh re-queries MediaStore, like the initial
       // scan in [build]. No deep re-read of the files' ID3 tags — a
       // pull-to-refresh fired by accident must stay cheap.
-      final songs = await ref.read(musicScannerProvider).scanAllSongs();
-      _lastScan = songs;
+      final songs = await _scan();
       return _sorted(songs, ref.read(librarySortProvider));
     });
   }
@@ -121,22 +139,39 @@ class SongListNotifier extends AsyncNotifier<List<Song>> {
 /// in a stable order. The newest additions come first, the shortest tracks
 /// first; a track without a date goes after every dated one.
 List<Song> sortedSongs(List<Song> songs, LibrarySort sort) {
-  int byTitle(Song a, Song b) =>
-      a.title.toLowerCase().compareTo(b.title.toLowerCase());
-  final compare = switch (sort) {
+  // Lower-cased once per song, not twice per comparison: a sort makes
+  // n·log n comparisons, so on 10 000 tracks that was some 270 000 string
+  // copies on the UI isolate for one change of sort or one tag edit.
+  final keyed = [
+    for (final song in songs)
+      (
+        song: song,
+        title: song.title.toLowerCase(),
+        text: switch (sort) {
+          LibrarySort.artist => song.artist.toLowerCase(),
+          LibrarySort.album => song.album.toLowerCase(),
+          _ => '',
+        },
+      ),
+  ];
+  int byTitle(({Song song, String title, String text}) a,
+          ({Song song, String title, String text}) b) =>
+      a.title.compareTo(b.title);
+  keyed.sort(switch (sort) {
     LibrarySort.title => byTitle,
-    LibrarySort.artist => (Song a, Song b) =>
-        a.artist.toLowerCase().compareTo(b.artist.toLowerCase()),
-    LibrarySort.album => (Song a, Song b) =>
-        a.album.toLowerCase().compareTo(b.album.toLowerCase()),
-    LibrarySort.dateAdded => (Song a, Song b) {
-      final byDate = (b.dateAdded ?? -1).compareTo(a.dateAdded ?? -1);
+    LibrarySort.artist || LibrarySort.album => (a, b) => a.text.compareTo(
+      b.text,
+    ),
+    LibrarySort.dateAdded => (a, b) {
+      final byDate = (b.song.dateAdded ?? -1).compareTo(
+        a.song.dateAdded ?? -1,
+      );
       return byDate != 0 ? byDate : byTitle(a, b);
     },
-    LibrarySort.duration => (Song a, Song b) {
-      final byLength = a.duration.compareTo(b.duration);
+    LibrarySort.duration => (a, b) {
+      final byLength = a.song.duration.compareTo(b.song.duration);
       return byLength != 0 ? byLength : byTitle(a, b);
     },
-  };
-  return List<Song>.from(songs)..sort(compare);
+  });
+  return [for (final entry in keyed) entry.song];
 }

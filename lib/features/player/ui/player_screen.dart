@@ -33,6 +33,8 @@ import 'package:musync/features/settings/providers/lyrics_appearance_provider.da
 import 'package:musync/features/settings/providers/backup_provider.dart';
 import 'package:musync/features/player/data/artwork_bytes_cache.dart';
 import 'package:musync/features/player/data/audio_player_service.dart';
+import 'package:musync/features/lock_lyrics/lock_lyrics_screen.dart';
+import 'package:musync/features/player/providers/named_queue_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/widgets/player_controls.dart';
 import 'package:musync/features/player/ui/widgets/marquee_text.dart';
@@ -224,9 +226,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
-  /// Glissement horizontal sur la zone pochette/paroles :
-  /// vers la droite la file d'attente en cours (suit le doigt), vers la
-  /// gauche les files d'attente. Mêmes destinations que le menu ⋮.
+  /// Glissement horizontal sur la zone pochette/paroles : vers la droite,
+  /// la file d'attente en cours (suit le doigt). Vers la gauche, plus rien :
+  /// les files d'attente enregistrées s'ouvrent depuis le menu ⋯ Plus.
   void _onHorizontalSwipe(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0;
     if (_queueDragDx > 0 || _queueController.value > 0) {
@@ -236,8 +238,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       } else {
         _closeQueue();
       }
-    } else if (velocity <= -_queueSwipeVelocity) {
-      showQueuesSheet(context);
     }
     _queueDragDx = 0;
   }
@@ -389,6 +389,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (args is! SongRouteArgs) return;
 
     if (ref.read(currentSongProvider) != args.song) {
+      // A list started from here is kept among the queues, under its name.
+      final queue = args.queue;
+      if (queue != null && queue.isNotEmpty) {
+        unawaited(
+          ref
+              .read(namedQueuesProvider.notifier)
+              .remember(
+                args.queueName ?? 'Lecture',
+                queue,
+                index: args.index ?? 0,
+              ),
+        );
+      }
       // Fire-and-forget, but a corrupt or missing file must not fail
       // silently: surface it instead of opening a mute player.
       ref
@@ -510,8 +523,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         // child fills. The inner panes keep their own gestures —
                         // a vertical scroll still scrolls, a tap still taps; only
                         // horizontal drags reach here: right pulls the queue
-                        // panel in (it follows the finger), left flings open
-                        // the queues sheet.
+                        // panel in (it follows the finger); left does nothing.
                         behavior: HitTestBehavior.opaque,
                         onHorizontalDragStart: _onQueueDragStart,
                         onHorizontalDragUpdate: _onQueueDragUpdate,
@@ -1330,20 +1342,31 @@ class _SeekBarState extends ConsumerState<_SeekBar> {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         children: [
-          Slider(
-            value: value,
-            // A zero max would make Slider throw before the duration arrives.
-            max: max <= 0 ? 1 : max,
-            onChanged: max <= 0 ? null : (v) => setState(() => _dragValue = v),
-            onChangeEnd: (v) {
-              final service = ref.read(audioPlayerServiceProvider);
-              unawaited(
-                PlayerControls.run(
-                  () => service.seekTo(Duration(milliseconds: v.toInt())),
-                ),
-              );
-              setState(() => _dragValue = null);
-            },
+          Semantics(
+            label: 'Position de lecture',
+            child: Slider(
+              value: value,
+              // TalkBack read a bare percentage (« 47 % »): the time, as
+              // the labels under the bar show it.
+              semanticFormatterCallback: (v) =>
+                  '${formatClock(Duration(milliseconds: v.toInt()))} '
+                  'sur ${formatClock(duration)}',
+              // A zero max would make Slider throw before the duration
+              // arrives.
+              max: max <= 0 ? 1 : max,
+              onChanged: max <= 0
+                  ? null
+                  : (v) => setState(() => _dragValue = v),
+              onChangeEnd: (v) {
+                final service = ref.read(audioPlayerServiceProvider);
+                unawaited(
+                  PlayerControls.run(
+                    () => service.seekTo(Duration(milliseconds: v.toInt())),
+                  ),
+                );
+                setState(() => _dragValue = null);
+              },
+            ),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1533,6 +1556,15 @@ class _PlayerActions extends ConsumerWidget {
                       title: const Text('Minuteur d’arrêt'),
                       subtitle: Text(timerSubtitle),
                       onTap: () => go(() => showSleepTimerSheet(context)),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.nightlight_outlined),
+                      title: const Text('Veille paroles'),
+                      subtitle: const Text(
+                        'Paroles en grand sur fond noir, même verrouillé — '
+                        'l’écran reste allumé',
+                      ),
+                      onTap: () => go(() => unawaited(openLockLyrics(context))),
                     ),
                     ListTile(
                       leading: const Icon(Icons.playlist_play),
@@ -1733,9 +1765,23 @@ Future<void> _markLyricsMismatch(
       // puis marquer) qui fait tenir l'ensemble.
       await repository.embedLyrics(song.filePath);
     } catch (e) {
-      if (canUndo) await backups.discardLatest(song.filePath);
+      // Torn in place: keep the backup (it is in the tag history), and
+      // say so instead of « nothing happened ».
+      final torn = canUndo && writeMayHaveChangedFile(e);
+      if (torn) {
+        await backups.markWritten(song.filePath);
+      } else if (canUndo) {
+        await backups.discardLatest(song.filePath);
+      }
       messenger.showOnly(
-        SnackBar(content: Text('Suppression impossible : $e')),
+        SnackBar(
+          content: Text(
+            torn
+                ? 'Suppression interrompue : le fichier a pu changer. '
+                      'L’état précédent reste restaurable.'
+                : 'Suppression impossible : $e',
+          ),
+        ),
       );
       return;
     }

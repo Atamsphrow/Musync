@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/core/utils/unreadable_file.dart';
 import 'package:musync/features/ai_assistant/data/automation.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -63,10 +64,18 @@ class AutomationStore {
   /// Jamais d'exception : un fichier illisible = pas d'automatisations, et
   /// l'app continue de marcher.
   Future<AutomationsDoc> load() async {
+    File? file;
     try {
-      final file = await _file();
+      file = await _file();
       if (!await file.exists()) return const AutomationsDoc();
-      return AutomationsDoc.fromJson(jsonDecode(await file.readAsString()));
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) {
+        // Not a document: set aside, or the next alarm saved would write
+        // « one alarm » over every alarm the user had.
+        await setAsideUnreadable(file, 'Automatisations');
+        return const AutomationsDoc();
+      }
+      return AutomationsDoc.fromJson(decoded);
     } catch (error, stack) {
       DebugLog.instance.error(
         'Automatisations',
@@ -74,6 +83,7 @@ class AutomationStore {
         error: error,
         stackTrace: stack,
       );
+      if (file != null) await setAsideUnreadable(file, 'Automatisations', error);
       return const AutomationsDoc();
     }
   }

@@ -13,6 +13,7 @@ import 'package:musync/core/id3/tag_backup.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/services/permission_service.dart';
 import 'package:musync/features/library/data/models/song.dart';
+import 'package:musync/features/lyrics/data/ai_lyrics_reformulator.dart';
 import 'package:musync/features/lyrics/data/lyrics_confidence.dart';
 import 'package:musync/features/lyrics/data/lyrics_mismatch_store.dart';
 import 'package:musync/features/lyrics/data/lyrics_provenance.dart';
@@ -24,6 +25,7 @@ import 'package:musync/features/lyrics/providers/search_provider.dart';
 import 'package:musync/features/lyrics/providers/tag_change_provider.dart';
 import 'package:musync/features/settings/providers/ai_settings_provider.dart';
 import 'package:musync/features/settings/providers/backup_provider.dart';
+import 'package:musync/core/id3/id3_writer.dart';
 
 enum LyricsFindVerdict { integrated, needsChoice, notFound, keptExisting }
 
@@ -105,6 +107,18 @@ const Duration kWordsAttachMaxEarly = Duration(milliseconds: 200);
 /// aligné : même règle — la ligne entière perd ses mots.
 const Duration kWordsAttachMaxOverrun = Duration(milliseconds: 200);
 
+/// Plafond d'un candidat trouvé par une recherche reformulée sans durée
+/// concordante : juste sous le seuil d'intégration automatique, donc
+/// proposé mais jamais écrit seul.
+const double kRewordedUnconfirmedCap = 0.79;
+
+/// Vrai quand les deux durées sont connues et à moins de
+/// [LyricsConfidence.durationCloseMs] l'une de l'autre.
+bool _durationClose(int? candidateMs, int songMs) =>
+    candidateMs != null &&
+    songMs > 0 &&
+    (candidateMs - songMs).abs() <= LyricsConfidence.durationCloseMs;
+
 enum LyricsVerifyVerdict { plausible, suspicious, protected, unknown }
 
 /// Le diagnostic de `verifyFor` : lecture seule, sans écriture.
@@ -141,6 +155,15 @@ class AiLyricsFinder {
   /// Accès écriture (pas de prompt depuis un chemin automatique).
   final Future<bool> Function() hasWriteAccess;
 
+  /// D'autres recherches proposées par l'IA quand les premières n'ont
+  /// rien donné de sûr (voir `AiLyricsReformulator`). Null sans modèle
+  /// configuré. Ne doit pas jeter ; une liste vide ne change rien.
+  final Future<List<LyricsQuery>> Function(
+    Song song,
+    List<LyricsQuery> tried,
+  )?
+  reword;
+
   AiLyricsFinder({
     required this.repository,
     required this.resolver,
@@ -149,6 +172,7 @@ class AiLyricsFinder {
     required this.mismatchStore,
     required this.fileChanged,
     Future<bool> Function()? hasWriteAccess,
+    this.reword,
   }) : hasWriteAccess =
            hasWriteAccess ?? PermissionService.hasWriteAccess;
 
@@ -166,6 +190,7 @@ class AiLyricsFinder {
     bool aiFallback = true,
     bool dryRun = false,
     bool explicit = false,
+    bool reformulate = false,
     LyricsProvenanceOrigin origin = LyricsProvenanceOrigin.autoAi,
   }) async {
     // Marqué « non correspondant » : plus aucun téléchargement
@@ -199,80 +224,119 @@ class AiLyricsFinder {
     final scored = <LyricsSearchResult>[];
     final seen = <String>{};
     var anySearchRan = false;
-    for (final query in resolved.queries) {
-      List<LyricsSearchResult> results;
-      try {
-        results = await repository.searchAll(
-          title: query.title,
-          artist: query.artist,
-          album: query.album,
-          durationMs: song.duration,
-          filenameGuess: resolved.filenameGuess,
-        );
-        anySearchRan = true;
-      } catch (_) {
-        // Une requête ratée (source injoignable) ne condamne pas l'autre.
-        continue;
-      }
-      // Un `/get` à 1,0 sur des tags contredits par le nom de fichier ne
-      // doit plus être une certitude : plafonné à 0,80 (DESIGN.md §3).
-      final contradicted =
-          query.origin == LyricsQueryOrigin.tags &&
-          filenameGuessContradictsQuery(
-            resolved.filenameGuess,
+    Future<void> searchAndScore(
+      List<LyricsQuery> queries, {
+      bool reworded = false,
+    }) async {
+      for (final query in queries) {
+        List<LyricsSearchResult> results;
+        try {
+          results = await repository.searchAll(
+            title: query.title,
+            artist: query.artist,
+            album: query.album,
+            durationMs: song.duration,
+            filenameGuess: resolved.filenameGuess,
+          );
+          anySearchRan = true;
+        } catch (_) {
+          // Une requête ratée (source injoignable) ne condamne pas l'autre.
+          continue;
+        }
+        // Un `/get` à 1,0 sur des tags contredits par le nom de fichier ne
+        // doit plus être une certitude : plafonné à 0,80 (DESIGN.md §3).
+        final contradicted =
+            query.origin == LyricsQueryOrigin.tags &&
+            filenameGuessContradictsQuery(
+              resolved.filenameGuess,
+              queryTitle: query.title,
+              queryArtist: query.artist,
+            );
+        for (final result in results) {
+          final score = scoreLyricsCandidate(
+            candidateTitle: result.title,
+            candidateArtist: result.artist,
+            candidateAlbum: result.album,
+            candidateDurationMs: result.durationMs,
+            candidateHasSynced: result.hasSyncedLyrics,
+            candidateHasWordTimings: result.hasWordTimings,
             queryTitle: query.title,
             queryArtist: query.artist,
+            queryAlbum: query.album,
+            queryDurationMs: song.duration,
+            filenameGuess: resolved.filenameGuess,
           );
-      for (final result in results) {
-        final score = scoreLyricsCandidate(
-          candidateTitle: result.title,
-          candidateArtist: result.artist,
-          candidateAlbum: result.album,
-          candidateDurationMs: result.durationMs,
-          candidateHasSynced: result.hasSyncedLyrics,
-          candidateHasWordTimings: result.hasWordTimings,
-          queryTitle: query.title,
-          queryArtist: query.artist,
-          queryAlbum: query.album,
-          queryDurationMs: song.duration,
-          filenameGuess: resolved.filenameGuess,
-        );
-        var confidence = score.total;
-        if (contradicted) confidence = confidence.clamp(0.0, 0.80);
-        // Dédoublonnage entre les deux requêtes : même enregistrement
-        // trouvé deux fois, on garde le meilleur score.
-        final key = result.trackId != null
-            ? 'id:${result.trackId}'
-            : 'n:${result.source}|'
-                  '${normalizeForConfidence(result.title)}|'
-                  '${normalizeForConfidence(result.artist)}';
-        final rescored = LyricsSearchResult(
-          source: result.source,
-          title: result.title,
-          artist: result.artist,
-          album: result.album,
-          syncedLyrics: result.syncedLyrics,
-          unsyncedLyrics: result.unsyncedLyrics,
-          confidence: confidence,
-          trackId: result.trackId,
-          durationMs: result.durationMs,
-        );
-        if (seen.add(key)) {
-          scored.add(rescored);
-        } else {
-          final at = scored.indexWhere(
-            (r) =>
-                (r.trackId != null
-                    ? 'id:${r.trackId}'
-                    : 'n:${r.source}|'
-                          '${normalizeForConfidence(r.title)}|'
-                          '${normalizeForConfidence(r.artist)}') ==
-                key,
+          var confidence = score.total;
+          if (contradicted) confidence = confidence.clamp(0.0, 0.80);
+          // Une requête reformulée par l'IA est une hypothèse : le candidat
+          // est noté contre elle, pas contre le fichier. Sans durée
+          // concordante, il est proposé, jamais écrit seul.
+          if (reworded && !_durationClose(result.durationMs, song.duration)) {
+            confidence = confidence.clamp(0.0, kRewordedUnconfirmedCap);
+          }
+          // Dédoublonnage entre les deux requêtes : même enregistrement
+          // trouvé deux fois, on garde le meilleur score.
+          final key = result.trackId != null
+              ? 'id:${result.trackId}'
+              : 'n:${result.source}|'
+                    '${normalizeForConfidence(result.title)}|'
+                    '${normalizeForConfidence(result.artist)}';
+          final rescored = LyricsSearchResult(
+            source: result.source,
+            title: result.title,
+            artist: result.artist,
+            album: result.album,
+            syncedLyrics: result.syncedLyrics,
+            unsyncedLyrics: result.unsyncedLyrics,
+            confidence: confidence,
+            trackId: result.trackId,
+            durationMs: result.durationMs,
           );
-          if (at >= 0 && confidence > scored[at].confidence) {
-            scored[at] = rescored;
+          if (seen.add(key)) {
+            scored.add(rescored);
+          } else {
+            final at = scored.indexWhere(
+              (r) =>
+                  (r.trackId != null
+                      ? 'id:${r.trackId}'
+                      : 'n:${r.source}|'
+                            '${normalizeForConfidence(r.title)}|'
+                            '${normalizeForConfidence(r.artist)}') ==
+                  key,
+            );
+            if (at >= 0 && confidence > scored[at].confidence) {
+              scored[at] = rescored;
+            }
           }
         }
+      }
+    }
+
+    await searchAndScore(resolved.queries);
+
+    // Rien de sûr : une ronde de recherches reformulées par l'IA, sur
+    // demande explicite seulement (quota), et seulement si les sources
+    // ont répondu — reformuler ne répare pas une panne réseau.
+    final allQueries = [...resolved.queries];
+    var reworded = const <LyricsQuery>[];
+    final rewordFn = reword;
+    if (reformulate &&
+        rewordFn != null &&
+        anySearchRan &&
+        !scored.any(
+          (r) => r.confidence >= LyricsConfidence.autoIntegrateConfidence,
+        )) {
+      try {
+        reworded = [
+          for (final q in await rewordFn(song, resolved.queries))
+            if (!allQueries.any(q.sameAs)) q,
+        ];
+      } on Exception catch (e) {
+        DebugLog.instance.info('Paroles', 'Reformulation impossible : $e');
+      }
+      if (reworded.isNotEmpty) {
+        allQueries.addAll(reworded);
+        await searchAndScore(reworded, reworded: true);
       }
     }
 
@@ -296,9 +360,10 @@ class AiLyricsFinder {
     var queriedTitle = resolved.primary.title;
     var queriedArtist = resolved.primary.artist;
     var viaFilename = resolved.primary.origin != LyricsQueryOrigin.tags;
+    LyricsQuery? bestQuery;
     if (top.isNotEmpty) {
       var bestScore = -1.0;
-      for (final query in resolved.queries) {
+      for (final query in allQueries) {
         final score = scoreLyricsCandidate(
           candidateTitle: top.first.title,
           candidateArtist: top.first.artist,
@@ -314,12 +379,22 @@ class AiLyricsFinder {
         ).total;
         if (score > bestScore) {
           bestScore = score;
+          bestQuery = query;
           queriedTitle = query.title;
           queriedArtist = query.artist;
           viaFilename = query.origin != LyricsQueryOrigin.tags;
         }
       }
     }
+
+    // Le meilleur vient d'une recherche reformulée : on le dit, et ce
+    // n'est pas une trouvaille « via le nom de fichier ».
+    final fromReworded = bestQuery != null && reworded.contains(bestQuery);
+    if (fromReworded) viaFilename = false;
+    final rewordedNote = fromReworded
+        ? ' Trouvées en cherchant « ${bestQuery.title} »'
+              '${bestQuery.artist.isEmpty ? '' : ' — ${bestQuery.artist}'}.'
+        : '';
 
     if (!anySearchRan) {
       // Aucune source n'a répondu : ce n'est pas une absence, c'est
@@ -343,7 +418,7 @@ class AiLyricsFinder {
       final note = verdict == LyricsFindVerdict.needsChoice
           ? 'Paroles trouvées avec une confiance de '
                 '${(bestConfidence * 100).round()} % — pas assez pour '
-                'les intégrer seul.'
+                'les intégrer seul.$rewordedNote'
           : 'Aucune parole trouvée avec assez de certitude.';
       _log(
         verdict == LyricsFindVerdict.needsChoice ? 'proposé' : 'refusé',
@@ -491,7 +566,7 @@ class AiLyricsFinder {
       replacedPrevious: _hasAnyLyrics(current),
       note: 'Paroles $kind intégrées pour « ${song.title} » — '
           '${song.artist} (source ${best.source}, '
-          'confiance ${(best.confidence * 100).round()} %).',
+          'confiance ${(best.confidence * 100).round()} %).$rewordedNote',
       queryGoodQuality: resolved.goodQuality,
     );
   }
@@ -782,7 +857,13 @@ class AiLyricsFinder {
         error: e,
         stackTrace: stack,
       );
-      await backups.discardLatest(song.filePath);
+      // A write that broke off half way may have changed the file: its
+      // backup is the way back, kept in the history — not discarded.
+      if (writeMayHaveChangedFile(e)) {
+        await backups.markWritten(song.filePath);
+      } else {
+        await backups.discardLatest(song.filePath);
+      }
       return null;
     }
     await backups.markWritten(song.filePath);
@@ -1081,6 +1162,9 @@ final aiLyricsFinderProvider = Provider<AiLyricsFinder>((ref) {
   final changes = ref.watch(tagChangeProvider);
   final settings = ref.watch(aiSettingsProvider).valueOrNull;
   final filenameResolver = ref.watch(aiFilenameResolverProvider);
+  final reformulator = AiLyricsReformulator(
+    ref.watch(aiFilenameReaderProvider),
+  );
   return AiLyricsFinder(
     repository: repository,
     resolver: LyricsQueryResolver(
@@ -1098,5 +1182,12 @@ final aiLyricsFinderProvider = Provider<AiLyricsFinder>((ref) {
     backups: backups,
     mismatchStore: mismatchStore,
     fileChanged: changes.fileChanged,
+    reword: settings == null || settings.usable.isEmpty
+        ? null
+        : (song, tried) => reformulator.reword(
+            settings: settings,
+            song: song,
+            tried: tried,
+          ),
   );
 });

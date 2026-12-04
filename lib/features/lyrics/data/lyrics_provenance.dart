@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/core/utils/unreadable_file.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// D'où viennent les paroles d'un fichier.
@@ -159,11 +160,16 @@ class LyricsProvenanceStore {
     final cached = _entries;
     if (cached != null) return cached;
     final loaded = <String, LyricsProvenance>{};
+    File? file;
     try {
-      final file = await _file();
+      file = await _file();
       if (await file.exists()) {
         final decoded = jsonDecode(await file.readAsString());
-        if (decoded is Map && decoded['version'] == _schemaVersion) {
+        if (decoded is! Map || decoded['version'] != _schemaVersion) {
+          // Unreadable, or another schema: kept aside rather than wiped —
+          // it records which lyrics the user wrote themself.
+          await setAsideUnreadable(file, 'Paroles');
+        } else {
           final entries = decoded['entries'];
           if (entries is Map) {
             for (final e in entries.entries) {
@@ -173,9 +179,10 @@ class LyricsProvenanceStore {
           }
         }
       }
-    } catch (_) {
-      // Illisible = on repart de zéro ; les écritures suivantes
-      // réenregistrent leur provenance.
+    } catch (error) {
+      // Illisible = on repart de zéro, après avoir mis le fichier de côté ;
+      // les écritures suivantes réenregistrent leur provenance.
+      if (file != null) await setAsideUnreadable(file, 'Paroles', error);
     }
     // Purge des chemins disparus : un morceau supprimé ne doit pas
     // rester « à vérifier » pour toujours.

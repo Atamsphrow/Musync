@@ -11,10 +11,13 @@ import 'package:musync/core/id3/id3_reader.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/services/media_store.dart';
 import 'package:musync/core/services/permission_service.dart';
+import 'package:musync/core/utils/text_search.dart';
 import 'package:musync/features/library/data/lyrics_status.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/catalogue_provider.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
+import 'package:musync/features/library/providers/library_selection_provider.dart';
+import 'package:musync/features/library/ui/library_selection_actions.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/library/ui/library_sections.dart';
 import 'package:musync/features/library/ui/play_actions.dart';
@@ -123,6 +126,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   void _selectSection(LibrarySection section) {
     if (section == _section) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    ref.read(librarySelectionProvider.notifier).clear();
     setState(() => _section = section);
   }
 
@@ -947,7 +951,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     final libraryIsEmpty =
         ref.watch(songListProvider).valueOrNull?.isEmpty ?? false;
 
+    final selecting = ref.watch(
+      librarySelectionProvider.select((s) => s.isNotEmpty),
+    );
     final showBatchButton = permissionIssue == null &&
+        !selecting &&
         _section == LibrarySection.songs &&
         !_showChat &&
         tab != LyricsStatus.synced &&
@@ -969,6 +977,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        // Back first closes a multiple selection.
+        if (ref.read(librarySelectionProvider).isNotEmpty) {
+          ref.read(librarySelectionProvider.notifier).clear();
+          return;
+        }
         // Back from another view returns to « Morceaux » before it ever
         // offers to leave the app.
         if (_section != LibrarySection.songs) {
@@ -1162,6 +1175,21 @@ class _TabSongListState extends ConsumerState<_TabSongList>
     super.build(context);
     final songsAsync = ref.watch(filteredSongsForTabProvider(widget.status));
     final query = ref.watch(librarySearchProvider).trim();
+    final lyricHits = ref.watch(lyricsSearchMatchesProvider).snippets;
+    final selection = ref.watch(librarySelectionProvider);
+    final wordsOnly = widget.status == LyricsStatus.synced &&
+        ref.watch(syncedWordsOnlyProvider);
+    final foldedQuery = foldForSearch(query);
+    // The verse is shown only for songs the title and artist did not find.
+    String? verseFor(Song song) {
+      if (lyricHits.isEmpty) return null;
+      final verse = lyricHits[song.filePath];
+      if (verse == null || songSearchKey(song).contains(foldedQuery)) {
+        return null;
+      }
+      return verse;
+    }
+
     final hasCurrentSong =
         ref.watch(currentSongProvider.select((s) => s != null));
     final status = widget.status;
@@ -1200,14 +1228,24 @@ class _TabSongListState extends ConsumerState<_TabSongList>
                     hasScrollBody: false,
                     child: widget.libraryIsEmpty
                         ? const _EmptyLibrary()
-                        : _EmptyTab(tab: status, query: query),
+                        : _EmptyTab(
+                            tab: status,
+                            query: query,
+                            wordsOnly:
+                                status == LyricsStatus.synced &&
+                                ref.watch(syncedWordsOnlyProvider),
+                          ),
                   ),
                 ],
                 AsyncData(:final value) => [
                   // Always there on a non-empty list, at a fixed height:
                   // the locate jump adds it to the row offset.
                   SliverToBoxAdapter(
-                    child: _ListHeader(songs: value, query: query),
+                    child: _ListHeader(
+                      songs: value,
+                      query: query,
+                      status: status,
+                    ),
                   ),
                   SliverFixedExtentList.builder(
                     // Fixed extent: every row is exactly kSongTileHeight
@@ -1223,15 +1261,36 @@ class _TabSongListState extends ConsumerState<_TabSongList>
                       // construction; showing it keeps a row readable once
                       // it has been scrolled away from its header.
                       status: status,
-                      onTap: () => Navigator.pushNamed(
-                        context,
-                        AppRoutes.player,
-                        arguments: SongRouteArgs(
-                          song: value[index],
-                          queue: value,
-                          index: index,
-                        ),
-                      ),
+                      lyricsMatch: verseFor(value[index]),
+                      selected: selection.isEmpty
+                          ? null
+                          : selection.containsKey(value[index].filePath),
+                      // A long press opens the selection; while it is open,
+                      // a tap adds or removes instead of playing.
+                      onLongPress: () {
+                        HapticFeedback.selectionClick();
+                        ref
+                            .read(librarySelectionProvider.notifier)
+                            .toggle(value[index]);
+                      },
+                      onTap: selection.isNotEmpty
+                          ? () => ref
+                                .read(librarySelectionProvider.notifier)
+                                .toggle(value[index])
+                          : () => Navigator.pushNamed(
+                              context,
+                              AppRoutes.player,
+                              arguments: SongRouteArgs(
+                                song: value[index],
+                                queue: value,
+                                index: index,
+                                queueName: libraryQueueName(
+                                  tab: status,
+                                  wordsOnly: wordsOnly,
+                                  query: query,
+                                ),
+                              ),
+                            ),
                     ),
                   ),
                 ],
@@ -1312,10 +1371,31 @@ class _LibraryAppBar extends ConsumerWidget implements PreferredSizeWidget {
     // A plain AppBar, not a sliver: the header lives outside the scrollable
     // so the scrollbar spans exactly the song list — never the header above
     // it, never the mini player below.
+    final selection = ref.watch(librarySelectionProvider);
     return AppBar(
-      title: const Text('Musync'),
-      backgroundColor: scheme.surface,
-      actions: [
+      title: selection.isEmpty
+          ? const Text('Musync')
+          : Text(
+              '${selection.length} sélectionné${selection.length > 1 ? 's' : ''}',
+            ),
+      leading: selection.isEmpty
+          ? null
+          : IconButton(
+              icon: const Icon(Icons.close),
+              tooltip: 'Fermer la sélection',
+              onPressed: () =>
+                  ref.read(librarySelectionProvider.notifier).clear(),
+            ),
+      backgroundColor: selection.isEmpty
+          ? scheme.surface
+          : scheme.secondaryContainer,
+      actions: selection.isNotEmpty
+          ? [
+              LibrarySelectionActions(
+                visibleSongs: songsAsync.valueOrNull ?? const [],
+              ),
+            ]
+          : [
         // No track count here any more: each tab says it above its list,
         // with Tout lire / Aléatoire, and the tabs carry their own counts.
         // The batch search moved to the floating button, in the thumb's
@@ -1436,6 +1516,19 @@ Future<bool?> _confirmAssistantAction(BuildContext context, String preview) {
 /// le « ! » produirait sinon « Aucun résultat » avant même la soumission.
 /// Seul le submit (`onSubmitted`) déclenche l'assistant.
 @visibleForTesting
+/// The name a library list is kept under among the queues when it plays:
+/// the tab (« Synchronisées »), « Mot à mot » when that filter is on, then
+/// the search if any — « Mot à mot juice ».
+String libraryQueueName({
+  required LyricsStatus tab,
+  required bool wordsOnly,
+  required String query,
+}) {
+  final base = wordsOnly ? 'Mot à mot' : lyricsStatusLabel(tab);
+  final q = query.trim();
+  return q.isEmpty ? base : '$base $q';
+}
+
 String searchFilterFor(String text) =>
     text.trim().startsWith('!') ? '' : text;
 
@@ -1481,7 +1574,7 @@ class _SearchField extends ConsumerWidget {
             ref.read(librarySearchProvider.notifier).state =
                 searchFilterFor(text),
         decoration: InputDecoration(
-          hintText: 'Titre ou artiste — ! pour commander l’IA',
+          hintText: 'Titre, artiste ou paroles — ! pour l’IA',
           prefixIcon: const Icon(Icons.search),
           suffixIcon: value.text.isEmpty
               ? null
@@ -1520,8 +1613,13 @@ const double kLibraryListHeaderHeight = 56;
 class _ListHeader extends ConsumerWidget {
   final List<Song> songs;
   final String query;
+  final LyricsStatus status;
 
-  const _ListHeader({required this.songs, required this.query});
+  const _ListHeader({
+    required this.songs,
+    required this.query,
+    required this.status,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1529,6 +1627,8 @@ class _ListHeader extends ConsumerWidget {
     final noun = query.isEmpty
         ? 'morceau${count > 1 ? 'x' : ''}'
         : 'résultat${count > 1 ? 's' : ''}';
+    final indexing =
+        query.isNotEmpty && ref.watch(lyricsSearchMatchesProvider).indexing;
     return SizedBox(
       height: kLibraryListHeaderHeight,
       child: Padding(
@@ -1537,10 +1637,15 @@ class _ListHeader extends ConsumerWidget {
           children: [
             Expanded(
               child: Text(
-                '$count $noun',
+                indexing
+                    ? '$count $noun · recherche dans les paroles…'
+                    : '$count $noun',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
+            if (status == LyricsStatus.synced) const _WordsOnlyChip(),
             if (query.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.playlist_add),
@@ -1552,7 +1657,15 @@ class _ListHeader extends ConsumerWidget {
                   suggestedName: query,
                 ),
               ),
-            PlaySongsButtons(songs: songs),
+            PlaySongsButtons(
+              songs: songs,
+              queueName: libraryQueueName(
+                tab: status,
+                wordsOnly: status == LyricsStatus.synced &&
+                    ref.watch(syncedWordsOnlyProvider),
+                query: query,
+              ),
+            ),
           ],
         ),
       ),
@@ -1562,14 +1675,74 @@ class _ListHeader extends ConsumerWidget {
 
 /// Shown when a tab has nothing in it — which is not the same as the phone
 /// having no music, and not the same as a search that matched nothing.
-class _EmptyTab extends StatelessWidget {
+/// « Mot à mot » on the Synchronisées tab: only the songs whose lyrics are
+/// timed word by word (karaoke), the others hidden.
+class _WordsOnlyChip extends ConsumerWidget {
+  const _WordsOnlyChip();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final on = ref.watch(syncedWordsOnlyProvider);
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: FilterChip(
+        label: const Text('Mot à mot'),
+        tooltip: on
+            ? 'Afficher toutes les paroles synchronisées'
+            : 'N’afficher que les paroles mot à mot',
+        selected: on,
+        visualDensity: VisualDensity.compact,
+        onSelected: (value) =>
+            ref.read(syncedWordsOnlyProvider.notifier).state = value,
+      ),
+    );
+  }
+}
+
+class _EmptyTab extends ConsumerWidget {
   final LyricsStatus tab;
   final String query;
 
-  const _EmptyTab({required this.tab, required this.query});
+  /// The « Mot à mot » filter is on: say so, and offer to lift it — the
+  /// header that carries the chip is gone with the list.
+  final bool wordsOnly;
+
+  const _EmptyTab({
+    required this.tab,
+    required this.query,
+    this.wordsOnly = false,
+  });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (wordsOnly) {
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _CenteredMessage(
+            icon: Icons.lyrics_outlined,
+            title: 'Aucune parole mot à mot',
+            message: query.isNotEmpty
+                ? 'Aucun morceau mot à mot ne correspond à « $query ».'
+                : 'Aucun morceau synchronisé n’a encore de paroles calées '
+                      'mot par mot.',
+          ),
+          TextButton(
+            onPressed: () =>
+                ref.read(syncedWordsOnlyProvider.notifier).state = false,
+            child: const Text('Afficher toutes les synchronisées'),
+          ),
+        ],
+      );
+    }
+    if (query.isNotEmpty && ref.watch(lyricsSearchMatchesProvider).indexing) {
+      return const _CenteredMessage(
+        icon: Icons.manage_search,
+        title: 'Recherche dans les paroles…',
+        message: 'La première recherche lit les paroles de toute la '
+            'bibliothèque : quelques secondes.',
+      );
+    }
     if (query.isNotEmpty) {
       return _CenteredMessage(
         icon: Icons.search_off,

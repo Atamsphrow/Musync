@@ -26,7 +26,12 @@ dependencies:
   just_audio: ^0.9.43
   audio_service: ^0.18.17
   audio_session: ^0.1.25
-  just_audio_background: ^0.0.1-beta.14
+  # Vendored copy of just_audio_background 0.0.1-beta.17, see
+  # packages/just_audio_background: the notification's Stop button is
+  # replaced by the app's lyrics-bubble toggle, and its custom action is
+  # handed back to the app.
+  just_audio_background:
+    path: packages/just_audio_background
 
   # Direct, not transitive, because main.dart names JustAudioPlatform: the one
   # fact that decides whether a media notification can exist is whether

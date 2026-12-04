@@ -12,9 +12,22 @@ import 'package:musync/features/library/ui/widgets/song_tile.dart';
 /// The list itself: a header (count, Tout lire, Aléatoire) and one
 /// [SongTile] per track. A tap plays the list from that track.
 class SongCollectionList extends ConsumerWidget {
-  const SongCollectionList({super.key, required this.songs, this.empty});
+  const SongCollectionList({
+    super.key,
+    required this.songs,
+    this.empty,
+    this.badgeFor,
+    this.queueName,
+  });
 
   final List<Song> songs;
+
+  /// The name the list is kept under among the queues when it is played.
+  final String? queueName;
+
+  /// A count to show on each row (see [SongTile.badge]): the short text and
+  /// its spoken form, or null for none.
+  final ({String badge, String label})? Function(Song song)? badgeFor;
 
   /// Shown instead of the list when [songs] is empty.
   final Widget? empty;
@@ -41,7 +54,7 @@ class SongCollectionList extends ConsumerWidget {
                       style: textTheme.bodySmall,
                     ),
                   ),
-                  PlaySongsButtons(songs: songs),
+                  PlaySongsButtons(songs: songs, queueName: queueName),
                 ],
               ),
             ),
@@ -52,6 +65,8 @@ class SongCollectionList extends ConsumerWidget {
           itemCount: count,
           itemBuilder: (context, index) => SongTile(
             song: songs[index],
+            badge: badgeFor?.call(songs[index])?.badge,
+            badgeLabel: badgeFor?.call(songs[index])?.label,
             onTap: () => Navigator.pushNamed(
               context,
               AppRoutes.player,
@@ -59,6 +74,7 @@ class SongCollectionList extends ConsumerWidget {
                 song: songs[index],
                 queue: songs,
                 index: index,
+                queueName: queueName,
               ),
             ),
           ),

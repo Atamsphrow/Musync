@@ -19,11 +19,15 @@ import 'core/services/error_capture.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/artwork_scheme_provider.dart';
 import 'features/bubble/providers/bubble_provider.dart';
+import 'features/bubble/providers/notification_bubble_button.dart';
 import 'features/bubble/ui/lyrics_bubble.dart';
 import 'features/player/data/audio_player_service.dart';
 import 'features/player/providers/lyrics_provider.dart';
 import 'features/settings/providers/lyrics_appearance_provider.dart';
+import 'core/ui/keyboard_focus_guard.dart';
+import 'features/player/providers/notification_lyric_line.dart';
 import 'features/player/providers/player_provider.dart';
+import 'features/settings/providers/playback_settings_provider.dart';
 import 'features/ai_assistant/data/automation_runner.dart';
 import 'features/lyrics/providers/background_lyrics_provider.dart';
 import 'features/library/providers/favorites_provider.dart';
@@ -210,9 +214,11 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
   Brightness _platformBrightness =
       WidgetsBinding.instance.platformDispatcher.platformBrightness;
 
-  /// The brightness the app last rendered at: the artwork prewarm below
-  /// must compute the scheme the player will actually ask for.
-  Brightness _brightness = Brightness.dark;
+  /// The brightness the app renders at: the artwork prewarm below must
+  /// compute the scheme the player will actually ask for. Set in initState
+  /// — the prewarm's first call runs there, before any build — and kept in
+  /// step by [build].
+  late Brightness _brightness;
 
   @override
   void didChangePlatformBrightness() {
@@ -260,18 +266,35 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
     ref.read(favoritesReconcilerProvider);
     // Widget d'écran d'accueil (Android) : morceau en cours et commandes.
     startHomeWidgetBridge(ref);
+    // Notification : le bouton de la bulle de paroles à la place de Stop.
+    startNotificationBubbleButton(ref);
+    // La ligne en cours dans la notification (Paramètres › Lecture).
+    startNotificationLyricLine(ref);
+    // Fondu entre morceaux : le réglage suit le lecteur, chargé ou modifié.
+    ref.listenManual(playbackSettingsProvider, (_, settings) {
+      ref.read(audioPlayerServiceProvider).trackFade = settings.trackFade;
+    }, fireImmediately: true);
     // Ouverture du lecteur sans à-coup : le schéma de couleurs dérivé de
     // la pochette est calculé dès que le morceau change, pas au moment où
     // l'écran monte. Quand il arrivait en pleine transition, tout l'écran
     // se re-thémait d'un coup et l'agrandissement semblait se figer à
     // mi-course. La luminosité de la requête est celle de l'app (réglage
     // Apparence › Thème), comme dans l'écran de lecture.
-    // `fireImmediately` couvre le morceau déjà en cours au démarrage.
+    // `fireImmediately` couvre le morceau déjà en cours au démarrage : la
+    // luminosité est donc résolue ici, avant le premier build (le réglage
+    // chargé plus tard, ou un changement de thème, relance le préchauffage
+    // depuis build).
+    _brightness = _resolveBrightness();
     ref.listenManual(currentSongProvider, (previous, next) {
       if (next == null) return;
       unawaited(warmArtworkScheme(ref, next.id, _brightness));
     }, fireImmediately: true);
   }
+
+  Brightness _resolveBrightness() => effectiveBrightness(
+    ref.read(lyricsAppearanceProvider).themePreference,
+    _platformBrightness,
+  );
 
   @override
   void dispose() {
@@ -295,6 +318,8 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
         // Another app may have rewritten the current file's tag while we were
         // away (Musicolet, a tag editor): re-read the lyrics if it did.
         refreshLyricsOnForeground(ref);
+        // L'autorisation « par-dessus » a pu être donnée entre-temps.
+        unawaited(refreshNotificationBubbleButton(ref));
       }
     }
   }
@@ -312,7 +337,18 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
       lyricsAppearanceProvider.select((a) => a.themePreference),
     );
     final brightness = effectiveBrightness(preference, _platformBrightness);
-    _brightness = brightness;
+    if (brightness != _brightness) {
+      _brightness = brightness;
+      // The stored theme landed (or the user or the system changed it):
+      // the scheme warmed so far is for the other brightness.
+      final song = ref.read(currentSongProvider);
+      if (song != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || brightness != _brightness) return;
+          unawaited(warmArtworkScheme(ref, song.id, brightness));
+        });
+      }
+    }
 
     return DynamicColorBuilder(
       builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
@@ -355,6 +391,9 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
             navigatorObservers: [appRouteObserver],
             scaffoldMessengerKey: appMessengerKey,
             navigatorKey: appNavigatorKey,
+            // No field keeps its focus once the keyboard is gone.
+            builder: (context, child) =>
+                KeyboardFocusGuard(child: child ?? const SizedBox.shrink()),
           ),
         );
       },

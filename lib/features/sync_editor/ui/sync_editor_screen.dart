@@ -43,9 +43,10 @@ class SyncEditorScreen extends ConsumerStatefulWidget {
   final int? initialLineIndex;
 
   /// First line this window shows, when it opens as a second window from
-  /// a line's overflow menu ("Synchroniser à partir d'ici"). The earlier
-  /// lines are hidden, not dropped: the editor still owns the whole lyric
-  /// and saves it whole. Null shows the full list.
+  /// a line's overflow menu (« Décaler à partir d'ici »). The earlier lines
+  /// are hidden, not dropped: the editor still owns the whole lyric and
+  /// saves it whole — but this window's shifts (±, reset, « Caler ici »)
+  /// move this line and the following ones only. Null shows the full list.
   final int? fromLineIndex;
 
   const SyncEditorScreen({
@@ -153,13 +154,15 @@ class _SyncEditorScreenState extends ConsumerState<SyncEditorScreen> {
   void _alignHere() {
     final position = ref.read(audioPlayerServiceProvider).position;
     final state = ref.read(syncEditorProvider(widget.song));
-    final delta = _editor.alignAllFrom(state.cursor, position);
+    final from = widget.fromLineIndex == null ? 0 : _fromLine();
+    final delta = _editor.alignFrom(from, state.cursor, position);
 
     final message = delta == null
         ? 'Ligne calée. Il faut une ligne déjà datée pour décaler le reste.'
         : delta == Duration.zero
         ? 'Déjà au bon endroit — rien à décaler.'
-        : 'Tout décalé de ${delta.isNegative ? '−' : '+'}'
+        : '${from > 0 ? 'Suite décalée' : 'Tout décalé'} de '
+              '${delta.isNegative ? '−' : '+'}'
               '${delta.abs().inMilliseconds} ms.';
 
     ScaffoldMessenger.of(context).showOnly(SnackBar(content: Text(message)));
@@ -236,11 +239,19 @@ class _SyncEditorScreenState extends ConsumerState<SyncEditorScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final state = ref.watch(syncEditorProvider(widget.song));
-    final position = ref.watch(positionProvider).valueOrNull ?? Duration.zero;
-
     // Highlighting follows the sorted view, since that is the order playback
     // actually visits the lines in.
-    final playingLine = state.asSyncedLyrics.getLineAt(position);
+    //
+    // Only the playing *line* is watched, not the position: the position
+    // ticks about five times a second, and watching it here rebuilt the
+    // whole editor (scaffold, every visible line, the scroll callback) on
+    // each tick. The seek bar reads the position itself.
+    final synced = state.asSyncedLyrics;
+    final playingLine = ref.watch(
+      positionProvider.select(
+        (p) => synced.getLineAt(p.valueOrNull ?? Duration.zero),
+      ),
+    );
 
     final requested = widget.initialMode;
     if (!state.isLoading && !_modeApplied && requested != null) {
@@ -389,11 +400,15 @@ class _SyncEditorScreenState extends ConsumerState<SyncEditorScreen> {
             ? null
             : _TransportBar(
                 song: widget.song,
-                position: position,
                 state: state,
                 onStampCursor: _stampCursor,
-                onOffset: _editor.offsetAll,
-                onResetOffset: _editor.resetOffset,
+                fromLine: widget.fromLineIndex == null ? 0 : _fromLine(),
+                onOffset: (delta) => widget.fromLineIndex == null
+                    ? _editor.offsetAll(delta)
+                    : _editor.offsetFrom(_fromLine(), delta),
+                onResetOffset: () => widget.fromLineIndex == null
+                    ? _editor.resetOffset()
+                    : _editor.resetOffsetFrom(_fromLine()),
                 onAlignHere: _alignHere,
               ),
       ),
@@ -741,22 +756,25 @@ const int _offsetStepMs = 100;
 
 class _TransportBar extends ConsumerWidget {
   final Song song;
-  final Duration position;
   final SyncEditorState state;
   final VoidCallback onStampCursor;
   final ValueChanged<Duration> onOffset;
   final VoidCallback onResetOffset;
+
+  /// First line the shifts move: 0 for the whole song, the window's line
+  /// in « Décaler à partir d'ici ».
+  final int fromLine;
 
   /// Measures the drift from the cursor line and shifts the whole song by it.
   final VoidCallback onAlignHere;
 
   const _TransportBar({
     required this.song,
-    required this.position,
     required this.state,
     required this.onStampCursor,
     required this.onOffset,
     required this.onResetOffset,
+    this.fromLine = 0,
     required this.onAlignHere,
   });
 
@@ -767,7 +785,11 @@ class _TransportBar extends ConsumerWidget {
     final service = ref.watch(audioPlayerServiceProvider);
     final isPlaying = ref.watch(isPlayingProvider);
 
-    final offset = state.globalOffset.inMilliseconds;
+    final partial = fromLine > 0;
+    final offset = partial
+        ? (state.partialOffsets[fromLine] ?? Duration.zero).inMilliseconds
+        : state.globalOffset.inMilliseconds;
+    final scope = partial ? 'la suite' : 'tout';
     final offsetLabel = offset == 0
         ? 'Décalage : 0 ms'
         : 'Décalage : ${offset > 0 ? '+' : ''}$offset ms';
@@ -780,7 +802,7 @@ class _TransportBar extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _SeekBar(song: song, position: position),
+              _SeekBar(song: song),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -823,7 +845,7 @@ class _TransportBar extends ConsumerWidget {
                 children: [
                   IconButton(
                     icon: const Icon(Icons.remove),
-                    tooltip: 'Décaler tout de -$_offsetStepMs ms',
+                    tooltip: 'Décaler $scope de -$_offsetStepMs ms',
                     onPressed: state.isEmpty
                         ? null
                         : () => onOffset(
@@ -845,7 +867,7 @@ class _TransportBar extends ConsumerWidget {
                   ),
                   IconButton(
                     icon: const Icon(Icons.add),
-                    tooltip: 'Décaler tout de +$_offsetStepMs ms',
+                    tooltip: 'Décaler $scope de +$_offsetStepMs ms',
                     onPressed: state.isEmpty
                         ? null
                         : () => onOffset(
@@ -871,7 +893,7 @@ class _TransportBar extends ConsumerWidget {
                       ? onAlignHere
                       : null,
                   icon: const Icon(Icons.published_with_changes, size: 18),
-                  label: const Text('Caler ici et décaler tout'),
+                  label: Text('Caler ici et décaler $scope'),
                 ),
               ),
             ],
@@ -888,9 +910,8 @@ class _TransportBar extends ConsumerWidget {
 /// and makes the audio stutter; the thumb follows the finger locally instead.
 class _SeekBar extends ConsumerStatefulWidget {
   final Song song;
-  final Duration position;
 
-  const _SeekBar({required this.song, required this.position});
+  const _SeekBar({required this.song});
 
   @override
   ConsumerState<_SeekBar> createState() => _SeekBarState();
@@ -909,7 +930,8 @@ class _SeekBarState extends ConsumerState<_SeekBar> {
     final max = duration.inMilliseconds.toDouble();
     if (max <= 0) return const SizedBox(height: 48);
 
-    final value = (_dragValue ?? widget.position.inMilliseconds.toDouble())
+    final position = ref.watch(positionProvider).valueOrNull ?? Duration.zero;
+    final value = (_dragValue ?? position.inMilliseconds.toDouble())
         .clamp(0.0, max);
 
     return Column(

@@ -47,6 +47,13 @@ abstract final class AtomicFile {
     Future<void> Function(File temp) fill,
   ) {
     return _lockFor(file.path).synchronized(() async {
+      if (_quarantined.contains(file.path)) {
+        throw FileSystemException(
+          'Fichier illisible qui n’a pas pu être mis de côté : il n’est pas '
+          'réécrit, pour ne pas perdre son contenu',
+          file.path,
+        );
+      }
       final temp = File('${file.path}.tmp');
       try {
         // The parent may be gone — Android clears a cache directory whenever it
@@ -68,4 +75,40 @@ abstract final class AtomicFile {
       }
     });
   }
+
+  /// Files that could not be read and could not be set aside either: never
+  /// written again in this run, so their contents survive for a later look.
+  static final Set<String> _quarantined = <String>{};
+
+  /// Refuses every later write to [file] in this run, leaving it where it
+  /// is: for a file that could not be *read* (an I/O error, perhaps
+  /// passing), which must not be renamed away nor overwritten with the
+  /// empty state its store fell back to.
+  static void quarantine(File file) => _quarantined.add(file.path);
+
+  /// Moves [file] — present on disk but unreadable — out of the way, to
+  /// `<name>.corrupt` or, when that exists already, `<name>.<time>.corrupt`,
+  /// so an earlier copy is never overwritten either.
+  ///
+  /// For the stores that read « unreadable » as « empty » and then save:
+  /// without this, the next save wrote the empty state over the only copy
+  /// of the user's data. Returns the copy it made, or null when [file] is
+  /// absent. When the move itself fails, [file] is quarantined: every later
+  /// write to it in this run throws instead of overwriting it.
+  static Future<File?> setAside(File file) =>
+      _lockFor(file.path).synchronized(() async {
+        if (!await file.exists()) return null;
+        try {
+          var target = File('${file.path}.corrupt');
+          if (await target.exists()) {
+            target = File(
+              '${file.path}.${DateTime.now().millisecondsSinceEpoch}.corrupt',
+            );
+          }
+          return await file.rename(target.path);
+        } on FileSystemException {
+          _quarantined.add(file.path);
+          rethrow;
+        }
+      });
 }

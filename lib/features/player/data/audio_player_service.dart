@@ -10,6 +10,7 @@ import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/data/artwork_bytes_cache.dart';
 import 'package:musync/features/player/data/artwork_cache.dart';
+import 'package:musync/features/player/data/idle_stop_timer.dart';
 import 'package:musync/features/player/data/last_song_store.dart';
 import 'package:musync/features/player/data/playback_state_store.dart';
 import 'package:musync/features/player/data/queue_shuffle_order.dart';
@@ -145,6 +146,17 @@ class AudioPlayerService {
   /// false when something cancelled it (pause, skip, a new track…).
   Completer<bool>? _fadeOutCompleter;
 
+  /// How long a pause lasts before the player stops and the media
+  /// notification goes away. The next play reloads the queue where it was.
+  static const Duration notificationIdleTimeout = Duration(minutes: 5);
+
+  late final IdleStopTimer _idleStop = IdleStopTimer(
+    timeout: notificationIdleTimeout,
+    onExpire: _stopForIdle,
+  );
+  StreamSubscription<PlayerState>? _idleStateSubscription;
+  StreamSubscription<PositionDiscontinuity>? _idleTouchSubscription;
+
   /// Vrai quand la lecture a été mise en pause par le début d'une
   /// interruption audio (appel) : sert à décider de la reprise auto à la fin.
   bool _wasPlayingBeforeInterruption = false;
@@ -157,6 +169,9 @@ class AudioPlayerService {
   DateTime _lastPositionSave = DateTime.fromMillisecondsSinceEpoch(0);
 
   AudioPlayerService() : _player = AudioPlayer() {
+    // Notification and lock-screen seeks bypass this class: told of them, it
+    // does not take them for a stale position (see [_markOwnJump]).
+    JustAudioBackground.onExternalSeek = _markOwnJump;
     // The player drives the current index, not the other way round: skipping
     // from the notification or the lock screen never passes through this class.
     _indexSubscription = _player.currentIndexStream.listen((index) {
@@ -187,6 +202,7 @@ class AudioPlayerService {
     // early (the new track's position, near zero); this keeps the stored
     // position close to where playback really is.
     _positionSubscription = _player.positionStream.listen((position) {
+      _applyTrackFade(position);
       final song = _currentSong;
       if (song == null || !_player.playing || position <= Duration.zero) {
         return;
@@ -205,6 +221,51 @@ class AudioPlayerService {
       onError: _onPlaybackError,
     );
     unawaited(_watchBecomingNoisy());
+    // Paused for [notificationIdleTimeout] without anyone touching the
+    // player: it stops, and the notification with it.
+    _idleStateSubscription = _player.playerStateStream.listen((state) {
+      _idleStop.update(
+        playing: isEffectivelyPlaying(
+          playing: state.playing,
+          processingState: state.processingState,
+        ),
+        active:
+            state.processingState != ProcessingState.idle &&
+            _player.audioSource != null,
+      );
+    });
+    // A seek or a skip — from the app or the notification — restarts it.
+    _idleTouchSubscription = _player.positionDiscontinuityStream.listen(
+      (discontinuity) {
+        _idleStop.touch();
+        _onTrackFadeDiscontinuity(discontinuity);
+      },
+    );
+  }
+
+  /// The pause has lasted [notificationIdleTimeout]: stop the player, which
+  /// removes the media notification. The queue, its shuffled order and the
+  /// position stay: the next play reloads them where they were.
+  Future<void> _stopForIdle() async {
+    if (isPlaying) return;
+    try {
+      await checkpointPosition();
+      _persistPlaybackState();
+      _orderOf(_player.audioSource)?.keepOrderOnNextShuffle();
+      DebugLog.instance.info(
+        'Player',
+        'pause depuis ${notificationIdleTimeout.inMinutes} min : '
+        'arrêt, la notification disparaît',
+      );
+      await _player.stop();
+    } catch (error, stack) {
+      DebugLog.instance.error(
+        'Player',
+        'Arrêt après la pause prolongée impossible',
+        error: error,
+        stackTrace: stack,
+      );
+    }
   }
 
   /// Headphones unplugged (or Bluetooth dropped) mid-playback: pause at
@@ -354,9 +415,21 @@ class AudioPlayerService {
   }) {
     final current = _currentSong;
     if (current == null) return;
-    _currentSong = current.copyWith(title: title, artist: artist, album: album);
+    final updated = current.copyWith(
+      title: title,
+      artist: artist,
+      album: album,
+    );
+    _currentSong = updated;
     if (!_currentSongController.isClosed) {
       _currentSongController.add(_currentSong);
+    }
+    // The queue too: skipping away and back used to bring the old title
+    // back from `_queue`.
+    if (_queue.any((s) => s.id == current.id)) {
+      _queue = List.unmodifiable([
+        for (final s in _queue) s.id == current.id ? updated : s,
+      ]);
     }
   }
 
@@ -464,8 +537,31 @@ class AudioPlayerService {
     List<Song>? queue,
     int? index,
     Duration? fadeIn,
+  }) => _startSong(song, queue: queue, index: index, fadeIn: fadeIn);
+
+  /// « Aléatoire » on [queue], starting at [song] (its slot [index]): a fresh
+  /// shuffled order that begins at [song] and runs through every other
+  /// track. Shuffle mode must already be on.
+  ///
+  /// Not [playSong]: when [queue] is already the playing queue, playSong
+  /// only seeks to the track inside the existing shuffled run — every track
+  /// placed before it in that run was then never played.
+  Future<void> playShuffled(
+    Song song, {
+    required List<Song> queue,
+    required int index,
+  }) => _startSong(song, queue: queue, index: index, reshuffle: true);
+
+  Future<void> _startSong(
+    Song song, {
+    List<Song>? queue,
+    int? index,
+    Duration? fadeIn,
+    bool reshuffle = false,
   }) {
-    _cancelVolumeFade();
+    // Eager, not inside the gate: a sleep-timer fade-out must be silenced
+    // right now, before its own completion handler looks at the player.
+    final settled = _endFadeQuietly();
     final previous = _playSongGate;
     // The gate serializes the expensive, stateful part: building the audio
     // source and seeking. Starting playback stays outside it on purpose:
@@ -474,8 +570,8 @@ class AudioPlayerService {
     // holding the gate that long would wedge every later tap on a song
     // behind the current one. The caller's future still reports play()
     // errors.
-    final setup = (previous ?? Future.value()).then(
-      (_) => _playSong(song, queue: queue, index: index),
+    final setup = Future.wait([settled, previous ?? Future.value()]).then(
+      (_) => _playSong(song, queue: queue, index: index, reshuffle: reshuffle),
     );
     _playSongGate = setup.then<void>((_) {}, onError: (_) {});
     return setup.then((_) {
@@ -486,13 +582,23 @@ class AudioPlayerService {
     });
   }
 
-  Future<void> _playSong(Song song, {List<Song>? queue, int? index}) async {
+  Future<void> _playSong(
+    Song song, {
+    List<Song>? queue,
+    int? index,
+    bool reshuffle = false,
+  }) async {
     final newQueue =
         queue ?? (_queue.contains(song) ? _queue : [..._queue, song]);
     final resolvedIndex = _resolveIndex(newQueue, song, index);
 
+    // The player must hold the queue this service built: after a failed
+    // load just_audio keeps the source it could not open, and a « same
+    // list » seek would then land in that one.
     final sameQueue =
-        _listEquals(newQueue, _queue) && _player.audioSource != null;
+        _listEquals(newQueue, _queue) &&
+        _player.audioSource != null &&
+        identical(_player.audioSource, _queueSource);
     if (sameQueue) {
       // Announce the move before seeking. `currentIndexStream` will report it
       // too, but only once the player gets there — and not at all when the
@@ -500,6 +606,9 @@ class AudioPlayerService {
       // the old track on screen after picking a different one from the same
       // list.
       _setCurrentSong(newQueue.isEmpty ? null : newQueue[resolvedIndex]);
+      if (reshuffle && _player.shuffleModeEnabled) {
+        await _reshuffleFrom(resolvedIndex);
+      }
       await _seekWithRecord(Duration.zero, index: resolvedIndex);
       return;
     }
@@ -514,8 +623,6 @@ class AudioPlayerService {
     // playback back through audio_service.
     AudioBackendCheck.ensureIntercepted();
 
-    final previousQueue = _queue;
-    final previousSong = _currentSong;
     _queue = List.unmodifiable(newQueue);
     final target = _queue.isEmpty ? null : _queue[resolvedIndex];
     _setCurrentSong(target);
@@ -541,20 +648,31 @@ class AudioPlayerService {
 
     final children = [for (final s in _queue) _toSource(s)];
     final (queueSource, queueOrder) = _newQueueSource(children);
-    try {
-      await _player.setAudioSource(queueSource, initialIndex: resolvedIndex);
-      _queueSource = queueSource;
-      _queueOrder = queueOrder;
-    } catch (_) {
-      // The new queue was announced but never loaded (corrupt/missing file):
-      // put the old state back so the UI, the index subscription and the real
-      // source agree again, then let the caller report the failure.
-      _queue = previousQueue;
-      _setCurrentSong(previousSong);
-      rethrow;
-    }
+    // Set before the load, not after: just_audio installs the source even
+    // when it fails to open (corrupt or missing file) and keeps it. Rolling
+    // the queue back to the previous one used to leave the service on the
+    // old list while the player held the new one — Next then moved inside
+    // the new source and the index listener mapped it through the old
+    // list, so the screen and the audio named two different tracks. The
+    // new queue is the truth either way; the caller reports the failure.
+    _queueSource = queueSource;
+    _queueOrder = queueOrder;
+    _markOwnJump();
+    await _player.setAudioSource(queueSource, initialIndex: resolvedIndex);
     // The queue actually changed: the next launch restores all of it.
     _persistPlaybackState();
+  }
+
+  /// A new shuffled order for the installed queue, beginning at [child].
+  ///
+  /// just_audio's own [AudioPlayer.shuffle] starts the order at the
+  /// *current* index, which is still the old track at this point; the
+  /// queue's [QueueShuffleOrder] is told the real start instead. A new
+  /// source needs none of this: just_audio shuffles it from its initial
+  /// index when it is set.
+  Future<void> _reshuffleFrom(int child) async {
+    _orderOf(_player.audioSource)?.startNextShuffleAt(child);
+    await _player.shuffle();
   }
 
   /// Prefers the caller's index, since a library list can legitimately hold the
@@ -624,6 +742,7 @@ class AudioPlayerService {
   /// [_cancelVolumeFade] : pause, stop, suivant/précédent, nouveau playSong.
   void _startVolumeFade(Duration duration) {
     _cancelVolumeFade();
+    _resetTrackFade();
     _fadeTargetVolume = _player.volume <= 0 ? 1.0 : _player.volume;
     final target = _fadeTargetVolume;
     unawaited(_player.setVolume(VolumeFade.startVolume * target));
@@ -642,17 +761,60 @@ class AudioPlayerService {
     });
   }
 
-  /// Annule le fondu en cours et restaure le volume cible : une pause en
-  /// plein fondu suivie d'une reprise ne doit pas laisser la lecture à
-  /// volume réduit.
-  void _cancelVolumeFade() {
-    if (_fadeTimer == null) return;
-    _fadeTimer?.cancel();
+  /// Arrête le fondu en cours sans toucher au volume, et règle un
+  /// [fadeOutAndPause] en cours comme annulé. Rend le volume à restaurer,
+  /// ou null quand aucun fondu ne tournait.
+  ///
+  /// Le volume reste où le fondu l'avait laissé : c'est à l'appelant de le
+  /// remettre, au bon moment (voir [_endFadeQuietly]).
+  double? _stopVolumeFade() {
+    final timer = _fadeTimer;
+    if (timer == null) return null;
+    timer.cancel();
     _fadeTimer = null;
-    unawaited(_player.setVolume(_fadeTargetVolume));
     final pending = _fadeOutCompleter;
     _fadeOutCompleter = null;
     if (pending != null && !pending.isCompleted) pending.complete(false);
+    return _fadeTargetVolume;
+  }
+
+  /// Annule le fondu en cours et restaure le volume cible tout de suite :
+  /// une pause en plein fondu suivie d'une reprise ne doit pas laisser la
+  /// lecture à volume réduit.
+  void _cancelVolumeFade() {
+    final restore = _stopVolumeFade();
+    if (restore != null) unawaited(_restoreVolume(restore));
+  }
+
+  /// Puts the volume a fade had moved back to [volume]. Best-effort: a
+  /// failed setVolume must not fail the transport action around it.
+  Future<void> _restoreVolume(double volume) async {
+    try {
+      await _player.setVolume(volume);
+    } catch (_) {
+      // The next fade, or the next track, sets it again.
+    }
+  }
+
+  /// Ends a running fade before a skip or a new track, without a burst.
+  ///
+  /// The sleep timer's fade-out is silenced first — paused, then the volume
+  /// restored — because restoring first played the still-running track at
+  /// full volume for a moment (and, on a skip, started the next one loud
+  /// before the timer paused it): bedtime means silence. A wake-up fade-in
+  /// is simply brought to full volume, as before.
+  Future<void> _endFadeQuietly() async {
+    final fadingOut = _fadeOutCompleter != null;
+    final restore = _stopVolumeFade();
+    if (restore == null) return;
+    if (fadingOut && _player.playing) {
+      try {
+        await _player.pause();
+      } catch (_) {
+        // Restored below either way; the music was nearly silent anyway.
+      }
+    }
+    await _restoreVolume(restore);
   }
 
   /// Lowers the volume to silence over [duration], then pauses and puts the
@@ -660,10 +822,11 @@ class AudioPlayerService {
   /// the music stopping mid-phrase.
   ///
   /// Any transport action meanwhile (pause, skip, a new track) cancels the
-  /// fade through [_cancelVolumeFade], which restores the volume; the call
-  /// then returns false without pausing. True when it paused.
+  /// fade and restores the volume once the audio is paused (see
+  /// [_endFadeQuietly]); the call then returns false. True when it paused.
   Future<bool> fadeOutAndPause(Duration duration) async {
     _cancelVolumeFade();
+    _resetTrackFade();
     if (!isPlaying) return true; // Nothing to land: already silent.
     if (duration <= Duration.zero) {
       await pause();
@@ -716,8 +879,12 @@ class AudioPlayerService {
     if (_player.processingState == ProcessingState.completed) {
       await _seekWithRecord(Duration.zero, index: _player.currentIndex);
     }
-    await _player.play();
+    // Before play(), not after: just_audio's play() completes only when
+    // playback stops, so a fade started after it ran once the music had
+    // ended — the alarm resumed at full volume, and the next manual play
+    // came back quiet.
     if (fadeIn != null) _startVolumeFade(fadeIn);
+    await _player.play();
   }
 
   /// Persists the current track and position right now, outside the 15s
@@ -740,15 +907,28 @@ class AudioPlayerService {
     // pause transition cannot lose the position — but a failing save must
     // never block the actual pause (e.g. headphones unplugged with a full
     // disk: the music still has to stop).
-    _cancelVolumeFade();
-    await checkpointPosition();
-    await _player.pause();
+    //
+    // A fade in progress stops where it is, and its volume comes back only
+    // once the audio is paused: restoring it first played the end of the
+    // sleep timer's fade-out at full volume for as long as the checkpoint
+    // write took.
+    final restore = _stopVolumeFade();
+    try {
+      await checkpointPosition();
+      await _player.pause();
+    } finally {
+      if (restore != null) await _restoreVolume(restore);
+    }
   }
 
-  Future<void> stop() {
-    _cancelVolumeFade();
+  Future<void> stop() async {
+    final restore = _stopVolumeFade();
     _wasPlayingBeforeInterruption = false;
-    return _player.stop();
+    try {
+      await _player.stop();
+    } finally {
+      if (restore != null) await _restoreVolume(restore);
+    }
   }
 
   /// Re-opens the playback state from when the app was last closed: the whole
@@ -819,6 +999,7 @@ class AudioPlayerService {
       final (queueSource, queueOrder) = _newQueueSource([
         for (final s in queue) _toSource(s),
       ]);
+      _markOwnJump();
       await _player.setAudioSource(queueSource, initialIndex: index);
       _queueSource = queueSource;
       _queueOrder = queueOrder;
@@ -872,7 +1053,215 @@ class AudioPlayerService {
   /// consequence is only a restart of the track.
   Future<void> _seekWithRecord(Duration position, {int? index}) {
     _lastServiceSeekAt = DateTime.now();
+    _recentSeekTargets.add(position);
+    if (_recentSeekTargets.length > _seekTargetsKept) {
+      _recentSeekTargets.removeAt(0);
+    }
     return _player.seek(position, index: index);
+  }
+
+  // ── Fondu entre morceaux ──
+
+  /// Durée du fondu entre morceaux (Paramètres › Bibliothèque) ; zéro :
+  /// désactivé. Un seul lecteur : la fin descend, le suivant monte, sans
+  /// superposition — le passage reste sans blanc grâce à la file préparée.
+  Duration _trackFade = Duration.zero;
+
+  /// Le gain posé par le fondu (1 : volume plein).
+  double _trackFadeGain = 1.0;
+
+  /// Vrai juste après un passage automatique au morceau suivant : son début
+  /// monte en fondu. Faux après un saut, un « suivant » ou un seek.
+  bool _fadingIn = false;
+
+  Duration get trackFade => _trackFade;
+
+  set trackFade(Duration value) {
+    _trackFade = value < Duration.zero ? Duration.zero : value;
+    if (_trackFade == Duration.zero) _resetTrackFade();
+  }
+
+  /// Pure gain of the track fade at [position], exposed for tests.
+  ///
+  /// Falls over the last [fade] of a track that is followed by another
+  /// ([fadeOut]), rises over the first [fade] after an automatic advance
+  /// ([fadeIn]); squared, like the alarm fade, because the ear hears
+  /// loudness logarithmically. A track shorter than two fades is left alone.
+  @visibleForTesting
+  static double trackFadeGain({
+    required Duration position,
+    required Duration? duration,
+    required Duration fade,
+    required bool fadeOut,
+    required bool fadeIn,
+  }) {
+    if (fade <= Duration.zero) return 1.0;
+    final fadeMs = fade.inMilliseconds;
+    var linear = 1.0;
+    if (fadeOut && duration != null && duration > fade * 2) {
+      final left = (duration - position).inMilliseconds;
+      if (left < fadeMs) linear = (left / fadeMs).clamp(0.0, 1.0);
+    }
+    if (fadeIn && position < fade) {
+      final rising = (position.inMilliseconds / fadeMs).clamp(0.0, 1.0);
+      if (rising < linear) linear = rising;
+    }
+    return linear * linear;
+  }
+
+  void _applyTrackFade(Duration position) {
+    if (_trackFade == Duration.zero) return;
+    // The alarm's fade-in and the sleep timer's fade-out own the volume
+    // while they run.
+    if (_fadeTimer != null || _fadeOutCompleter != null) return;
+    if (_fadingIn && position >= _trackFade) _fadingIn = false;
+    final loop = _player.loopMode;
+    final gain = trackFadeGain(
+      position: position,
+      duration: _player.duration,
+      fade: _trackFade,
+      fadeOut: loop != LoopMode.one && (_player.hasNext || loop == LoopMode.all),
+      fadeIn: _fadingIn,
+    );
+    _setTrackFadeGain(gain);
+  }
+
+  void _setTrackFadeGain(double gain) {
+    // Small steps are not worth a platform call; reaching 1 always is.
+    if ((gain - _trackFadeGain).abs() < 0.02 &&
+        !(gain == 1.0 && _trackFadeGain != 1.0)) {
+      return;
+    }
+    _trackFadeGain = gain;
+    unawaited(_player.setVolume(gain).catchError((Object _) {}));
+  }
+
+  /// Pure fade-in decision at a track change, exposed for tests: only when
+  /// the previous track really faded out (its gain is low) — never at a
+  /// repeat-one loop, after a track too short to fade, or while the alarm
+  /// or the sleep timer owns the volume.
+  @visibleForTesting
+  static bool shouldFadeIn({
+    required bool autoAdvance,
+    required double gainBefore,
+    required bool loopOne,
+    required bool otherFadeRunning,
+  }) =>
+      autoAdvance && gainBefore < 0.5 && !loopOne && !otherFadeRunning;
+
+  void _onTrackFadeDiscontinuity(PositionDiscontinuity discontinuity) {
+    if (_trackFade == Duration.zero) return;
+    final otherFade = _fadeTimer != null || _fadeOutCompleter != null;
+    if (otherFade) return;
+    if (shouldFadeIn(
+      autoAdvance:
+          discontinuity.reason == PositionDiscontinuityReason.autoAdvance,
+      gainBefore: _trackFadeGain,
+      loopOne: _player.loopMode == LoopMode.one,
+      otherFadeRunning: otherFade,
+    )) {
+      // The previous track faded out: this one rises from silence.
+      _fadingIn = true;
+      _setTrackFadeGain(0.0);
+    } else {
+      // A seek or a skip: full volume at once, wherever it lands.
+      _resetTrackFade();
+    }
+  }
+
+  /// Back to full volume, no fade in progress.
+  void _resetTrackFade() {
+    _fadingIn = false;
+    if (_trackFadeGain != 1.0) _setTrackFadeGain(1.0);
+  }
+
+  /// A jump of ours that does not go through [_seekWithRecord] (next,
+  /// previous, a new queue): its events must not read as a stale anchor or
+  /// a loop — the journal showed « suivant » corrected as a stale seek.
+  void _markOwnJump() => _lastServiceSeekAt = DateTime.now();
+
+  /// A corrective seek decided inside [_onPlaybackEvent], run just after it.
+  ///
+  /// Never synchronously: the event is still being broadcast, and
+  /// `AudioPlayer.seek` adds to the same stream — « Cannot fire new event.
+  /// Controller is already firing an event » — so the seek threw before it
+  /// reached the platform and the correction never happened. Skipped if a
+  /// seek of ours or a track change came in between. With [followClock],
+  /// the target moves on by the time that passed, playing.
+  void _deferCorrectiveSeek(
+    Duration position, {
+    int? index,
+    bool followClock = false,
+  }) {
+    final seekBefore = _lastServiceSeekAt;
+    final decidedAt = DateTime.now();
+    Timer.run(() {
+      if (_lastServiceSeekAt != seekBefore) return;
+      if (index != null && _player.currentIndex != index) return;
+      var target = position;
+      if (followClock && _player.playing) {
+        target += DateTime.now().difference(decidedAt) * _player.speed;
+      }
+      unawaited(
+        _seekWithRecord(target, index: index).catchError((Object e) {
+          DebugLog.instance.warning('Player', 'Recalage impossible : $e');
+        }),
+      );
+    });
+  }
+
+  /// The last positions this service sought to. just_audio's Android player
+  /// reports its last seek target (`seekPos`) as the position until a READY
+  /// transition clears it — and a seek on a buffered local file often has
+  /// none. A later pause or resume then broadcasts that old target as the
+  /// position, and everything that extrapolates from it (the lyrics, the
+  /// bubble, the bar) runs behind or ahead of the sound until the next
+  /// seek. Recognising the old target is what tells such an event apart
+  /// from a real jump.
+  final List<Duration> _recentSeekTargets = <Duration>[];
+  static const int _seekTargetsKept = 4;
+
+  /// Whether the player was playing when the previous playback event came:
+  /// a paused event's position is frozen, never extrapolated across the
+  /// pause.
+  bool _lastEventPlaying = false;
+
+  /// Smallest gap between where playback is and where an event claims it is
+  /// for the claim to be a stale seek target rather than jitter.
+  static const Duration _staleAnchorMinGap = Duration(milliseconds: 1500);
+
+  /// How close to a recorded seek target a position must be to be that
+  /// target.
+  static const Duration _seekTargetTolerance = Duration(milliseconds: 25);
+
+  /// Pure stale-seek-anchor test, exposed for tests.
+  ///
+  /// True when an event on the same item puts the position far from where
+  /// playback really is ([expected]) and exactly on a recent seek target,
+  /// with no seek of ours in flight: the platform repeating an old seek
+  /// target after a pause or a resume — what made the lyrics drift after a
+  /// pause resumed from the notification until the next seek.
+  @visibleForTesting
+  static bool shouldCorrectStaleSeekAnchor({
+    required int? prevIndex,
+    required int? eventIndex,
+    required Duration expected,
+    required Duration eventUpdatePosition,
+    required List<Duration> recentSeekTargets,
+    required DateTime? lastServiceSeekAt,
+    required DateTime now,
+  }) {
+    if (prevIndex == null || prevIndex != eventIndex) return false;
+    if (lastServiceSeekAt != null &&
+        now.difference(lastServiceSeekAt) < _ownSeekWindow) {
+      return false;
+    }
+    if ((eventUpdatePosition - expected).abs() < _staleAnchorMinGap) {
+      return false;
+    }
+    return recentSeekTargets.any(
+      (target) => (target - eventUpdatePosition).abs() <= _seekTargetTolerance,
+    );
   }
 
   /// How close to the track end the previous position must sit for a
@@ -982,7 +1371,10 @@ class AudioPlayerService {
   void _onPlaybackEvent(PlaybackEvent event) {
     final now = DateTime.now();
     final prev = _lastPlaybackEvent;
+    final prevWasPlaying = _lastEventPlaying;
     _lastPlaybackEvent = event;
+    _lastEventPlaying =
+        _player.playing && event.processingState == ProcessingState.ready;
     if (prev == null) return;
     if (shouldCorrectIndexAnchor(
       previousIndex: prev.currentIndex,
@@ -997,7 +1389,7 @@ class AudioPlayerService {
         'Player',
         'Ancre de position héritée du morceau précédent : seek(0)',
       );
-      unawaited(_seekWithRecord(Duration.zero, index: event.currentIndex));
+      _deferCorrectiveSeek(Duration.zero, index: event.currentIndex);
       return;
     }
     final duration = event.duration ?? _player.duration;
@@ -1018,7 +1410,34 @@ class AudioPlayerService {
         'Boucle détectée (ancre périmée '
             '${event.updatePosition.inMilliseconds}ms) — recalage seek(0)',
       );
-      unawaited(_seekWithRecord(Duration.zero));
+      _deferCorrectiveSeek(Duration.zero);
+      return;
+    }
+    // Where playback really is: the previous event moved on with the clock
+    // only if it was playing — a paused one stays where it stopped, however
+    // long the pause.
+    final expected = prevWasPlaying
+        ? prev.updatePosition + (now.difference(prev.updateTime) * _player.speed)
+        : prev.updatePosition;
+    if (shouldCorrectStaleSeekAnchor(
+      prevIndex: prev.currentIndex,
+      eventIndex: event.currentIndex,
+      expected: expected,
+      eventUpdatePosition: event.updatePosition,
+      recentSeekTargets: _recentSeekTargets,
+      lastServiceSeekAt: _lastServiceSeekAt,
+      now: now,
+    )) {
+      DebugLog.instance.warning(
+        'Player',
+        'Ancre de position périmée (${event.updatePosition.inMilliseconds}ms, '
+        'ancien seek) au lieu de ${expected.inMilliseconds}ms : recalage',
+      );
+      _deferCorrectiveSeek(
+        expected,
+        index: event.currentIndex,
+        followClock: true,
+      );
     }
   }
 
@@ -1061,21 +1480,27 @@ class AudioPlayerService {
   );
 
   Future<void> next() async {
-    _cancelVolumeFade();
+    await _endFadeQuietly();
     DebugLog.instance.info(
       'Player',
       'next: file=${_queue.length} idx=${_player.currentIndex} hasNext=${_player.hasNext}',
     );
-    if (_player.hasNext) await _player.seekToNext();
+    if (_player.hasNext) {
+      _markOwnJump();
+      await _player.seekToNext();
+    }
   }
 
   Future<void> previous() async {
-    _cancelVolumeFade();
+    await _endFadeQuietly();
     DebugLog.instance.info(
       'Player',
       'prev: file=${_queue.length} idx=${_player.currentIndex} hasPrev=${_player.hasPrevious}',
     );
-    if (_player.hasPrevious) await _player.seekToPrevious();
+    if (_player.hasPrevious) {
+      _markOwnJump();
+      await _player.seekToPrevious();
+    }
   }
 
   /// Moves the track at [oldIndex] to [newIndex] in the playback queue.
@@ -1162,6 +1587,7 @@ class AudioPlayerService {
       // Best-effort: without this, the stopped player still holds the removed
       // track's source and a later play would bring it back from the dead.
       try {
+        _markOwnJump();
         await _player.setAudioSource(
           ConcatenatingAudioSource(children: const []),
         );
@@ -1194,21 +1620,26 @@ class AudioPlayerService {
   /// When the song is already in the queue it is moved instead of duplicated —
   /// "play next" on an already-queued track means "sooner", not "twice". With
   /// no queue loaded at all, this simply starts playback of the song.
-  Future<void> playNext(Song song) async {
+  ///
+  /// False when [song] is the track playing right now: nothing can come
+  /// sooner than that, and moving it onto its own slot used to re-place it
+  /// at random in the shuffled run — changing what played next.
+  Future<bool> playNext(Song song) async {
     final source = _player.audioSource;
     if (source is! ConcatenatingAudioSource || _queue.isEmpty) {
       await playSong(song, queue: [song], index: 0);
-      return;
+      return true;
     }
     final insertAt = (currentIndex + 1).clamp(0, _queue.length);
     final existing = _queue.indexOf(song);
+    if (existing >= 0 && existing == currentIndex) return false;
     final shuffling = _player.shuffleModeEnabled;
     // Already exactly next: nothing to do. Under shuffle « next » is the
     // shuffled successor, not the plain-order neighbour.
     final alreadyNext = shuffling
         ? existing >= 0 && _player.nextIndex == existing
         : existing == insertAt;
-    if (alreadyNext) return;
+    if (alreadyNext) return true;
     // Under shuffle, just_audio would drop the track at a random spot of the
     // shuffled run: « Lire ensuite » then played it whenever. Pin it right
     // after the current track instead.
@@ -1227,6 +1658,34 @@ class AudioPlayerService {
       await source.insert(insertAt, _toSource(song));
     }
     await _reconcileCurrentIndex();
+    return true;
+  }
+
+  /// Adds [songs] at the end of the queue, in order, skipping those already
+  /// in it. With no queue loaded, plays them as a new queue.
+  ///
+  /// Returns how many were added. Under shuffle they land wherever the
+  /// shuffled order puts them, like any queued track.
+  Future<int> addToQueue(List<Song> songs) async {
+    final unique = <Song>[];
+    for (final song in songs) {
+      if (!unique.contains(song)) unique.add(song);
+    }
+    if (unique.isEmpty) return 0;
+    final source = _player.audioSource;
+    if (source is! ConcatenatingAudioSource || _queue.isEmpty) {
+      await playSong(unique.first, queue: unique, index: 0);
+      return unique.length;
+    }
+    final fresh = [
+      for (final song in unique)
+        if (!_queue.contains(song)) song,
+    ];
+    if (fresh.isEmpty) return 0;
+    _queue = List.unmodifiable([..._queue, ...fresh]);
+    await source.addAll([for (final song in fresh) _toSource(song)]);
+    await _reconcileCurrentIndex();
+    return fresh.length;
   }
 
   /// Re-aligns the player's index with [_queue] after an in-place mutation.
@@ -1277,6 +1736,9 @@ class AudioPlayerService {
   /// stream callback, where nothing was waiting to catch it.
   Future<void> dispose() async {
     _cancelVolumeFade();
+    _idleStop.cancel();
+    await _idleStateSubscription?.cancel();
+    await _idleTouchSubscription?.cancel();
     await _positionSubscription?.cancel();
     _positionSubscription = null;
     await _loopWatchSubscription?.cancel();

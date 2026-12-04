@@ -14,8 +14,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-import 'package:musync/core/id3/id3_writer.dart';
+import 'package:musync/core/id3/safe_tag_writer.dart';
 import 'package:musync/core/id3/tag_metadata.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/services/media_store.dart';
@@ -29,32 +28,6 @@ import 'package:musync/features/lyrics/data/filename_guess.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/settings/providers/ai_settings_provider.dart';
-
-/// Verify a copied file byte-for-byte before removing its source or
-/// replacing the original. Reads bounded chunks; storage exhaustion and
-/// partial copies cause a failed operation, not a broken music file.
-Future<bool> _sameFileBytes(File a, File b) async {
-  if (await a.length() != await b.length()) return false;
-  final first = await a.open(mode: FileMode.read);
-  try {
-    final second = await b.open(mode: FileMode.read);
-    try {
-      while (true) {
-        final left = await first.read(256 * 1024);
-        final right = await second.read(256 * 1024);
-        if (left.length != right.length) return false;
-        if (left.isEmpty) return true;
-        for (var i = 0; i < left.length; i++) {
-          if (left[i] != right[i]) return false;
-        }
-      }
-    } finally {
-      await second.close();
-    }
-  } finally {
-    await first.close();
-  }
-}
 
 /// Écrit des tags en suivant le protocole sécurisé de l'éditeur de tags.
 ///
@@ -70,58 +43,12 @@ Future<AiToolResult> _writeTagsSecurely(
   Song song,
   TrackMetadata metadata,
 ) async {
-  final granted = await MediaStore.requestWriteAccess(
+  final error = await writeTagsSafely(
     mediaStoreId: song.id,
-    path: song.filePath,
+    filePath: song.filePath,
+    metadata: metadata,
   );
-  if (!granted) {
-    return AiToolResult.fail('Écriture refusée par le système.');
-  }
-  // Suffixe unique par exécution : deux écritures concurrentes sur le même
-  // morceau ne partagent plus leurs fichiers temporaires.
-  final stamp = DateTime.now().microsecondsSinceEpoch;
-  File? workFile;
-  File? stage;
-  try {
-    final cacheDir = await getTemporaryDirectory();
-    final workPath = p.join(cacheDir.path, 'ai_tag_${song.id}_$stamp.tmp');
-    workFile = File(workPath);
-    if (await workFile.exists()) await workFile.delete();
-    await File(song.filePath).copy(workPath);
-
-    try {
-      await Id3Writer.writeMetadata(workPath, metadata);
-    } on Id3WriteException catch (e) {
-      return AiToolResult.fail(e.message);
-    }
-
-    final target = File(song.filePath);
-    stage = File('${target.path}.musync.$stamp.tmp');
-    if (await stage.exists()) await stage.delete();
-    await workFile.copy(stage.path);
-    if (!await _sameFileBytes(workFile, stage)) {
-      return AiToolResult.fail('Copie incomplète : fichier original préservé.');
-    }
-    await stage.rename(target.path);
-
-    await MediaStore.rescan(target.path);
-  } catch (e) {
-    DebugLog.instance.warning(
-      'OutilsFichiers',
-      'Écriture des tags impossible pour ${song.filePath}',
-      error: e,
-    );
-    return AiToolResult.fail('Écriture impossible — fichier intact.');
-  } finally {
-    // Tout échec (écriture, copie, rename) laissait sinon un .tmp orphelin
-    // dans le cache ou à côté du morceau. Après succès les deux ont déjà
-    // disparu (copie supprimée, stage renommé) : le nettoyage est un no-op.
-    for (final f in [workFile, stage]) {
-      try {
-        if (f != null && await f.exists()) await f.delete();
-      } catch (_) {}
-    }
-  }
+  if (error != null) return AiToolResult.fail(error);
 
   // Le morceau en cours garde ses tags affichés à jour.
   final service = ref.read(audioPlayerServiceProvider);
@@ -669,7 +596,7 @@ Future<bool> _moveFile(File source, String target) async {
     // rename ne traverse pas les volumes : copie puis suppression.
     try {
       final copy = await source.copy(target);
-      if (!await _sameFileBytes(source, copy)) {
+      if (!await sameFileBytes(source, copy)) {
         throw const FileSystemException('Copie incomplète : source conservée');
       }
       await source.delete();

@@ -24,6 +24,8 @@ import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/settings/data/playback_settings.dart';
 import 'package:musync/features/settings/providers/backup_provider.dart';
 import 'package:musync/features/settings/providers/playback_settings_provider.dart';
+import 'package:musync/core/id3/id3_writer.dart';
+import 'package:musync/core/services/debug_log.dart';
 
 /// Cherche les paroles du morceau en cours et les intègre quand c'est sûr.
 ///
@@ -46,7 +48,9 @@ class FetchLyricsTool extends AiTool {
       'l\'utilisateur demande de trouver ses paroles (« chercher », '
       '« trouver en ligne »). Ne remplace jamais seul des paroles '
       'existantes : en dessous de 80 %, il propose les meilleurs '
-      'candidats au lieu d\'écrire.';
+      'candidats au lieu d\'écrire. Quand la première recherche ne donne '
+      'rien de sûr, il la reformule lui-même (titre officiel, sans « feat. » '
+      'ni « remix », autre orthographe) : inutile de le relancer.';
 
   @override
   Map<String, Object?> get parametersSchema => {
@@ -70,7 +74,13 @@ class FetchLyricsTool extends AiTool {
       return AiToolResult.fail('Aucun morceau en cours.');
     }
     final finder = ctx.ref.read(aiLyricsFinderProvider);
-    final result = await finder.findFor(song, explicit: true);
+    // Seul cet outil reformule : c'est une demande explicite, l'utilisateur
+    // attend une réponse, et les autres chemins brûleraient le quota.
+    final result = await finder.findFor(
+      song,
+      explicit: true,
+      reformulate: true,
+    );
     _invalidateLyricsAfterWrite(ctx.ref);
     switch (result.verdict) {
       case LyricsFindVerdict.integrated:
@@ -553,8 +563,19 @@ Future<bool> _writeLyricsUndoable(
       synced: synced,
       unsynced: unsynced,
     );
-  } catch (_) {
-    if (canUndo) await backups.discardLatest(song.filePath);
+  } catch (e, stack) {
+    DebugLog.instance.error(
+      'Paroles IA',
+      'Écriture des paroles impossible : ${song.filePath}',
+      error: e,
+      stackTrace: stack,
+    );
+    // Torn in place: keep the backup, it is the way back.
+    if (canUndo && writeMayHaveChangedFile(e)) {
+      await backups.markWritten(song.filePath);
+    } else if (canUndo) {
+      await backups.discardLatest(song.filePath);
+    }
     return false;
   }
   if (canUndo) await backups.markWritten(song.filePath);

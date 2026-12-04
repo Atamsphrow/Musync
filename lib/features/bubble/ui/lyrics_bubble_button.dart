@@ -1,4 +1,5 @@
-/// The button on "Lecture en cours" that toggles the floating bubble directly.
+/// The button on "Lecture en cours" that toggles « Paroles partout »: the
+/// floating bubble and the line in the notification, together.
 ///
 /// One tap: on when it is off, off when it is on. No sheet — the only bubble
 /// setting (how many lines) lives in Settings / Sources.
@@ -11,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/bubble/providers/bubble_provider.dart';
+import 'package:musync/features/bubble/providers/lyrics_everywhere.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 
 class LyricsBubbleButton extends ConsumerWidget {
@@ -18,23 +20,29 @@ class LyricsBubbleButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final active = ref.watch(lyricsBubbleProvider.select((s) => s.active));
+    // « Paroles partout » : the bubble and the line in the notification
+    // (lock screen, always-on display) together, whatever this phone allows.
+    final active = ref.watch(lyricsEverywhereActiveProvider);
 
     return IconButton(
       isSelected: active,
       icon: const Icon(Icons.picture_in_picture_alt_outlined),
       selectedIcon: const Icon(Icons.picture_in_picture_alt),
-      tooltip: 'Bulle de paroles flottante',
+      tooltip: kLyricsEverywhereName,
       onPressed: () async {
-        final controller = ref.read(lyricsBubbleProvider.notifier);
         if (active) {
-          await controller.stop();
+          await stopLyricsEverywhere(ref);
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showOnly(
+              const SnackBar(content: Text('$kLyricsEverywhereName : arrêté')),
+            );
+          }
           return;
         }
-        final result = await controller.start();
+        final result = await startLyricsEverywhere(ref);
         if (!context.mounted) return;
         switch (result) {
-          case BubbleStart.started:
+          case LyricsEverywhereStart.all:
             // Without a current song there is nothing for the bubble to
             // show: starting playback is impossible, and sending the app
             // to the background would leave an empty bubble floating over
@@ -85,18 +93,26 @@ class LyricsBubbleButton extends ConsumerWidget {
               }
             }
             break;
-          case BubbleStart.permissionDenied:
+          case LyricsEverywhereStart.withoutBubble:
+            // What this phone allows without the bubble: the line on the
+            // lock screen (and the always-on display, where there is one).
             ScaffoldMessenger.of(context).showOnly(
               const SnackBar(
                 content: Text(
-                  'Autorise « Afficher par-dessus les autres '
-                  'applications » pour Musync.',
+                  '$kLyricsEverywhereName : paroles sur l’écran de '
+                  'verrouillage. Pour la bulle, autorisez « Afficher '
+                  'par-dessus les autres applications ».',
                 ),
               ),
             );
-          case BubbleStart.failed:
+          case LyricsEverywhereStart.bubbleFailed:
             ScaffoldMessenger.of(context).showOnly(
-              const SnackBar(content: Text('Impossible d\'ouvrir la bulle.')),
+              const SnackBar(
+                content: Text(
+                  '$kLyricsEverywhereName : paroles sur l’écran de '
+                  'verrouillage ; la bulle n’a pas pu s’ouvrir.',
+                ),
+              ),
             );
         }
       },
