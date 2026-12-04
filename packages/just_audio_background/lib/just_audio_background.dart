@@ -14,6 +14,17 @@ late SwitchAudioHandler _audioHandler;
 late JustAudioPlatform _platform;
 
 /// Provides the [init] method to initialise just_audio for background playback.
+/// Musync: the collapsed view's actions (at most 3) — every control but
+/// Stop and « previous » shown as a custom action; the app's own control
+/// (custom, first) included. Exposed for tests.
+List<int> compactIndicesFor(List<MediaControl> controls) => [
+      for (var i = 0; i < controls.length; i++)
+        if (controls[i].action != MediaAction.stop &&
+            controls[i].customAction?.name !=
+                JustAudioBackground.previousActionName)
+          i,
+    ].take(3).toList();
+
 class JustAudioBackground {
   /// Initialise just_audio for background playback. This should be called from
   /// your app's `main` method. e.g.:
@@ -39,6 +50,17 @@ class JustAudioBackground {
 
   /// Musync: runs the custom actions of [replaceStopWith], by name.
   static Future<void> Function(String name)? onCustomAction;
+
+  /// Musync: the custom action that stands for « previous » while the app's
+  /// control takes its slot.
+  static const String previousActionName = 'musync_previous';
+
+  static const MediaControl previousAsCustom = MediaControl(
+    androidIcon: 'drawable/audio_service_skip_previous',
+    label: 'Précédent',
+    action: MediaAction.custom,
+    customAction: CustomMediaAction(name: previousActionName),
+  );
 
   /// Musync: told of every seek the notification or the lock screen asks
   /// for (seek bar, previous, next), which bypass the app's own service —
@@ -730,6 +752,10 @@ class _PlayerAudioHandler extends BaseAudioHandler
   @override
   Future<dynamic> customAction(String name,
       [Map<String, dynamic>? extras]) async {
+    if (name == JustAudioBackground.previousActionName) {
+      await skipToPrevious();
+      return;
+    }
     final handler = JustAudioBackground.onCustomAction;
     if (handler != null) await handler(name);
   }
@@ -794,13 +820,25 @@ class _PlayerAudioHandler extends BaseAudioHandler
 
   /// Broadcasts the current state to all clients.
   void _broadcastState() {
-    final controls = [
-      if (hasPrevious) MediaControl.skipToPrevious,
-      if (_playing) MediaControl.pause else MediaControl.play,
-      // Musync: the app's own control (the lyrics bubble) in Stop's place.
-      JustAudioBackground.replaceStopWith ?? MediaControl.stop,
-      if (hasNext) MediaControl.skipToNext,
-    ];
+    final appControl = JustAudioBackground.replaceStopWith;
+    // Musync: with the app's control (the lyrics bubble), it takes
+    // « previous »'s slot so the collapsed notification shows it: Android 13+
+    // fills that slot with the first custom action only when « skip to
+    // previous » is not a supported action. « Previous » then stays as a
+    // custom button of the expanded view.
+    final controls = appControl == null
+        ? [
+            if (hasPrevious) MediaControl.skipToPrevious,
+            if (_playing) MediaControl.pause else MediaControl.play,
+            MediaControl.stop,
+            if (hasNext) MediaControl.skipToNext,
+          ]
+        : [
+            appControl,
+            if (_playing) MediaControl.pause else MediaControl.play,
+            if (hasNext) MediaControl.skipToNext,
+            if (hasPrevious) JustAudioBackground.previousAsCustom,
+          ];
     playbackState.add(playbackState.nvalue!.copyWith(
       controls: controls,
       systemActions: {
@@ -808,13 +846,10 @@ class _PlayerAudioHandler extends BaseAudioHandler
         MediaAction.seekForward,
         MediaAction.seekBackward,
       },
-      // The compact view keeps previous / play-pause / next: neither Stop nor
-      // the control that replaces it.
-      androidCompactActionIndices: List.generate(controls.length, (i) => i)
-          .where((i) =>
-              controls[i].action != MediaAction.stop &&
-              controls[i].action != MediaAction.custom)
-          .toList(),
+      // Collapsed (before Android 13, where the app chooses): previous,
+      // play-pause, next without the app's control; with it, the app's
+      // control, play-pause, next.
+      androidCompactActionIndices: compactIndicesFor(controls),
       processingState: _justAudioEvent.errorCode != null
           ? AudioProcessingState.error
           : const {
