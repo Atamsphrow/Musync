@@ -56,6 +56,26 @@ final namedQueuesProvider =
 /// provider keeps its stored index in step with the player's current index,
 /// so re-activating a queue later resumes where playback actually left off
 /// rather than where the snapshot was taken.
+/// How many automatic queues (lists played, see
+/// [NamedQueuesController.remember]) are kept.
+const int kMaxAutoQueues = 10;
+
+/// [queues] with only the last [kMaxAutoQueues] automatic ones — the oldest
+/// go first, never [keep]. Queues the user made are left alone.
+List<NamedQueue> pruneAutoQueues(List<NamedQueue> queues, {String? keep}) {
+  final autos = [for (final q in queues) if (q.auto) q];
+  var excess = autos.length - kMaxAutoQueues;
+  if (excess <= 0) return queues;
+  final drop = <String>{};
+  for (final q in autos) {
+    if (excess == 0) break;
+    if (q.id == keep) continue;
+    drop.add(q.id);
+    excess--;
+  }
+  return [for (final q in queues) if (!drop.contains(q.id)) q];
+}
+
 class NamedQueuesController extends Notifier<NamedQueuesState> {
   final QueueStore _store = QueueStore();
 
@@ -305,6 +325,79 @@ class NamedQueuesController extends Notifier<NamedQueuesState> {
           currentIndex: service.currentIndex,
         );
         state = current.copyWith(queues: List.unmodifiable(queues));
+        await _persist();
+      });
+
+  /// A list was just played as the queue: keep it among the saved queues,
+  /// named after where it came from ([name] : « Synchronisées », « Mot à mot
+  /// juice », « Récents »…), and make it the active one so the edits that
+  /// follow (play next, reorder) land in it.
+  ///
+  /// - The same songs already saved (in any order): that queue becomes the
+  ///   active one again — no duplicate.
+  /// - An automatic queue of the same name: refreshed with these songs.
+  /// - Otherwise a new automatic queue. Only the last [kMaxAutoQueues]
+  ///   automatic queues are kept, the oldest goes; a queue the user created
+  ///   is never removed.
+  Future<void> remember(String name, List<Song> songs, {int index = 0}) =>
+      _serialized(() async {
+        if (songs.isEmpty) return;
+        final current = state;
+        final trimmed = name.trim().isEmpty ? 'Lecture' : name.trim();
+        final at = index.clamp(0, songs.length - 1);
+        var queues = List<NamedQueue>.of(current.queues);
+
+        NamedQueue? existing;
+        for (final q in queues) {
+          if (_sameSongs(q.songs, songs)) {
+            existing = q;
+            break;
+          }
+        }
+        if (existing != null) {
+          final refreshed = existing.copyWith(currentIndex: at);
+          if (existing.auto) {
+            // Most recent last: it is the one played now.
+            queues
+              ..remove(existing)
+              ..add(refreshed);
+          } else {
+            queues[queues.indexOf(existing)] = refreshed;
+          }
+          state = current.copyWith(
+            queues: List.unmodifiable(queues),
+            activeId: existing.id,
+          );
+          await _persist();
+          return;
+        }
+
+        NamedQueue? sameName;
+        for (final q in queues) {
+          if (q.auto && q.name.toLowerCase() == trimmed.toLowerCase()) {
+            sameName = q;
+            break;
+          }
+        }
+        final NamedQueue entry;
+        if (sameName != null) {
+          queues.remove(sameName);
+          entry = sameName.copyWith(songs: List.of(songs), currentIndex: at);
+        } else {
+          entry = NamedQueue(
+            id: DateTime.now().microsecondsSinceEpoch.toString(),
+            name: _uniqueName(trimmed),
+            songs: List.of(songs),
+            currentIndex: at,
+            auto: true,
+          );
+        }
+        queues.add(entry);
+        queues = pruneAutoQueues(queues, keep: entry.id);
+        state = current.copyWith(
+          queues: List.unmodifiable(queues),
+          activeId: entry.id,
+        );
         await _persist();
       });
 

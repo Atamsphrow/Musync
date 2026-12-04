@@ -2,6 +2,8 @@
 /// Historique. « Morceaux » stays the existing screen.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
@@ -55,6 +57,7 @@ class FavoritesSection extends ConsumerWidget {
       ref.watch(favoriteSongsProvider),
       (songs) => SongCollectionList(
         songs: songs,
+        queueName: 'Favoris',
         empty: const CollectionEmptyState(
           icon: Icons.favorite_border,
           title: 'Aucun favori',
@@ -79,18 +82,29 @@ class HistorySection extends ConsumerStatefulWidget {
 class _HistorySectionState extends ConsumerState<HistorySection> {
   _HistoryOrder _order = _HistoryOrder.recent;
 
+  /// A swipe left or right goes from one list to the other, like the
+  /// library's tabs; the buttons above follow, and a tap on them slides.
+  final PageController _pages = PageController();
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _show(_HistoryOrder order) {
+    setState(() => _order = order);
+    unawaited(
+      _pages.animateToPage(
+        order.index,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final songs = ref.watch(
-      _order == _HistoryOrder.recent
-          ? recentSongsProvider
-          : mostPlayedSongsProvider,
-    );
-    // « Les plus écoutés » shows how many times: the order alone did not
-    // say whether the first track was played 3 times or 300.
-    final history = _order == _HistoryOrder.mostPlayed
-        ? ref.watch(listeningHistoryProvider)
-        : null;
     return Column(
       children: [
         Padding(
@@ -109,28 +123,60 @@ class _HistorySectionState extends ConsumerState<HistorySection> {
               ),
             ],
             selected: {_order},
-            onSelectionChanged: (s) => setState(() => _order = s.first),
+            onSelectionChanged: (s) => _show(s.first),
             showSelectedIcon: false,
           ),
         ),
         Expanded(
-          child: _asyncBody(
-            songs,
-            (list) => SongCollectionList(
-              songs: list,
-              badgeFor: history == null
-                  ? null
-                  : (song) => listenCountBadge(history[song.filePath]?.count),
-              empty: const CollectionEmptyState(
-                icon: Icons.history,
-                title: 'Rien pour l’instant',
-                message: 'Un morceau écouté plus de 30 secondes apparaît '
-                    'ici.',
-              ),
-            ),
+          child: PageView(
+            controller: _pages,
+            onPageChanged: (index) =>
+                setState(() => _order = _HistoryOrder.values[index]),
+            children: const [
+              _HistoryList(order: _HistoryOrder.recent),
+              _HistoryList(order: _HistoryOrder.mostPlayed),
+            ],
           ),
         ),
       ],
+    );
+  }
+}
+
+/// One of the two history lists, live: a listen counted updates it.
+class _HistoryList extends ConsumerWidget {
+  final _HistoryOrder order;
+
+  const _HistoryList({required this.order});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final songs = ref.watch(
+      order == _HistoryOrder.recent
+          ? recentSongsProvider
+          : mostPlayedSongsProvider,
+    );
+    // « Les plus écoutés » shows how many times: the order alone did not
+    // say whether the first track was played 3 times or 300.
+    final history = order == _HistoryOrder.mostPlayed
+        ? ref.watch(listeningHistoryProvider)
+        : null;
+    return _asyncBody(
+      songs,
+      (list) => SongCollectionList(
+        songs: list,
+        queueName: order == _HistoryOrder.recent
+            ? 'Récents'
+            : 'Les plus écoutés',
+        badgeFor: history == null
+            ? null
+            : (song) => listenCountBadge(history[song.filePath]?.count),
+        empty: const CollectionEmptyState(
+          icon: Icons.history,
+          title: 'Rien pour l’instant',
+          message: 'Un morceau écouté plus de 30 secondes apparaît ici.',
+        ),
+      ),
     );
   }
 }

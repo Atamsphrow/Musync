@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/data/audio_player_service.dart';
+import 'package:musync/features/player/providers/named_queue_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 
 /// Plays [songs] as the new queue — in order, or shuffled.
@@ -23,12 +24,20 @@ import 'package:musync/features/player/providers/player_provider.dart';
 ///
 /// Not awaited past the start: `playSong`'s future follows just_audio's
 /// play(), which only completes when playback stops.
+///
+/// [queueName] : the name the list is kept under among the queues.
 Future<void> playSongs(
   WidgetRef ref,
   List<Song> songs, {
   required bool shuffle,
+  String? queueName,
 }) async {
   if (songs.isEmpty) return;
+  unawaited(
+    ref
+        .read(namedQueuesProvider.notifier)
+        .remember(queueName ?? 'Lecture', songs),
+  );
   final service = ref.read(audioPlayerServiceProvider);
   try {
     if (service.isShuffleEnabled != shuffle) await service.toggleShuffle();
@@ -57,9 +66,12 @@ Future<void> playSongs(
 
 /// The two buttons, for list headers: filled-tonal icon buttons, 48 dp.
 class PlaySongsButtons extends ConsumerWidget {
-  const PlaySongsButtons({super.key, required this.songs});
+  const PlaySongsButtons({super.key, required this.songs, this.queueName});
 
   final List<Song> songs;
+
+  /// See [playSongs].
+  final String? queueName;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -71,7 +83,9 @@ class PlaySongsButtons extends ConsumerWidget {
           icon: const Icon(Icons.play_arrow),
           tooltip: 'Tout lire',
           onPressed: enabled
-              ? () => unawaited(playSongs(ref, songs, shuffle: false))
+              ? () => unawaited(
+                  playSongs(ref, songs, shuffle: false, queueName: queueName),
+                )
               : null,
         ),
         const SizedBox(width: 4),
@@ -79,7 +93,9 @@ class PlaySongsButtons extends ConsumerWidget {
           icon: const Icon(Icons.shuffle),
           tooltip: 'Lecture aléatoire',
           onPressed: enabled
-              ? () => unawaited(playSongs(ref, songs, shuffle: true))
+              ? () => unawaited(
+                  playSongs(ref, songs, shuffle: true, queueName: queueName),
+                )
               : null,
         ),
       ],

@@ -123,7 +123,12 @@ class LibrarySelectionActions extends ConsumerWidget {
       Navigator.pushNamed(
         context,
         AppRoutes.player,
-        arguments: SongRouteArgs(song: songs.first, queue: songs, index: 0),
+        arguments: SongRouteArgs(
+          song: songs.first,
+          queue: songs,
+          index: 0,
+          queueName: 'Sélection',
+        ),
       ),
     );
   }

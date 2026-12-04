@@ -203,15 +203,16 @@ final recentSongsProvider = Provider<AsyncValue<List<Song>>>((ref) {
   );
 });
 
-/// Library tracks by play count, then last listen (at most [limit]).
+/// Library tracks by play count, then last listen — every track ever
+/// counted, no limit: a ranking cut at 100 hid the rest of it.
 final mostPlayedSongsProvider = Provider<AsyncValue<List<Song>>>((ref) {
   final history = ref.watch(listeningHistoryProvider);
   return ref.watch(songListProvider).whenData(
-    (songs) => historySongs(songs, history, byCount: true),
+    (songs) => historySongs(songs, history, byCount: true, limit: null),
   );
 });
 
-/// How many tracks the history views list.
+/// How many tracks « Récents » lists.
 const int historyLimit = 100;
 
 /// The library tracks [history] knows, ordered by last listen or by count.
@@ -220,7 +221,7 @@ List<Song> historySongs(
   List<Song> songs,
   Map<String, ListenEntry> history, {
   required bool byCount,
-  int limit = historyLimit,
+  int? limit = historyLimit,
 }) {
   final known = [
     for (final song in songs)
@@ -233,5 +234,7 @@ List<Song> historySongs(
     }
     return b.$2.lastPlayedMs.compareTo(a.$2.lastPlayedMs);
   });
-  return [for (final (song, _) in known.take(limit)) song];
+  return [
+    for (final (song, _) in limit == null ? known : known.take(limit)) song,
+  ];
 }

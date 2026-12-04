@@ -17,9 +17,13 @@ class SongCollectionList extends ConsumerWidget {
     required this.songs,
     this.empty,
     this.badgeFor,
+    this.queueName,
   });
 
   final List<Song> songs;
+
+  /// The name the list is kept under among the queues when it is played.
+  final String? queueName;
 
   /// A count to show on each row (see [SongTile.badge]): the short text and
   /// its spoken form, or null for none.
@@ -50,7 +54,7 @@ class SongCollectionList extends ConsumerWidget {
                       style: textTheme.bodySmall,
                     ),
                   ),
-                  PlaySongsButtons(songs: songs),
+                  PlaySongsButtons(songs: songs, queueName: queueName),
                 ],
               ),
             ),
@@ -70,6 +74,7 @@ class SongCollectionList extends ConsumerWidget {
                 song: songs[index],
                 queue: songs,
                 index: index,
+                queueName: queueName,
               ),
             ),
           ),

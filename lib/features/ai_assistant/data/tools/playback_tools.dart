@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:just_audio/just_audio.dart';
 import 'package:musync/features/ai_assistant/data/ai_tool.dart';
 import 'package:musync/features/player/data/volume_fade.dart';
+import 'package:musync/features/player/providers/named_queue_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 
 class PlayTool extends AiTool {
@@ -80,6 +81,10 @@ class PlayTool extends AiTool {
       return AiToolResult.fail('Aucun morceau trouvé pour « $q ».');
     }
     final first = matches.first;
+    // Kept among the queues under what was asked for.
+    unawaited(
+      ctx.ref.read(namedQueuesProvider.notifier).remember(q, matches),
+    );
     await awaitPlaybackStart(
       service.playSong(first, queue: matches, index: 0, fadeIn: fadeIn),
     );

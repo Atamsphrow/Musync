@@ -33,6 +33,7 @@ import 'package:musync/features/settings/providers/lyrics_appearance_provider.da
 import 'package:musync/features/settings/providers/backup_provider.dart';
 import 'package:musync/features/player/data/artwork_bytes_cache.dart';
 import 'package:musync/features/player/data/audio_player_service.dart';
+import 'package:musync/features/player/providers/named_queue_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/widgets/player_controls.dart';
 import 'package:musync/features/player/ui/widgets/marquee_text.dart';
@@ -387,6 +388,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (args is! SongRouteArgs) return;
 
     if (ref.read(currentSongProvider) != args.song) {
+      // A list started from here is kept among the queues, under its name.
+      final queue = args.queue;
+      if (queue != null && queue.isNotEmpty) {
+        unawaited(
+          ref
+              .read(namedQueuesProvider.notifier)
+              .remember(
+                args.queueName ?? 'Lecture',
+                queue,
+                index: args.index ?? 0,
+              ),
+        );
+      }
       // Fire-and-forget, but a corrupt or missing file must not fail
       // silently: surface it instead of opening a mute player.
       ref

@@ -1177,6 +1177,8 @@ class _TabSongListState extends ConsumerState<_TabSongList>
     final query = ref.watch(librarySearchProvider).trim();
     final lyricHits = ref.watch(lyricsSearchMatchesProvider).snippets;
     final selection = ref.watch(librarySelectionProvider);
+    final wordsOnly = widget.status == LyricsStatus.synced &&
+        ref.watch(syncedWordsOnlyProvider);
     final foldedQuery = foldForSearch(query);
     // The verse is shown only for songs the title and artist did not find.
     String? verseFor(Song song) {
@@ -1282,6 +1284,11 @@ class _TabSongListState extends ConsumerState<_TabSongList>
                                 song: value[index],
                                 queue: value,
                                 index: index,
+                                queueName: libraryQueueName(
+                                  tab: status,
+                                  wordsOnly: wordsOnly,
+                                  query: query,
+                                ),
                               ),
                             ),
                     ),
@@ -1509,6 +1516,19 @@ Future<bool?> _confirmAssistantAction(BuildContext context, String preview) {
 /// le « ! » produirait sinon « Aucun résultat » avant même la soumission.
 /// Seul le submit (`onSubmitted`) déclenche l'assistant.
 @visibleForTesting
+/// The name a library list is kept under among the queues when it plays:
+/// the tab (« Synchronisées »), « Mot à mot » when that filter is on, then
+/// the search if any — « Mot à mot juice ».
+String libraryQueueName({
+  required LyricsStatus tab,
+  required bool wordsOnly,
+  required String query,
+}) {
+  final base = wordsOnly ? 'Mot à mot' : lyricsStatusLabel(tab);
+  final q = query.trim();
+  return q.isEmpty ? base : '$base $q';
+}
+
 String searchFilterFor(String text) =>
     text.trim().startsWith('!') ? '' : text;
 
@@ -1637,7 +1657,15 @@ class _ListHeader extends ConsumerWidget {
                   suggestedName: query,
                 ),
               ),
-            PlaySongsButtons(songs: songs),
+            PlaySongsButtons(
+              songs: songs,
+              queueName: libraryQueueName(
+                tab: status,
+                wordsOnly: status == LyricsStatus.synced &&
+                    ref.watch(syncedWordsOnlyProvider),
+                query: query,
+              ),
+            ),
           ],
         ),
       ),
