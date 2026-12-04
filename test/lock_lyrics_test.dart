@@ -62,6 +62,28 @@ void main() {
       expect(lockLines(null, 3), (current: '♪', next: null));
     });
 
+    test('mot en cours : le dernier commencé, -1 avant le premier', () {
+      const line = LyricLine(
+        timestamp: Duration(seconds: 1),
+        text: 'un deux',
+        words: [
+          LyricWord(
+            start: Duration(seconds: 1),
+            duration: Duration(milliseconds: 400),
+            text: 'un',
+          ),
+          LyricWord(
+            start: Duration(seconds: 2),
+            duration: Duration(milliseconds: 400),
+            text: 'deux',
+          ),
+        ],
+      );
+      expect(lockWordIndexAt(line, const Duration(milliseconds: 500)), -1);
+      expect(lockWordIndexAt(line, const Duration(milliseconds: 1500)), 0);
+      expect(lockWordIndexAt(line, const Duration(seconds: 5)), 1);
+    });
+
     test('luminosité : faible < moyenne < normale', () {
       expect(lockTextOpacity(0), lessThan(lockTextOpacity(1)));
       expect(lockTextOpacity(1), lessThan(lockTextOpacity(2)));

@@ -9,6 +9,8 @@
 /// ligne par ligne, pas mot à mot.
 library;
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
@@ -38,51 +40,65 @@ String? notificationLyricLine({
   return text.isEmpty ? kInstrumentalMark : text;
 }
 
+/// How often the notification's line is checked. The notification itself
+/// is redrawn only when the line changes; checking a few times a second is
+/// enough for a line-by-line display, and costs next to nothing in the
+/// background — unlike the lyrics view's 16 ms sampling.
+const Duration kNotificationLineTick = Duration(milliseconds: 400);
+
 /// Branche la ligne sur la notification : appelé une fois par la racine de
-/// l'app. Chaque changement (option, lecture/pause, morceau, paroles,
-/// ligne) recalcule le texte ; la notification n'est redessinée que s'il
-/// a changé.
+/// l'app. Son propre minuteur, actif seulement quand l'option est activée,
+/// que la lecture tourne et que le morceau a des paroles synchronisées.
 void startNotificationLyricLine(WidgetRef ref) {
-  void refresh() {
+  Timer? ticker;
+
+  SyncedLyrics? currentSynced() {
     final song = ref.read(currentSongProvider);
     final pair = ref.read(currentLyricsProvider).valueOrNull;
-    final synced = pair?.song?.id == song?.id ? pair?.synced : null;
-    final enabled =
-        ref.read(playbackSettingsProvider).lyricsInNotification;
+    return pair?.song?.id == song?.id ? pair?.synced : null;
+  }
+
+  void show() {
+    final synced = currentSynced();
+    final enabled = ref.read(playbackSettingsProvider).lyricsInNotification;
+    final playing = ref.read(isPlayingProvider);
+    int? index;
+    if (enabled && playing && synced != null && synced.isNotEmpty) {
+      final position = ref.read(audioPlayerServiceProvider).position +
+          ref.read(lyricsOffsetProvider);
+      index = synced.getLineAt(position);
+    }
     JustAudioBackground.setSubtitleOverride(
       notificationLyricLine(
         enabled: enabled,
-        playing: ref.read(isPlayingProvider),
+        playing: playing,
         synced: synced,
-        // Read only while enabled: watching the line otherwise would keep
-        // its sampling running for nothing.
-        lineIndex: enabled ? ref.read(currentLineIndexProvider).valueOrNull : null,
+        lineIndex: index,
       ),
     );
   }
 
-  // The line is sampled several times a second while playing: subscribed
-  // only while the option is on, so it costs nothing otherwise.
-  ProviderSubscription<AsyncValue<int?>>? lineSub;
-  void follow(bool enabled) {
-    if (enabled && lineSub == null) {
-      lineSub = ref.listenManual(
-        currentLineIndexProvider,
-        (_, _) => refresh(),
-      );
-    } else if (!enabled && lineSub != null) {
-      lineSub!.close();
-      lineSub = null;
+  void refresh() {
+    final synced = currentSynced();
+    final run = ref.read(playbackSettingsProvider).lyricsInNotification &&
+        ref.read(isPlayingProvider) &&
+        synced != null &&
+        synced.isNotEmpty;
+    if (run && ticker == null) {
+      ticker = Timer.periodic(kNotificationLineTick, (_) => show());
+    } else if (!run) {
+      ticker?.cancel();
+      ticker = null;
     }
-    refresh();
+    show();
   }
 
   ref.listenManual(
     playbackSettingsProvider.select((s) => s.lyricsInNotification),
-    (_, enabled) => follow(enabled),
+    (_, _) => refresh(),
   );
   ref.listenManual(isPlayingProvider, (_, _) => refresh());
   ref.listenManual(currentSongProvider, (_, _) => refresh());
   ref.listenManual(currentLyricsProvider, (_, _) => refresh());
-  follow(ref.read(playbackSettingsProvider).lyricsInNotification);
+  refresh();
 }

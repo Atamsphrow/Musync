@@ -58,34 +58,55 @@ Offset lockBurnInOffset(Random random, {double range = 12}) => Offset(
   );
 }
 
+/// Le mot de [line] en cours à [position] : le dernier commencé, -1 avant
+/// le premier.
+int lockWordIndexAt(LyricLine line, Duration position) {
+  var index = -1;
+  for (var i = 0; i < line.words.length; i++) {
+    if (line.words[i].start <= position) {
+      index = i;
+    } else {
+      break;
+    }
+  }
+  return index;
+}
+
+/// The page's route: no transition — sliding in over the library would
+/// show the library over a locked phone for the length of the animation.
+Route<void> _lockRoute({bool fromNotification = false}) => PageRouteBuilder<void>(
+  transitionDuration: Duration.zero,
+  reverseTransitionDuration: Duration.zero,
+  pageBuilder: (_, _, _) =>
+      LockLyricsScreen(fromNotification: fromNotification),
+);
+
 /// Ouvre la page depuis l'app (bouton « Veille paroles » du lecteur).
-Future<void> openLockLyrics(BuildContext context) => Navigator.of(context)
-    .push(
-      MaterialPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (_) => const LockLyricsScreen(),
-      ),
-    );
+Future<void> openLockLyrics(BuildContext context) =>
+    Navigator.of(context).push(_lockRoute());
 
 /// Ouvre la page depuis la notification : Musync revient devant, par-dessus
 /// le verrouillage s'il le faut.
+///
+/// The page is pushed first; only the page itself turns « show over the
+/// lock screen » on, then brings Musync forward — so nothing but the page
+/// is ever shown over a locked phone.
 Future<void> openLockLyricsFromNotification() async {
-  await LockLyricsPlatform.setShowOverLock(true);
-  await LockLyricsPlatform.bringToFront();
+  if (LockLyricsScreen.isOpen) {
+    await LockLyricsPlatform.bringToFront();
+    return;
+  }
   final navigator = appNavigatorKey.currentState;
   if (navigator == null) return;
-  // Already open: nothing to stack.
-  if (LockLyricsScreen.isOpen) return;
-  await navigator.push(
-    MaterialPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => const LockLyricsScreen(),
-    ),
-  );
+  await navigator.push(_lockRoute(fromNotification: true));
 }
 
 class LockLyricsScreen extends ConsumerStatefulWidget {
-  const LockLyricsScreen({super.key});
+  const LockLyricsScreen({super.key, this.fromNotification = false});
+
+  /// Opened from the notification: Musync was in the background, and the
+  /// page brings it forward once it is on top.
+  final bool fromNotification;
 
   /// Vrai tant que la page est montée : le bouton de la notification n'en
   /// ouvre pas une deuxième.
@@ -95,7 +116,8 @@ class LockLyricsScreen extends ConsumerStatefulWidget {
   ConsumerState<LockLyricsScreen> createState() => _LockLyricsScreenState();
 }
 
-class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen> {
+class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen>
+    with RouteAware {
   final Random _random = Random();
   Offset _shift = Offset.zero;
   Timer? _shiftTimer;
@@ -117,7 +139,7 @@ class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen> {
     super.initState();
     LockLyricsScreen.isOpen = true;
     unawaited(ScreenAwake.acquire());
-    unawaited(LockLyricsPlatform.setShowOverLock(true));
+    unawaited(_showOverLock());
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
     _shiftTimer = Timer.periodic(_shiftEvery, (_) {
       if (mounted) setState(() => _shift = lockBurnInOffset(_random));
@@ -131,6 +153,30 @@ class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen> {
     });
     ref.listenManual(isPlayingProvider, (_, playing) => _watchPause(playing));
     _watchPause(ref.read(isPlayingProvider));
+  }
+
+  Future<void> _showOverLock() async {
+    await LockLyricsPlatform.setShowOverLock(true);
+    if (widget.fromNotification) await LockLyricsPlatform.bringToFront();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is ModalRoute<void>) appRouteObserver.subscribe(this, route);
+  }
+
+  /// Something opened above the page (a notification, the assistant…):
+  /// off the lock screen until it is gone, so a locked phone never shows
+  /// anything of Musync but this page.
+  @override
+  void didPushNext() =>
+      unawaited(LockLyricsPlatform.setShowOverLock(false));
+
+  @override
+  void didPopNext() {
+    if (!_closed) unawaited(LockLyricsPlatform.setShowOverLock(true));
   }
 
   void _watchPause(bool playing) {
@@ -169,6 +215,7 @@ class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen> {
 
   @override
   void dispose() {
+    appRouteObserver.unsubscribe(this);
     LockLyricsScreen.isOpen = false;
     if (!_closed) {
       _closed = true;
@@ -283,10 +330,13 @@ class _CurrentLine extends ConsumerWidget {
     if (lyrics != null && i != null && i >= 0 && i < lyrics.length) {
       final line = ref.watch(karaokeLyricsProvider(lyrics)).lines[i];
       if (line.hasWordTimings) {
-        final word = ref.watch(currentWordIndexProvider).valueOrNull;
+        // Computed here, not from currentWordIndexProvider: that one only
+        // runs with Apparence › animations karaoké on.
+        final position =
+            ref.watch(lyricPositionProvider).valueOrNull ?? Duration.zero;
         return AnimatedKaraokeLine(
           line: line,
-          wordIndex: word?.lineIndex == i ? word!.wordIndex : -1,
+          wordIndex: lockWordIndexAt(line, position),
           sungStyle: style,
           unsungStyle: style.copyWith(
             color: Colors.white.withValues(alpha: opacity * 0.4),

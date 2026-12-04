@@ -162,14 +162,15 @@ class MainActivity : AudioServiceActivity() {
     private var unlockReceiver: android.content.BroadcastReceiver? = null
 
     private fun setShowOverLock(on: Boolean) {
+        // Show-when-locked only, never turn-screen-on: the mode is always
+        // started with the screen on, and turning it on would fight the
+        // power button.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(on)
-            setTurnScreenOn(on)
         } else {
             @Suppress("DEPRECATION")
-            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            if (on) window.addFlags(flags) else window.clearFlags(flags)
+            val flag = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+            if (on) window.addFlags(flag) else window.clearFlags(flag)
         }
         // Keep-screen-on stays with ScreenAwake (counted, Dart side): the
         // lyrics pane may hold it too.
