@@ -7,7 +7,7 @@ void main() {
   test('inactif : « Paroles partout », action personnalisée', () {
     final control = bubbleControl(active: false);
     expect(control.action, MediaAction.custom);
-    expect(control.customAction?.name, kToggleBubbleAction);
+    expect(control.customAction?.name, startsWith(kToggleBubbleAction));
     expect(control.label, 'Paroles partout');
     expect(control.androidIcon, 'drawable/ic_notification_bubble');
   });
@@ -16,5 +16,18 @@ void main() {
     final control = bubbleControl(active: true);
     expect(control.label, 'Arrêter Paroles partout');
     expect(control.androidIcon, 'drawable/ic_notification_bubble_off');
+  });
+
+  test('chaque état a son propre nom d’action, pour que le bouton change',
+      () {
+    expect(
+      bubbleControl(active: true).customAction?.name,
+      isNot(bubbleControl(active: false).customAction?.name),
+    );
+    expect(
+      lockLyricsControl(open: true).customAction?.name,
+      isNot(lockLyricsControl(open: false).customAction?.name),
+    );
+    expect(lockLyricsControl(open: true).label, 'Quitter la veille paroles');
   });
 }

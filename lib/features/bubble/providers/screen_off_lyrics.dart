@@ -41,12 +41,56 @@ bool screenOffLyricsShouldRun({
     synced != null &&
     synced.isNotEmpty;
 
+/// Sent this much ahead of the line: the phone takes a moment to pop the
+/// band, and a line shown late is a line missed.
+const Duration kScreenOffLead = Duration(milliseconds: 600);
+
+/// Longer than this, the band cuts the line: it is shown in two halves, one
+/// after the other.
+const int kScreenOffMaxChars = 38;
+
+/// The text for the band at [position] (the lead already added): the line,
+/// « ♪ » between lines, or the half of a long line that is due — the first
+/// half until midway to the next line, then the second. Pure, for tests.
+String screenOffText(SyncedLyrics synced, Duration position) {
+  final index = synced.getLineAt(position);
+  if (index == null || index < 0 || index >= synced.length) {
+    return kInstrumentalMark;
+  }
+  final text = synced.lines[index].text.trim();
+  if (text.isEmpty) return kInstrumentalMark;
+  if (text.length <= kScreenOffMaxChars) return text;
+  // Split at the space closest to the middle.
+  final middle = text.length ~/ 2;
+  var cut = -1;
+  for (var d = 0; d < middle; d++) {
+    if (middle - d > 0 && text[middle - d] == ' ') {
+      cut = middle - d;
+      break;
+    }
+    if (middle + d < text.length && text[middle + d] == ' ') {
+      cut = middle + d;
+      break;
+    }
+  }
+  if (cut <= 0) return text;
+  final start = synced.lines[index].timestamp ?? Duration.zero;
+  final next = index + 1 < synced.length
+      ? synced.lines[index + 1].timestamp ?? start + const Duration(seconds: 4)
+      : start + const Duration(seconds: 4);
+  final halfway = start + (next - start) ~/ 2;
+  return position < halfway
+      ? '${text.substring(0, cut).trim()} …'
+      : '… ${text.substring(cut).trim()}';
+}
+
 /// Started once by the app root.
 void startScreenOffLyrics(WidgetRef ref) {
   var screenOff = false;
   var compatible = false;
   Timer? ticker;
   String? shown;
+  var slot = 0;
 
   SyncedLyrics? currentSynced() {
     final song = ref.read(currentSongProvider);
@@ -58,22 +102,14 @@ void startScreenOffLyrics(WidgetRef ref) {
     final synced = currentSynced();
     if (synced == null || synced.isEmpty) return;
     final position = ref.read(audioPlayerServiceProvider).position +
-        ref.read(lyricsOffsetProvider);
-    final text = notificationLyricLine(
-      enabled: true,
-      playing: true,
-      synced: synced,
-      lineIndex: synced.getLineAt(position),
-    );
-    // Once per line: every replacement pops the band again.
-    if (text == null || text == shown) return;
+        ref.read(lyricsOffsetProvider) +
+        kScreenOffLead;
+    final text = screenOffText(synced, position);
+    // Once per line (or half line): every new one pops the band again.
+    if (text == shown) return;
     shown = text;
-    unawaited(
-      LockLyricsPlatform.showScreenOffLine(
-        title: ref.read(currentSongProvider)?.title ?? '',
-        text: text,
-      ),
-    );
+    slot = 1 - slot;
+    unawaited(LockLyricsPlatform.showScreenOffLine(text: text, slot: slot));
   }
 
   void refresh() {

@@ -97,9 +97,31 @@ void main() {
       );
       const sung = TextStyle(fontSize: 1);
       const unsung = TextStyle(fontSize: 2);
-      final spans = lockKaraokeSpans(line, 1, sung: sung, unsung: unsung);
-      expect(spans.map((s) => s.text).join(), 'finish my assists');
-      expect(spans.map((s) => s.style), [sung, sung, unsung]);
+      List<TextSpan> at(LockKaraokeMode mode, int ms) => lockKaraokeSpans(
+        line,
+        mode: mode,
+        position: Duration(milliseconds: ms),
+        sung: sung,
+        unsung: unsung,
+      );
+      // Mot à mot : « my » commencé, allumé en entier.
+      final word = at(LockKaraokeMode.word, 1100);
+      expect(word.map((s) => s.text).join(), 'finish my assists');
+      expect(
+        [for (final s in word) if (s.text!.trim().isNotEmpty) s.style],
+        [sung, sung, unsung],
+      );
+      // Balayage : « assists » à moitié — coupé à la lettre atteinte,
+      // même texte, même ordre.
+      final sweep = at(LockKaraokeMode.sweep, 2150);
+      expect(sweep.map((s) => s.text).join(), 'finish my assists');
+      final split = sweep.where((s) => s.text!.startsWith('ass')).single;
+      expect(split.style, sung);
+      expect(sweep.last.style, unsung);
+      // Ligne à ligne : toute la ligne allumée.
+      final whole = at(LockKaraokeMode.line, 0);
+      expect(whole.single.text, 'finish my assists');
+      expect(whole.single.style, sung);
     });
 
     test('luminosité : faible < moyenne < normale', () {

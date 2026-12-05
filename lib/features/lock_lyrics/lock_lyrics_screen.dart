@@ -22,6 +22,9 @@ import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/notification_lyric_line.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/widgets/karaoke_separators.dart';
+import 'package:musync/features/settings/data/lyrics_appearance.dart';
+import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
+import 'package:musync/features/player/ui/widgets/karaoke_math.dart';
 import 'package:musync/features/settings/providers/playback_settings_provider.dart';
 
 /// L'opacité du texte selon le réglage de luminosité (faible, moyenne,
@@ -72,22 +75,73 @@ int lockWordIndexAt(LyricLine line, Duration position) {
   return index;
 }
 
-/// The current line, word by word, as plain text in reading order: the
-/// words already sung (and the one being sung) in [sung], the rest in
-/// [unsung]. Same layout as the plain line — nothing moves but colour.
+/// How the page lights the current line: the same choice as the lyrics
+/// view (Apparence › karaoké).
+enum LockKaraokeMode {
+  /// The whole line at once, line by line.
+  line,
+
+  /// Each word lights up whole the moment it starts.
+  word,
+
+  /// Each word fills letter by letter as it is sung.
+  sweep,
+}
+
+/// The mode for [appearance]: karaoké off is line by line.
+LockKaraokeMode lockKaraokeMode(LyricsAppearance appearance) =>
+    !appearance.karaokeAnimations
+    ? LockKaraokeMode.line
+    : appearance.karaokeAnimationStyle == KaraokeAnimationStyle.sweep
+    ? LockKaraokeMode.sweep
+    : LockKaraokeMode.word;
+
+/// The current line as plain text in reading order, laid out exactly like
+/// the line-by-line display — every letter bold, only the colour moves:
+/// sung in [sung], to come in [unsung]. In [LockKaraokeMode.sweep] the word
+/// being sung splits at the letter reached; in [LockKaraokeMode.word] it
+/// lights whole; in [LockKaraokeMode.line] the whole line is lit.
 List<TextSpan> lockKaraokeSpans(
-  LyricLine line,
-  int wordIndex, {
+  LyricLine line, {
+  required LockKaraokeMode mode,
+  required Duration position,
   required TextStyle sung,
   required TextStyle unsung,
-}) =>
-    [
-      for (final unit in karaokeWordUnits(line))
+}) {
+  final units = karaokeWordUnits(line);
+  if (mode == LockKaraokeMode.line || units.isEmpty) {
+    return [TextSpan(text: line.text.trim(), style: sung)];
+  }
+  final spans = <TextSpan>[];
+  var previousReached = false;
+  for (final unit in units) {
+    if (unit.separatorBefore.isNotEmpty) {
+      spans.add(
         TextSpan(
-          text: '${unit.separatorBefore}${unit.text}',
-          style: unit.firstIndex <= wordIndex ? sung : unsung,
+          text: unit.separatorBefore,
+          style: previousReached ? sung : unsung,
         ),
-    ];
+      );
+    }
+    final started = unit.start <= position;
+    final done = unit.end <= position;
+    if (!started) {
+      spans.add(TextSpan(text: unit.text, style: unsung));
+    } else if (done || mode == LockKaraokeMode.word) {
+      spans.add(TextSpan(text: unit.text, style: sung));
+    } else {
+      final fraction = wordSweepFraction(word: unit.asWord, position: position);
+      final cut = (unit.text.length * fraction).round().clamp(
+        0,
+        unit.text.length,
+      );
+      spans.add(TextSpan(text: unit.text.substring(0, cut), style: sung));
+      spans.add(TextSpan(text: unit.text.substring(cut), style: unsung));
+    }
+    previousReached = started;
+  }
+  return spans;
+}
 
 /// The page's route: no transition — sliding in over the library would
 /// show the library over a locked phone for the length of the animation.
@@ -351,9 +405,10 @@ class _CurrentLine extends ConsumerWidget {
     final i = index;
     if (lyrics != null && i != null && i >= 0 && i < lyrics.length) {
       final line = ref.watch(karaokeLyricsProvider(lyrics)).lines[i];
-      if (line.hasWordTimings && karaokeWordSeparators(line) != null) {
-        // Computed here, not from currentWordIndexProvider: that one only
-        // runs with Apparence › animations karaoké on.
+      final mode = lockKaraokeMode(ref.watch(lyricsAppearanceProvider));
+      if (mode != LockKaraokeMode.line &&
+          line.hasWordTimings &&
+          karaokeWordSeparators(line) != null) {
         final position =
             ref.watch(lyricPositionProvider).valueOrNull ?? Duration.zero;
         // Plain text spans, word after word in reading order: the
@@ -362,7 +417,8 @@ class _CurrentLine extends ConsumerWidget {
           TextSpan(
             children: lockKaraokeSpans(
               line,
-              lockWordIndexAt(line, position),
+              mode: mode,
+              position: position,
               sung: style,
               unsung: style.copyWith(
                 color: Colors.white.withValues(alpha: opacity * 0.4),

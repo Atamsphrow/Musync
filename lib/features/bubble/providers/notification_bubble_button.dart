@@ -29,7 +29,11 @@ MediaControl lockLyricsControl({required bool open}) => MediaControl(
   androidIcon: 'drawable/ic_notification_lock_lyrics',
   label: open ? 'Quitter la veille paroles' : 'Veille paroles',
   action: MediaAction.custom,
-  customAction: const CustomMediaAction(name: kLockLyricsAction),
+  // One action name per state: Android keeps a custom button as long as
+  // its action is the same, so a new icon or label alone never showed.
+  customAction: CustomMediaAction(
+    name: '$kLockLyricsAction${open ? '_open' : '_closed'}',
+  ),
 );
 
 /// The control for a bubble that is [active] or not.
@@ -40,7 +44,8 @@ MediaControl bubbleControl({required bool active}) => MediaControl.custom(
   label: active
       ? 'Arrêter $kLyricsEverywhereName'
       : kLyricsEverywhereName,
-  name: kToggleBubbleAction,
+  // One action name per state, for the same reason as the veille button.
+  name: '$kToggleBubbleAction${active ? '_on' : '_off'}',
 );
 
 /// Installs the button and keeps it in step with the bubble. Android only.
@@ -53,11 +58,11 @@ MediaControl bubbleControl({required bool active}) => MediaControl.custom(
 void startNotificationBubbleButton(WidgetRef ref) {
   if (!Platform.isAndroid) return;
   JustAudioBackground.onCustomAction = (name) async {
-    if (name == kLockLyricsAction) {
+    if (name.startsWith(kLockLyricsAction)) {
       await openLockLyricsFromNotification();
       return;
     }
-    if (name != kToggleBubbleAction) return;
+    if (!name.startsWith(kToggleBubbleAction)) return;
     try {
       // « Paroles partout » : the same switch as the player's button. No
       // settings page from a notification: the bubble only if allowed.

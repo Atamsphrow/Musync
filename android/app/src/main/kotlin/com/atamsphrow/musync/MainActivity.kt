@@ -210,7 +210,11 @@ class MainActivity : AudioServiceActivity() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun showScreenOffLine(title: String, text: String) {
+    /// [slot] 0 or 1, alternating: each line is a NEW notification (shown
+    /// at once), not an update of the previous one (shown late, or not at
+    /// all), and the previous one is removed. No title: the band has one
+    /// line of text, and it is the lyric's.
+    private fun showScreenOffLine(text: String, slot: Int) {
         ensureScreenOffChannel()
         val open = PendingIntent.getActivity(
             this,
@@ -222,7 +226,6 @@ class MainActivity : AudioServiceActivity() {
         val notification = NotificationCompat.Builder(this, SCREEN_OFF_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(text)
-            .setContentText(title)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setSilent(false)
@@ -234,8 +237,10 @@ class MainActivity : AudioServiceActivity() {
             .build()
         val manager = getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager
+        val id = SCREEN_OFF_LINE_ID + (slot and 1)
         try {
-            manager.notify(SCREEN_OFF_LINE_ID, notification)
+            manager.notify(id, notification)
+            manager.cancel(SCREEN_OFF_LINE_ID + ((slot + 1) and 1))
         } catch (e: SecurityException) {
             // Notifications refused: nothing to show.
         }
@@ -412,8 +417,8 @@ class MainActivity : AudioServiceActivity() {
                 // (Samsung : Edge lighting), le reste de l'écran reste noir.
                 "showScreenOffLine" -> {
                     showScreenOffLine(
-                        call.argument<String>("title") ?: "",
                         call.argument<String>("text") ?: "",
+                        call.argument<Int>("slot") ?: 0,
                     )
                     result.success(null)
                 }
@@ -421,6 +426,7 @@ class MainActivity : AudioServiceActivity() {
                     val manager = getSystemService(Context.NOTIFICATION_SERVICE)
                         as NotificationManager
                     manager.cancel(SCREEN_OFF_LINE_ID)
+                    manager.cancel(SCREEN_OFF_LINE_ID + 1)
                     result.success(null)
                 }
                 "isInteractive" -> {

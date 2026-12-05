@@ -71,12 +71,13 @@ class LockLyricsPlatform {
     }
   }
 
-  /// Shows (or replaces) the screen-off line: [text], under [title].
+  /// Shows the screen-off line [text] as a new notification in [slot] (0 or
+  /// 1, alternating), removing the other one.
   static Future<void> showScreenOffLine({
-    required String title,
     required String text,
+    required int slot,
   }) =>
-      _call('showScreenOffLine', {'title': title, 'text': text});
+      _call('showScreenOffLine', {'text': text, 'slot': slot});
 
   static Future<void> cancelScreenOffLine() => _call('cancelScreenOffLine');
 

@@ -36,4 +36,36 @@ void main() {
     expect(run(playing: false), isFalse);
     expect(run(noLyrics: true), isFalse);
   });
+
+  group('texte de la bande', () {
+    final long = SyncedLyrics([
+      const LyricLine(timestamp: Duration(seconds: 2), text: 'Court'),
+      const LyricLine(
+        timestamp: Duration(seconds: 10),
+        text: 'I forgot to trip, you forgot to finish my assists',
+      ),
+      const LyricLine(timestamp: Duration(seconds: 20), text: ''),
+    ]);
+
+    test('♪ avant la première ligne et sur une ligne vide', () {
+      expect(screenOffText(long, const Duration(seconds: 1)), '♪');
+      expect(screenOffText(long, const Duration(seconds: 21)), '♪');
+    });
+
+    test('ligne courte telle quelle', () {
+      expect(screenOffText(long, const Duration(seconds: 3)), 'Court');
+    });
+
+    test('ligne longue : première moitié, puis seconde à mi-chemin', () {
+      final first = screenOffText(long, const Duration(seconds: 11));
+      final second = screenOffText(long, const Duration(seconds: 16));
+      expect(first, endsWith(' …'));
+      expect(second, startsWith('… '));
+      expect(first.length, lessThanOrEqualTo(kScreenOffMaxChars + 2));
+      expect(
+        '${first.replaceAll(' …', '')} ${second.replaceAll('… ', '')}',
+        'I forgot to trip, you forgot to finish my assists',
+      );
+    });
+  });
 }
