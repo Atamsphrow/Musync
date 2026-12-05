@@ -23,12 +23,13 @@ const String kToggleBubbleAction = 'musync_toggle_bubble';
 /// The custom action that opens « Veille paroles ».
 const String kLockLyricsAction = 'musync_lock_lyrics';
 
-/// « Veille paroles » in the expanded notification.
-const MediaControl lockLyricsControl = MediaControl(
+/// « Veille paroles » in the expanded notification: opens it, or closes it
+/// when it is [open].
+MediaControl lockLyricsControl({required bool open}) => MediaControl(
   androidIcon: 'drawable/ic_notification_lock_lyrics',
-  label: 'Veille paroles',
+  label: open ? 'Quitter la veille paroles' : 'Veille paroles',
   action: MediaAction.custom,
-  customAction: CustomMediaAction(name: kLockLyricsAction),
+  customAction: const CustomMediaAction(name: kLockLyricsAction),
 );
 
 /// The control for a bubble that is [active] or not.
@@ -78,6 +79,10 @@ void startNotificationBubbleButton(WidgetRef ref) {
     lyricsEverywhereActiveProvider,
     (_, _) => unawaited(refreshNotificationBubbleButton(ref)),
   );
+  // The veille button says whether it opens or closes.
+  LockLyricsScreen.openNotifier.addListener(
+    () => unawaited(refreshNotificationBubbleButton(ref)),
+  );
   unawaited(refreshNotificationBubbleButton(ref));
 }
 
@@ -95,7 +100,8 @@ Future<void> refreshNotificationBubbleButton(WidgetRef ref) async {
       : null;
   // Bringing Musync forward from a notification is only allowed with the
   // same permission.
-  JustAudioBackground.extraControls =
-      granted ? const [lockLyricsControl] : const [];
+  JustAudioBackground.extraControls = granted
+      ? [lockLyricsControl(open: LockLyricsScreen.isOpen)]
+      : const [];
   JustAudioBackground.refreshControls();
 }

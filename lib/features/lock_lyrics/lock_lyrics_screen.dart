@@ -21,7 +21,7 @@ import 'package:musync/features/lock_lyrics/lock_lyrics_platform.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/notification_lyric_line.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
-import 'package:musync/features/player/ui/widgets/karaoke_animated_line.dart';
+import 'package:musync/features/player/ui/widgets/karaoke_separators.dart';
 import 'package:musync/features/settings/providers/playback_settings_provider.dart';
 
 /// L'opacité du texte selon le réglage de luminosité (faible, moyenne,
@@ -72,6 +72,23 @@ int lockWordIndexAt(LyricLine line, Duration position) {
   return index;
 }
 
+/// The current line, word by word, as plain text in reading order: the
+/// words already sung (and the one being sung) in [sung], the rest in
+/// [unsung]. Same layout as the plain line — nothing moves but colour.
+List<TextSpan> lockKaraokeSpans(
+  LyricLine line,
+  int wordIndex, {
+  required TextStyle sung,
+  required TextStyle unsung,
+}) =>
+    [
+      for (final unit in karaokeWordUnits(line))
+        TextSpan(
+          text: '${unit.separatorBefore}${unit.text}',
+          style: unit.firstIndex <= wordIndex ? sung : unsung,
+        ),
+    ];
+
 /// The page's route: no transition — sliding in over the library would
 /// show the library over a locked phone for the length of the animation.
 Route<void> _lockRoute({bool fromNotification = false}) => PageRouteBuilder<void>(
@@ -92,8 +109,9 @@ Future<void> openLockLyrics(BuildContext context) =>
 /// lock screen » on, then brings Musync forward — so nothing but the page
 /// is ever shown over a locked phone.
 Future<void> openLockLyricsFromNotification() async {
+  // The same button closes it: a toggle, like the bubble's.
   if (LockLyricsScreen.isOpen) {
-    await LockLyricsPlatform.bringToFront();
+    await LockLyricsScreen._current?._close();
     return;
   }
   final navigator = appNavigatorKey.currentState;
@@ -108,9 +126,11 @@ class LockLyricsScreen extends ConsumerStatefulWidget {
   /// page brings it forward once it is on top.
   final bool fromNotification;
 
-  /// Vrai tant que la page est montée : le bouton de la notification n'en
-  /// ouvre pas une deuxième.
-  static bool isOpen = false;
+  /// Vrai tant que la page est montée : le bouton de la notification la
+  /// ferme au lieu d'en ouvrir une deuxième, et change de libellé.
+  static bool get isOpen => openNotifier.value;
+  static final ValueNotifier<bool> openNotifier = ValueNotifier(false);
+  static _LockLyricsScreenState? _current;
 
   @override
   ConsumerState<LockLyricsScreen> createState() => _LockLyricsScreenState();
@@ -137,7 +157,8 @@ class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen>
   @override
   void initState() {
     super.initState();
-    LockLyricsScreen.isOpen = true;
+    LockLyricsScreen.openNotifier.value = true;
+    LockLyricsScreen._current = this;
     unawaited(ScreenAwake.acquire());
     unawaited(_showOverLock());
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
@@ -216,7 +237,8 @@ class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen>
   @override
   void dispose() {
     appRouteObserver.unsubscribe(this);
-    LockLyricsScreen.isOpen = false;
+    LockLyricsScreen.openNotifier.value = false;
+    if (LockLyricsScreen._current == this) LockLyricsScreen._current = null;
     if (!_closed) {
       _closed = true;
       unawaited(_release());
@@ -329,21 +351,24 @@ class _CurrentLine extends ConsumerWidget {
     final i = index;
     if (lyrics != null && i != null && i >= 0 && i < lyrics.length) {
       final line = ref.watch(karaokeLyricsProvider(lyrics)).lines[i];
-      if (line.hasWordTimings) {
+      if (line.hasWordTimings && karaokeWordSeparators(line) != null) {
         // Computed here, not from currentWordIndexProvider: that one only
         // runs with Apparence › animations karaoké on.
         final position =
             ref.watch(lyricPositionProvider).valueOrNull ?? Duration.zero;
-        return AnimatedKaraokeLine(
-          line: line,
-          wordIndex: lockWordIndexAt(line, position),
-          sungStyle: style,
-          unsungStyle: style.copyWith(
-            color: Colors.white.withValues(alpha: opacity * 0.4),
-            fontWeight: FontWeight.w500,
+        // Plain text spans, word after word in reading order: the
+        // animated line's floating, swelling words came apart here.
+        return Text.rich(
+          TextSpan(
+            children: lockKaraokeSpans(
+              line,
+              lockWordIndexAt(line, position),
+              sung: style,
+              unsung: style.copyWith(
+                color: Colors.white.withValues(alpha: opacity * 0.4),
+              ),
+            ),
           ),
-          // No seeking from the lock screen: a stray touch must not jump.
-          onWordTap: (_) {},
           textAlign: TextAlign.center,
         );
       }

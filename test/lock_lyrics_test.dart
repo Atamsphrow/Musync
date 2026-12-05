@@ -2,6 +2,7 @@
 // « Veille paroles », et leurs réglages.
 import 'dart:math';
 
+import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/features/lock_lyrics/lock_lyrics_screen.dart';
@@ -82,6 +83,23 @@ void main() {
       expect(lockWordIndexAt(line, const Duration(milliseconds: 500)), -1);
       expect(lockWordIndexAt(line, const Duration(milliseconds: 1500)), 0);
       expect(lockWordIndexAt(line, const Duration(seconds: 5)), 1);
+    });
+
+    test('mot à mot : les mots dans l’ordre, chantés puis à venir', () {
+      const line = LyricLine(
+        timestamp: Duration.zero,
+        text: 'finish my assists',
+        words: [
+          LyricWord(start: Duration(seconds: 0), duration: Duration(milliseconds: 300), text: 'finish'),
+          LyricWord(start: Duration(seconds: 1), duration: Duration(milliseconds: 300), text: 'my'),
+          LyricWord(start: Duration(seconds: 2), duration: Duration(milliseconds: 300), text: 'assists'),
+        ],
+      );
+      const sung = TextStyle(fontSize: 1);
+      const unsung = TextStyle(fontSize: 2);
+      final spans = lockKaraokeSpans(line, 1, sung: sung, unsung: unsung);
+      expect(spans.map((s) => s.text).join(), 'finish my assists');
+      expect(spans.map((s) => s.style), [sung, sung, unsung]);
     });
 
     test('luminosité : faible < moyenne < normale', () {

@@ -1560,10 +1560,6 @@ class _PlayerActions extends ConsumerWidget {
                     ListTile(
                       leading: const Icon(Icons.nightlight_outlined),
                       title: const Text('Veille paroles'),
-                      subtitle: const Text(
-                        'Paroles en grand sur fond noir, même verrouillé — '
-                        'l’écran reste allumé',
-                      ),
                       onTap: () => go(() => unawaited(openLockLyrics(context))),
                     ),
                     ListTile(
