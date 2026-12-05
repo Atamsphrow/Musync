@@ -166,6 +166,8 @@ List<InlineSpan> animatedKaraokeSpans({
           children: _growingLetterSpans(word, position, wordSung, wordBase),
         ),
         textScaler: TextScaler.noScaling,
+        // A word never breaks inside itself (« a / ssist / s »).
+        softWrap: false,
       );
     } else if (lift > 0.01) {
       // A word that just ended, still settling back down.
@@ -173,6 +175,8 @@ List<InlineSpan> animatedKaraokeSpans({
         word.text,
         style: reached ? wordSung : wordUnsung,
         textScaler: TextScaler.noScaling,
+        // A word never breaks inside itself (« a / ssist / s »).
+        softWrap: false,
       );
     }
 
@@ -239,6 +243,8 @@ Widget _sweptWord({
           word.text,
           style: dimSungStyle,
           textScaler: TextScaler.noScaling,
+        // A word never breaks inside itself (« a / ssist / s »).
+        softWrap: false,
         ),
         ClipRect(
           child: Align(
@@ -250,6 +256,8 @@ Widget _sweptWord({
                 word.text,
                 style: sungStyle,
                 textScaler: TextScaler.noScaling,
+        // A word never breaks inside itself (« a / ssist / s »).
+        softWrap: false,
               ),
             ),
           ),

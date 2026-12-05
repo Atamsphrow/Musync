@@ -16,18 +16,72 @@ class LockLyricsPlatform {
 
   static final StreamController<void> _unlocked =
       StreamController<void>.broadcast();
+  static final StreamController<bool> _screenOn =
+      StreamController<bool>.broadcast();
   static bool _listening = false;
+
+  /// One handler for everything the native side reports on this channel.
+  static void _listen() {
+    if (_listening) return;
+    _listening = true;
+    _channel.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'unlocked':
+          _unlocked.add(null);
+        case 'screenOff':
+          _screenOn.add(false);
+        case 'screenOn':
+          _screenOn.add(true);
+      }
+    });
+  }
 
   /// Fires when the user unlocks the phone while the mode is shown.
   static Stream<void> get unlocked {
-    if (!_listening) {
-      _listening = true;
-      _channel.setMethodCallHandler((call) async {
-        if (call.method == 'unlocked') _unlocked.add(null);
-      });
-    }
+    _listen();
     return _unlocked.stream;
   }
+
+  /// The screen going off (false) or on (true): power button, timeout.
+  static Stream<bool> get screenOn {
+    _listen();
+    return _screenOn.stream;
+  }
+
+  /// Whether the screen is on right now; true when it cannot be told.
+  static Future<bool> isInteractive() async {
+    try {
+      return await _channel.invokeMethod<bool>('isInteractive') ?? true;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    }
+  }
+
+  /// Whether the phone is a Samsung (Edge lighting: the band on a
+  /// screen-off display).
+  static Future<bool> isSamsung() async {
+    try {
+      return await _channel.invokeMethod<bool>('isSamsung') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Shows (or replaces) the screen-off line: [text], under [title].
+  static Future<void> showScreenOffLine({
+    required String title,
+    required String text,
+  }) =>
+      _call('showScreenOffLine', {'title': title, 'text': text});
+
+  static Future<void> cancelScreenOffLine() => _call('cancelScreenOffLine');
+
+  /// Opens the system page where the screen-off line may pop up.
+  static Future<void> openScreenOffSettings() => _call('openScreenOffSettings');
 
   /// Shows Musync over the lock screen (and turns the screen on), or not.
   static Future<void> setShowOverLock(bool on) =>

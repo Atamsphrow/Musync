@@ -39,6 +39,9 @@ class LyricsBubbleButton extends ConsumerWidget {
           }
           return;
         }
+        // Once, on a compatible phone: the line on the screen-off display.
+        await offerScreenOffLyrics(context);
+        if (!context.mounted) return;
         final result = await startLyricsEverywhere(ref);
         if (!context.mounted) return;
         switch (result) {

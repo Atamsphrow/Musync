@@ -25,6 +25,7 @@ import 'features/player/data/audio_player_service.dart';
 import 'features/player/providers/lyrics_provider.dart';
 import 'features/settings/providers/lyrics_appearance_provider.dart';
 import 'core/ui/keyboard_focus_guard.dart';
+import 'features/bubble/providers/screen_off_lyrics.dart';
 import 'features/player/providers/notification_lyric_line.dart';
 import 'features/player/providers/player_provider.dart';
 import 'features/settings/providers/playback_settings_provider.dart';
@@ -270,6 +271,8 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
     startNotificationBubbleButton(ref);
     // La ligne en cours dans la notification (Paramètres › Lecture).
     startNotificationLyricLine(ref);
+    // … et sur l'écran éteint, quand le téléphone sait l'afficher.
+    startScreenOffLyrics(ref);
     // Fondu entre morceaux : le réglage suit le lecteur, chargé ou modifié.
     ref.listenManual(playbackSettingsProvider, (_, settings) {
       ref.read(audioPlayerServiceProvider).trackFade = settings.trackFade;
