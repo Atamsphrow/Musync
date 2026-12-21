@@ -598,11 +598,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   Future<void> _refreshLibrary() async {
     await ref.read(songListProvider.notifier).refresh();
     if (!mounted) return;
-    // Pull-to-refresh rebuilds the lyrics cache from the files' actual
-    // contents: if another app (Musicolet) edited tags, the Sans paroles /
-    // Synchronisées tabs and counts are updated, not served stale.
-    // The cache is kept for fast startups — this just refreshes it on demand.
-    ref.read(lyricsStatusScannerProvider).clear();
+    // The lyrics statuses are re-checked, NOT re-read wholesale: the cache
+    // keys each file by its modification time, so a file another app
+    // (Musicolet) edited is read again anyway, and the rest are not. Clearing
+    // the cache here re-read every file of the library — a long wait that an
+    // accidental pull set off.
     ref.invalidate(lyricsStatusProvider);
     // The current track's lyrics are read straight from disk, bypassing
     // every cache.

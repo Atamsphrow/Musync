@@ -50,9 +50,9 @@ const List<HelpArticle> appKnowledge = [
       'musicolet',
     },
     text: 'Tire la liste de la bibliothèque vers le bas (pull-to-refresh) : '
-        'ça relance l’analyse — tags et paroles sont relus depuis les '
-        'fichiers. C’est la seule façon de forcer Musync à reprendre des '
-        'modifications faites par un autre lecteur (ex. Musicolet).',
+        'la liste est relue, et seuls les fichiers modifiés depuis (par un '
+        'autre lecteur, ex. Musicolet) voient leurs tags et paroles relus — '
+        'c’est rapide.',
   ),
   HelpArticle(
     keywords: {

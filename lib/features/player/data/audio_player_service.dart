@@ -175,6 +175,13 @@ class AudioPlayerService {
     // The player drives the current index, not the other way round: skipping
     // from the notification or the lock screen never passes through this class.
     _indexSubscription = _player.currentIndexStream.listen((index) {
+      // While a new queue loads, the player still reports the OLD index for
+      // a moment. Mapped through the new queue — a share appends to the old
+      // one, so the same index names the old track there — it put the
+      // previous song back on screen while the shared one played.
+      if (!acceptIndexDuringLoad(pending: _loadingIndex, index: index)) {
+        return;
+      }
       if (index != null && index >= 0 && index < _queue.length) {
         _setCurrentSong(_queue[index]);
         // Warm the cover bytes too: _warmArtwork only runs on an
@@ -658,10 +665,25 @@ class AudioPlayerService {
     _queueSource = queueSource;
     _queueOrder = queueOrder;
     _markOwnJump();
-    await _player.setAudioSource(queueSource, initialIndex: resolvedIndex);
+    _loadingIndex = resolvedIndex;
+    try {
+      await _player.setAudioSource(queueSource, initialIndex: resolvedIndex);
+    } finally {
+      _loadingIndex = null;
+    }
     // The queue actually changed: the next launch restores all of it.
     _persistPlaybackState();
   }
+
+  /// The index a queue being loaded starts at, or null when nothing loads.
+  int? _loadingIndex;
+
+  /// Pure: whether an index the player reports may move the current track.
+  /// While a queue loads ([pending] set), only its own start index does —
+  /// any other is the previous queue's, reported late.
+  @visibleForTesting
+  static bool acceptIndexDuringLoad({required int? pending, required int? index}) =>
+      pending == null || index == pending;
 
   /// A new shuffled order for the installed queue, beginning at [child].
   ///
