@@ -2,6 +2,7 @@
 // removes the row — even in a natural arc that drifts down past the touch
 // slop, which used to let the vertical reorder recognizer lift the row into
 // a drag proxy mid-slide. A straight vertical drag still reorders.
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,7 +23,7 @@ Song _song(int id) => Song(
     );
 
 class _FakePlayer extends AudioPlayerService {
-  List<Song> songs = [for (var i = 0; i < 6; i++) _song(i)];
+  List<Song> songs = [for (var i = 0; i < 30; i++) _song(i)];
   final reorders = <(int, int)>[];
   final removals = <int>[];
 
@@ -76,7 +77,17 @@ Future<_FakePlayer> _pump(WidgetTester tester) async {
         audioPlayerServiceProvider.overrideWithValue(player),
         namedQueuesProvider.overrideWith(_QuietNamedQueues.new),
       ],
-      child: const MaterialApp(home: Scaffold(body: QueueListBody())),
+      child: MaterialApp(
+        // A real phone's touch slop (8 dp), not the framework's 18: the
+        // list's scroll claims the finger that much sooner.
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            gestureSettings: const DeviceGestureSettings(touchSlop: 8),
+          ),
+          child: child!,
+        ),
+        home: const Scaffold(body: QueueListBody()),
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -132,6 +143,38 @@ void main() {
     expect(player.removals, isEmpty);
     expect(player.reorders, isNotEmpty);
     expect(player.reorders.single.$1, 0);
+  });
+
+  testWidgets('up then down, one drag after the other', (tester) async {
+    final player = await _pump(tester);
+    Future<void> drag(String title, double dy) async {
+      final handle = find.descendant(
+        of: find.ancestor(
+          of: find.text(title),
+          matching: find.byType(ListTile),
+        ),
+        matching: find.byIcon(Icons.drag_handle),
+      );
+      final gesture = await tester.startGesture(tester.getCenter(handle));
+      // A thumb never goes perfectly straight.
+      for (var i = 0; i < 30; i++) {
+        await gesture.moveBy(Offset(i.isEven ? 1.5 : 0, dy / 30));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    final before = scroll.position.pixels;
+    await drag('Titre 3', -150);
+    await drag('Titre 1', 150);
+    expect(player.reorders, hasLength(2));
+    expect(player.reorders.first.$1, 3);
+    expect(player.reorders.first.$2, lessThan(3));
+    expect(player.reorders.last.$2, greaterThan(player.reorders.last.$1));
+    expect(player.removals, isEmpty);
+    expect(scroll.position.pixels, before, reason: 'la liste ne défile pas');
   });
 
   testWidgets('TalkBack can move and remove a row without dragging',

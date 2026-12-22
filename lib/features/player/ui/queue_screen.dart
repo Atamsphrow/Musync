@@ -471,7 +471,11 @@ class _QueueListBodyState extends ConsumerState<QueueListBody>
     // so a drag to the right is left to the remove gesture below.
     final sliver = SliverReorderableList.maybeOf(handleContext);
     if (sliver == null) return;
-    final recognizer = _HandleReorderRecognizer(debugOwner: this);
+    // The device's own touch slop (often 8 dp, not Flutter's default 18):
+    // without it the list's scroll, which does use it, always claimed the
+    // finger first and the handle could not move a track at all.
+    final recognizer = _HandleReorderRecognizer(debugOwner: this)
+      ..gestureSettings = MediaQuery.maybeGestureSettingsOf(handleContext);
     _handleRecognizer = recognizer;
     try {
       sliver.startItemDragReorder(
@@ -939,10 +943,11 @@ class _QueueListBodyState extends ConsumerState<QueueListBody>
 /// remove, drifting 25 px down on the way, lifted the row into a reorder
 /// mid-slide.
 ///
-/// The queue screen sets [reorder] once the first pixels have shown the
-/// direction: true, and the reorder starts past the slop as before; false,
-/// and the recognizer takes the gesture without starting any drag, so
-/// neither a reorder nor the list's scroll can claim it during the swipe.
+/// It claims the finger at the touch slop, whatever the direction: a drag
+/// that starts on the handle is never a scroll of the list. The queue screen
+/// sets [reorder] once the first pixels have shown the direction: true, and
+/// the reorder starts; false, and the gesture is held without any drag while
+/// the row slides out.
 class _HandleReorderRecognizer extends MultiDragGestureRecognizer {
   _HandleReorderRecognizer({super.debugOwner});
 
@@ -978,13 +983,11 @@ class _HandlePointerState extends MultiDragPointerState {
 
   @override
   void checkForResolutionAfterMove() {
-    final reorder = _owner.reorder;
-    if (reorder == null) return;
-    if (reorder &&
-        pendingDelta!.dy.abs() <= computeHitSlop(kind, gestureSettings)) {
-      return;
-    }
-    if (!_claimed) {
+    // This recognizer hears each move before the list's scroll (its route is
+    // registered first, the handle being deeper), and the distance is never
+    // less than its vertical part: at the same slop, the handle wins.
+    final moved = pendingDelta!.distance;
+    if (!_claimed && moved > computeHitSlop(kind, gestureSettings)) {
       _claimed = true;
       resolve(GestureDisposition.accepted);
     }
