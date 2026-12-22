@@ -3,17 +3,12 @@
 /// téléphone permet, et seulement ça :
 ///
 /// - la ligne en cours dans la notification de lecture, toujours : elle
-///   apparaît sur l'écran de verrouillage, et sur l'écran éteint quand le
-///   téléphone a un affichage permanent (Always On Display, écrans AMOLED) ;
+///   apparaît sur l'écran de verrouillage ;
 /// - la bulle flottante par-dessus les autres applis, quand Android
 ///   l'autorise (« afficher par-dessus les autres applis »).
 library;
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:musync/features/bubble/providers/screen_off_lyrics.dart';
-import 'package:musync/features/lock_lyrics/lock_lyrics_platform.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:musync/features/bubble/providers/bubble_provider.dart';
 import 'package:musync/features/settings/providers/playback_settings_provider.dart';
 
@@ -68,46 +63,4 @@ Future<void> stopLyricsEverywhere(WidgetRef ref) async {
       .read(playbackSettingsProvider.notifier)
       .update(settings.copyWith(lyricsInNotification: false));
   await ref.read(lyricsBubbleProvider.notifier).stop();
-}
-
-const String _screenOffAskedKey = 'screen_off_lyrics_asked_v1';
-
-/// The first time « Paroles partout » is turned on, on a phone that can
-/// show lyrics on its screen-off display: asks once for the system's
-/// permission to pop the line up there. Never on an incompatible phone,
-/// never twice.
-Future<void> offerScreenOffLyrics(BuildContext context) async {
-  final prefs = await SharedPreferences.getInstance();
-  if (prefs.getBool(_screenOffAskedKey) ?? false) return;
-  if (!await screenOffLyricsCompatible()) return;
-  await prefs.setBool(_screenOffAskedKey, true);
-  final samsung = await LockLyricsPlatform.isSamsung();
-  if (!context.mounted) return;
-  final allow = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      icon: const Icon(Icons.screen_lock_portrait_outlined),
-      title: const Text('Paroles sur l’écran éteint'),
-      content: Text(
-        'Écran éteint, votre téléphone peut afficher la ligne en cours dans '
-        'une bande en haut, le reste de l’écran restant noir. Autorisez '
-        '« Paroles sur l’écran éteint » à s’afficher en fenêtre '
-        'contextuelle.'
-        '${samsung ? ' Puis, dans Paramètres › Notifications › Style des '
-                  'notifications contextuelles, activez « Afficher même '
-                  'lorsque l’écran est éteint ».' : ''}',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Plus tard'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('Autoriser'),
-        ),
-      ],
-    ),
-  );
-  if (allow == true) await LockLyricsPlatform.openScreenOffSettings();
 }

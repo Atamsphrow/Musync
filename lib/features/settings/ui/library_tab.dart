@@ -12,7 +12,6 @@ import 'dart:io' show Platform;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:musync/features/lock_lyrics/lock_lyrics_platform.dart';
 import 'package:musync/features/bubble/providers/lyrics_everywhere.dart';
 import 'package:musync/features/bubble/providers/bubble_provider.dart';
 import 'package:musync/features/library/ui/cover_art_screen.dart';
@@ -423,8 +422,6 @@ class _NotificationLineSetting extends ConsumerStatefulWidget {
 class _NotificationLineSettingState
     extends ConsumerState<_NotificationLineSetting> {
   bool? _bubbleAllowed;
-  bool? _alwaysOn;
-  bool? _samsung;
 
   @override
   void initState() {
@@ -435,15 +432,7 @@ class _NotificationLineSettingState
   Future<void> _probe() async {
     final bubble =
         await ref.read(lyricsBubbleProvider.notifier).permissionGranted();
-    final aod = await LockLyricsPlatform.alwaysOnDisplay();
-    final samsung = await LockLyricsPlatform.isSamsung();
-    if (mounted) {
-      setState(() {
-        _samsung = samsung;
-        _bubbleAllowed = bubble;
-        _alwaysOn = aod;
-      });
-    }
+    if (mounted) setState(() => _bubbleAllowed = bubble);
   }
 
   @override
@@ -451,39 +440,12 @@ class _NotificationLineSettingState
     final active = ref.watch(lyricsEverywhereActiveProvider);
     final covers = [
       'écran de verrouillage',
-      if (_alwaysOn == true || _samsung == true) 'écran éteint',
       if (_bubbleAllowed == true) 'bulle par-dessus les autres applis',
     ];
     final missing = [
       if (_bubbleAllowed == false)
         'bulle : autorisez « Afficher par-dessus les autres applications »',
-      if (_alwaysOn == false && _samsung != true)
-        'écran éteint : activez l’affichage permanent (Always On Display)',
     ];
-    final screenOffPossible = _alwaysOn == true || _samsung == true;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        _everywhereSwitch(active, covers, missing),
-        if (screenOffPossible)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: TextButton.icon(
-              onPressed: () =>
-                  unawaited(LockLyricsPlatform.openScreenOffSettings()),
-              icon: const Icon(Icons.settings_outlined, size: 18),
-              label: const Text('Réglages de l’écran éteint'),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _everywhereSwitch(
-    bool active,
-    List<String> covers,
-    List<String> missing,
-  ) {
     return SwitchListTile(
       secondary: const Icon(Icons.picture_in_picture_alt_outlined),
       title: const Text(kLyricsEverywhereName),
@@ -498,8 +460,6 @@ class _NotificationLineSettingState
       value: active,
       onChanged: (on) async {
         if (on) {
-          await offerScreenOffLyrics(context);
-          if (!context.mounted) return;
           await startLyricsEverywhere(ref);
         } else {
           await stopLyricsEverywhere(ref);

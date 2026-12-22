@@ -155,95 +155,16 @@ class MainActivity : AudioServiceActivity() {
     override fun onDestroy() {
         batchReviewHandler.removeCallbacks(batchReviewRetry)
         unregisterUnlockReceiver()
-        screenStateReceiver?.let {
-            try { unregisterReceiver(it) } catch (e: IllegalArgumentException) {}
-        }
-        screenStateReceiver = null
         super.onDestroy()
     }
 
-    /// Screen off / on, for « Paroles partout » on the screen-off display.
-    private var screenStateReceiver: android.content.BroadcastReceiver? = null
-
-    private fun registerScreenStateReceiver() {
-        if (screenStateReceiver != null) return
-        val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF ->
-                        screenChannel?.invokeMethod("screenOff", null)
-                    Intent.ACTION_SCREEN_ON ->
-                        screenChannel?.invokeMethod("screenOn", null)
-                }
-            }
-        }
-        screenStateReceiver = receiver
-        val filter = android.content.IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(receiver, filter)
-        }
-    }
-
-    private fun ensureScreenOffChannel() {
+    /// Une version de Musync affichait les paroles sur l'écran éteint : son
+    /// canal de notification resterait sinon dans les réglages du téléphone.
+    private fun removeScreenOffChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager
-        if (manager.getNotificationChannel(SCREEN_OFF_CHANNEL) != null) return
-        // High importance so it pops (the band on a screen-off display),
-        // but no sound and no vibration: it changes with every line.
-        val channel = NotificationChannel(
-            SCREEN_OFF_CHANNEL,
-            "Paroles sur l'écran éteint",
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = "La ligne en cours, écran éteint (Paroles partout)"
-            setSound(null, null)
-            enableVibration(false)
-            setShowBadge(false)
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-        }
-        manager.createNotificationChannel(channel)
-    }
-
-    /// [slot] 0 or 1, alternating: each line is a NEW notification (shown
-    /// at once), not an update of the previous one (shown late, or not at
-    /// all), and the previous one is removed. No title: the band has one
-    /// line of text, and it is the lyric's.
-    private fun showScreenOffLine(text: String, slot: Int) {
-        ensureScreenOffChannel()
-        val open = PendingIntent.getActivity(
-            this,
-            SCREEN_OFF_LINE_ID,
-            Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(this, SCREEN_OFF_CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(text)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSilent(false)
-            .setOnlyAlertOnce(false)
-            .setAutoCancel(true)
-            // Gone by itself when nothing replaces it (pause, screen on).
-            .setTimeoutAfter(15000)
-            .setContentIntent(open)
-            .build()
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE)
-            as NotificationManager
-        val id = SCREEN_OFF_LINE_ID + (slot and 1)
-        try {
-            manager.notify(id, notification)
-            manager.cancel(SCREEN_OFF_LINE_ID + ((slot + 1) and 1))
-        } catch (e: SecurityException) {
-            // Notifications refused: nothing to show.
-        }
+        manager.deleteNotificationChannel(REMOVED_SCREEN_OFF_CHANNEL)
     }
 
     /// Veille paroles : fires when the user unlocks the phone.
@@ -391,68 +312,6 @@ class MainActivity : AudioServiceActivity() {
                     runOnUiThread { setShowOverLock(on) }
                     result.success(null)
                 }
-                // Paroles partout : l'écran éteint n'existe que sur les
-                // téléphones à affichage permanent (Always On Display,
-                // écrans AMOLED). Réglage AOSP (Pixel…) et Samsung ; null
-                // quand le téléphone ne dit rien.
-                "alwaysOnDisplay" -> {
-                    val keys = listOf(
-                        { Settings.Secure.getInt(contentResolver, "doze_always_on", -1) },
-                        { Settings.System.getInt(contentResolver, "aod_mode", -1) },
-                        { Settings.System.getInt(contentResolver, "aod_show_state", -1) },
-                    )
-                    val values = keys.map { read ->
-                        try { read() } catch (e: Exception) { -1 }
-                    }
-                    result.success(
-                        when {
-                            values.any { it == 1 } -> true
-                            values.any { it == 0 } -> false
-                            else -> null
-                        },
-                    )
-                }
-                // Paroles sur l'écran éteint : la ligne en notification
-                // contextuelle — le téléphone n'allume que sa bande en haut
-                // (Samsung : Edge lighting), le reste de l'écran reste noir.
-                "showScreenOffLine" -> {
-                    showScreenOffLine(
-                        call.argument<String>("text") ?: "",
-                        call.argument<Int>("slot") ?: 0,
-                    )
-                    result.success(null)
-                }
-                "cancelScreenOffLine" -> {
-                    val manager = getSystemService(Context.NOTIFICATION_SERVICE)
-                        as NotificationManager
-                    manager.cancel(SCREEN_OFF_LINE_ID)
-                    manager.cancel(SCREEN_OFF_LINE_ID + 1)
-                    result.success(null)
-                }
-                "isInteractive" -> {
-                    val power = getSystemService(Context.POWER_SERVICE)
-                        as android.os.PowerManager
-                    result.success(power.isInteractive)
-                }
-                "isSamsung" -> result.success(
-                    Build.MANUFACTURER.equals("samsung", ignoreCase = true),
-                )
-                // La page du canal : c'est là que Samsung (et Android)
-                // autorise la notification contextuelle.
-                "openScreenOffSettings" -> {
-                    ensureScreenOffChannel()
-                    try {
-                        startActivity(
-                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                                .putExtra(Settings.EXTRA_CHANNEL_ID, SCREEN_OFF_CHANNEL)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.success(false)
-                    }
-                }
                 "isLocked" -> {
                     val keyguard = getSystemService(Context.KEYGUARD_SERVICE)
                         as android.app.KeyguardManager
@@ -479,7 +338,7 @@ class MainActivity : AudioServiceActivity() {
             }
         }
 
-        registerScreenStateReceiver()
+        removeScreenOffChannel()
 
         schedulerChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -1185,8 +1044,7 @@ class MainActivity : AudioServiceActivity() {
         const val SCHEDULER_CHANNEL = "com.atamsphrow.musync/scheduler"
 
         const val SCREEN_CHANNEL = "com.atamsphrow.musync/screen"
-        const val SCREEN_OFF_CHANNEL = "musync_screen_off_lyrics"
-        const val SCREEN_OFF_LINE_ID = 4242
+        private const val REMOVED_SCREEN_OFF_CHANNEL = "musync_screen_off_lyrics"
 
         /// Miroir natif des automatisations, relu par [BootReceiver] au boot.
         /// Clés par action : `rc_<id>`, `trigger_<id>`, `label_<id>`,

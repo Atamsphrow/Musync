@@ -21,7 +21,7 @@ class LyricsBubbleButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // « Paroles partout » : the bubble and the line in the notification
-    // (lock screen, always-on display) together, whatever this phone allows.
+    // (lock screen) together, whatever this phone allows.
     final active = ref.watch(lyricsEverywhereActiveProvider);
 
     return IconButton(
@@ -39,9 +39,6 @@ class LyricsBubbleButton extends ConsumerWidget {
           }
           return;
         }
-        // Once, on a compatible phone: the line on the screen-off display.
-        await offerScreenOffLyrics(context);
-        if (!context.mounted) return;
         final result = await startLyricsEverywhere(ref);
         if (!context.mounted) return;
         switch (result) {
@@ -98,7 +95,7 @@ class LyricsBubbleButton extends ConsumerWidget {
             break;
           case LyricsEverywhereStart.withoutBubble:
             // What this phone allows without the bubble: the line on the
-            // lock screen (and the always-on display, where there is one).
+            // lock screen.
             ScaffoldMessenger.of(context).showOnly(
               const SnackBar(
                 content: Text(
