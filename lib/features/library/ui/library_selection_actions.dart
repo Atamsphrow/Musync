@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/player/ui/open_player.dart';
 import 'package:musync/core/router/app_router.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -120,10 +121,10 @@ class LibrarySelectionActions extends ConsumerWidget {
     List<Song> songs,
   ) async {
     unawaited(
-      Navigator.pushNamed(
+      openPlayer(
         context,
-        AppRoutes.player,
-        arguments: SongRouteArgs(
+        ref,
+        SongRouteArgs(
           song: songs.first,
           queue: songs,
           index: 0,

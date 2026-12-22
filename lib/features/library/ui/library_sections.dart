@@ -6,12 +6,26 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/library/providers/library_selection_provider.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
 import 'package:musync/features/library/providers/listening_history_provider.dart';
 import 'package:musync/features/library/ui/song_collection.dart';
 
 /// The destinations of the library's navigation bar, in order.
 enum LibrarySection { songs, favorites, history }
+
+/// The view the library shows.
+final librarySectionProvider = StateProvider<LibrarySection>(
+  (ref) => LibrarySection.songs,
+);
+
+/// Goes to [section]; a selection in progress belongs to the view it leaves.
+void selectLibrarySection(WidgetRef ref, LibrarySection section) {
+  if (section == ref.read(librarySectionProvider)) return;
+  FocusManager.instance.primaryFocus?.unfocus();
+  ref.read(librarySelectionProvider.notifier).clear();
+  ref.read(librarySectionProvider.notifier).state = section;
+}
 
 extension LibrarySectionLabel on LibrarySection {
   String get label => switch (this) {

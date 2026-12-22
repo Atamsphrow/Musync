@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/desktop/ui/desktop_song_row.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/library/ui/widgets/song_artwork.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/library/data/lyrics_status.dart';
@@ -24,6 +26,9 @@ enum _TileMenu { playNext, exclude }
 /// so jumping to a row by index is exact — no estimation, no drift down a
 /// long list.
 const double kSongTileHeight = 78.0;
+
+/// Height of a row of the song lists here: the tile's, or the denser PC row's.
+double get songRowExtent => isDesktop ? kDesktopRowHeight : kSongTileHeight;
 
 class SongTile extends ConsumerWidget {
   final Song song;
@@ -67,7 +72,7 @@ class SongTile extends ConsumerWidget {
     this.selected,
   });
 
-  String _formatDuration(int milliseconds) {
+  static String formatDuration(int milliseconds) {
     final duration = Duration(milliseconds: milliseconds);
     final hours = duration.inHours;
     final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -78,6 +83,19 @@ class SongTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (isDesktop) {
+      return DesktopSongRow(
+        song: song,
+        onTap: onTap,
+        status: status,
+        highlighted: highlighted,
+        badge: badge,
+        badgeLabel: badgeLabel,
+        lyricsMatch: lyricsMatch,
+        onSelect: onLongPress,
+        selected: selected,
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     // Only the null/non-null transition used to rebuild the whole screen;
@@ -190,7 +208,7 @@ class SongTile extends ConsumerWidget {
                 ),
                 if (status != null) ...[
                   const SizedBox(width: 10),
-                  _StatusBadge(status: status!),
+                  LyricsStatusBadge(status: status!),
                 ],
                 if (isCurrent) ...[
                   const SizedBox(width: 6),
@@ -231,7 +249,7 @@ class SongTile extends ConsumerWidget {
                 ],
                 const SizedBox(width: 10),
                 Text(
-                  _formatDuration(song.duration),
+                  formatDuration(song.duration),
                   style: textTheme.labelMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -276,37 +294,6 @@ class SongTile extends ConsumerWidget {
     );
   }
 
-  /// Hides this file from the library — the rest of its folder untouched —
-  /// with an « Annuler » that puts it back. Réglages › Bibliothèque lists
-  /// the excluded files too.
-  Future<void> _exclude(BuildContext context, WidgetRef ref) async {
-    // Captured before the await: the rescan removes this tile.
-    final messenger = ScaffoldMessenger.of(context);
-    final excluded = ref.read(excludedFilesProvider.notifier);
-    await excluded.add(song.filePath);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('« ${song.title} » exclu de la bibliothèque'),
-          action: SnackBarAction(
-            label: 'Annuler',
-            onPressed: () => unawaited(excluded.remove(song.filePath)),
-          ),
-        ),
-      );
-  }
-
-  /// F6 hook: mirrors the player's queue into the active named queue, so the
-  /// named queue stays an exact snapshot after a reorder/remove/play-next.
-  Future<void> _syncActiveQueue(WidgetRef ref) async {
-    try {
-      await ref.read(namedQueuesProvider.notifier).syncActiveFromPlayer();
-    } catch (_) {
-      // Best-effort: the queue mutation itself already succeeded.
-    }
-  }
-
   Future<void> _onMenuSelected(
     BuildContext context,
     WidgetRef ref,
@@ -317,27 +304,9 @@ class SongTile extends ConsumerWidget {
     try {
       switch (value) {
         case _TileMenu.exclude:
-          await _exclude(context, ref);
+          await excludeSong(context, ref, song);
         case _TileMenu.playNext:
-          final queued = await ref
-              .read(audioPlayerServiceProvider)
-              .playNext(song);
-          // The SnackBar below checks `mounted`, but this sync runs after
-          // the same await with no guard: a disposed widget would use
-          // `ref` and throw (swallowed here, the sync silently skipped).
-          if (!context.mounted) return;
-          if (queued) await _syncActiveQueue(ref);
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  queued
-                      ? '« ${song.title} » sera joué ensuite'
-                      : '« ${song.title} » est déjà en cours de lecture',
-                ),
-              ),
-            );
-          }
+          await playSongNext(context, ref, song);
       }
     } catch (e) {
       DebugLog.instance.error(
@@ -356,6 +325,57 @@ class SongTile extends ConsumerWidget {
   }
 }
 
+/// Hides this file from the library — the rest of its folder untouched —
+/// with an « Annuler » that puts it back. Réglages › Bibliothèque lists
+/// the excluded files too.
+Future<void> excludeSong(BuildContext context, WidgetRef ref, Song song) async {
+  // Captured before the await: the rescan removes this tile.
+  final messenger = ScaffoldMessenger.of(context);
+  final excluded = ref.read(excludedFilesProvider.notifier);
+  await excluded.add(song.filePath);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text('« ${song.title} » exclu de la bibliothèque'),
+        action: SnackBarAction(
+          label: 'Annuler',
+          onPressed: () => unawaited(excluded.remove(song.filePath)),
+        ),
+      ),
+    );
+}
+
+/// Queues [song] right after the one playing, and says so.
+Future<void> playSongNext(
+  BuildContext context,
+  WidgetRef ref,
+  Song song,
+) async {
+  final queued = await ref.read(audioPlayerServiceProvider).playNext(song);
+  // The row can be gone by now (scrolled away): its `ref` would throw.
+  if (!context.mounted) return;
+  if (queued) {
+    // F6 hook: mirrors the player's queue into the active named queue, so
+    // the named queue stays an exact snapshot after a play-next.
+    try {
+      await ref.read(namedQueuesProvider.notifier).syncActiveFromPlayer();
+    } catch (_) {
+      // Best-effort: the queue mutation itself already succeeded.
+    }
+  }
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        queued
+            ? '« ${song.title} » sera joué ensuite'
+            : '« ${song.title} » est déjà en cours de lecture',
+      ),
+    ),
+  );
+}
+
 /// Icon standing for a lyrics state. Shared with the catalogue's empty states so
 /// the same idea never gets two different pictures.
 IconData lyricsStatusIcon(LyricsStatus status) => switch (status) {
@@ -369,10 +389,10 @@ IconData lyricsStatusIcon(LyricsStatus status) => switch (status) {
 /// The icon and the colour say the same thing on purpose: colour alone would
 /// leave the distinction invisible to anyone who can't separate these hues, and
 /// the tooltip spells it out for screen readers.
-class _StatusBadge extends StatelessWidget {
+class LyricsStatusBadge extends StatelessWidget {
   final LyricsStatus status;
 
-  const _StatusBadge({required this.status});
+  const LyricsStatusBadge({super.key, required this.status});
 
   @override
   Widget build(BuildContext context) {

@@ -108,8 +108,8 @@ class AppearanceTab extends ConsumerWidget {
         Text('Style de police', style: textTheme.titleSmall),
         const SizedBox(height: 8),
         SegmentedButton<LyricsFontStyle>(
-          segments: const [
-            ButtonSegment(
+          segments: [
+            const ButtonSegment(
               value: LyricsFontStyle.normal,
               icon: Text('Abc', style: TextStyle(fontSize: 18)),
             ),
@@ -120,7 +120,7 @@ class AppearanceTab extends ConsumerWidget {
                 style: TextStyle(
                   fontSize: 18,
                   fontStyle: FontStyle.italic,
-                  fontFamily: 'serif',
+                  fontFamily: serifFontFamily,
                 ),
               ),
             ),

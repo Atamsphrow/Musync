@@ -4,6 +4,8 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/desktop.dart';
+import 'package:musync/features/player/ui/open_player.dart';
 import 'package:musync/core/router/app_router.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/ui/play_actions.dart';
@@ -45,7 +47,7 @@ class SongCollectionList extends ConsumerWidget {
           child: SizedBox(
             height: 56,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: EdgeInsets.symmetric(horizontal: isDesktop ? 24 : 16),
               child: Row(
                 children: [
                   Expanded(
@@ -61,16 +63,16 @@ class SongCollectionList extends ConsumerWidget {
           ),
         ),
         SliverFixedExtentList.builder(
-          itemExtent: kSongTileHeight,
+          itemExtent: songRowExtent,
           itemCount: count,
           itemBuilder: (context, index) => SongTile(
             song: songs[index],
             badge: badgeFor?.call(songs[index])?.badge,
             badgeLabel: badgeFor?.call(songs[index])?.label,
-            onTap: () => Navigator.pushNamed(
+            onTap: () => openPlayer(
               context,
-              AppRoutes.player,
-              arguments: SongRouteArgs(
+              ref,
+              SongRouteArgs(
                 song: songs[index],
                 queue: songs,
                 index: index,

@@ -7,7 +7,10 @@ import 'package:just_audio/just_audio.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 
 class PlayerControls extends ConsumerWidget {
-  const PlayerControls({super.key});
+  const PlayerControls({super.key, this.compact = false});
+
+  /// One low row, for the bar at the bottom of the PC window.
+  final bool compact;
 
   /// Runs a player action, logging instead of dropping its error: these
   /// buttons used to fire the Future and forget it, so a just_audio
@@ -67,12 +70,24 @@ class PlayerControls extends ConsumerWidget {
         ? scheme.onSurfaceVariant
         : scheme.primary;
 
+    final skipSize = compact ? 26.0 : 36.0;
+    final modeSize = compact ? 20.0 : 24.0;
+    final playSize = compact ? 40.0 : 68.0;
+    // Small, it needs the stronger colour to stay the first thing seen.
+    final playColor = compact ? scheme.primary : scheme.primaryContainer;
+    final onPlayColor = compact
+        ? scheme.onPrimary
+        : scheme.onPrimaryContainer;
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      mainAxisAlignment: compact
+          ? MainAxisAlignment.center
+          : MainAxisAlignment.spaceEvenly,
+      spacing: compact ? 4 : 0,
       children: [
         IconButton(
           // isSelected: TalkBack announces « activé / désactivé », and the
           // icon changes too — the state no longer rests on colour alone.
+          iconSize: modeSize,
           isSelected: isShuffle,
           style: isShuffle ? activeStyle : null,
           icon: Icon(Icons.shuffle, color: scheme.onSurfaceVariant),
@@ -83,14 +98,14 @@ class PlayerControls extends ConsumerWidget {
               : null,
         ),
         IconButton(
-          iconSize: 36,
+          iconSize: skipSize,
           icon: Icon(Icons.skip_previous, color: scheme.onSurface),
           tooltip: 'Précédent',
           onPressed: () => run(playerService.previous),
         ),
         // The one filled, high-emphasis control on the screen.
         Material(
-          color: scheme.primaryContainer,
+          color: playColor,
           shape: const CircleBorder(),
           clipBehavior: Clip.antiAlias,
           child: Semantics(
@@ -104,18 +119,18 @@ class PlayerControls extends ConsumerWidget {
                 );
               },
               child: SizedBox(
-                width: 68,
-                height: 68,
+                width: playSize,
+                height: playSize,
                 child: BufferingRing(
-                  diameter: 60,
-                  color: scheme.onPrimaryContainer,
+                  diameter: playSize - 8,
+                  color: onPlayColor,
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 200),
                     child: Icon(
                       isPlaying ? Icons.pause : Icons.play_arrow,
                       key: ValueKey<bool>(isPlaying),
-                      size: 34,
-                      color: scheme.onPrimaryContainer,
+                      size: playSize / 2,
+                      color: onPlayColor,
                     ),
                   ),
                 ),
@@ -124,12 +139,13 @@ class PlayerControls extends ConsumerWidget {
           ),
         ),
         IconButton(
-          iconSize: 36,
+          iconSize: skipSize,
           icon: Icon(Icons.skip_next, color: scheme.onSurface),
           tooltip: 'Suivant',
           onPressed: () => run(playerService.next),
         ),
         IconButton(
+          iconSize: modeSize,
           isSelected: loopMode != LoopMode.off,
           style: loopMode != LoopMode.off ? activeStyle : null,
           icon: Icon(repeatIcon, color: repeatColor),

@@ -19,6 +19,10 @@ final bool _hostIsDesktop =
 /// floating bubble, no lock screen.
 bool get isDesktop => debugIsDesktopOverride ?? _hostIsDesktop;
 
+/// The serif of the « stylised » lyrics. Windows has no family called
+/// « serif », and would quietly fall back to its plain font.
+final String serifFontFamily = Platform.isWindows ? 'Georgia' : 'serif';
+
 /// Where Musync keeps the files the phone app puts in its private documents
 /// directory. On a PC that directory is the user's own « Documents » folder,
 /// so they go with the rest of the app's data instead.

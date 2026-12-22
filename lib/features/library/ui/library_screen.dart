@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io' show File, FileStat, FileSystemEntityType, Platform;
 
+import 'package:musync/features/player/ui/open_player.dart';
+import 'package:musync/features/desktop/ui/desktop_library_header.dart';
+import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/library/ui/music_folders_section.dart';
 import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter/material.dart';
@@ -123,13 +126,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   /// Which view the bottom navigation bar shows. « Morceaux » is the
   /// historical screen (search, lyrics-status tabs); the others are the
   /// Artistes / Albums / Favoris / Historique views.
-  LibrarySection _section = LibrarySection.songs;
+  LibrarySection get _section => ref.read(librarySectionProvider);
 
-  void _selectSection(LibrarySection section) {
-    if (section == _section) return;
-    FocusManager.instance.primaryFocus?.unfocus();
-    ref.read(librarySelectionProvider.notifier).clear();
-    setState(() => _section = section);
+  void _selectSection(LibrarySection section) =>
+      selectLibrarySection(ref, section);
+
+  /// PC: what the shortcuts and the player bar ask of this screen.
+  void _onCommand(LibraryCommand command) {
+    switch (command) {
+      case LibraryCommand.search:
+        _selectSection(LibrarySection.songs);
+        _searchFocusNode.requestFocus();
+        _searchController.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _searchController.text.length,
+        );
+      case LibraryCommand.locateCurrent:
+        unawaited(_locateCurrentSong());
+    }
   }
 
   void _onSearchTextChanged() {
@@ -287,7 +301,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
     // The track is located in « Morceaux »: bring that view back first.
     if (_section != LibrarySection.songs) {
-      setState(() => _section = LibrarySection.songs);
+      ref.read(librarySectionProvider.notifier).state = LibrarySection.songs;
     }
 
     if (_chatMode) _exitChatMode();
@@ -337,7 +351,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   /// jumpTo clamped against a stale (shorter) extent is exactly how the old
   /// code missed. Bounded: gives up quietly instead of hanging.
   Future<void> _jumpToVisibleSong(String filePath) async {
-    const rowH = kSongTileHeight;
+    final rowH = songRowExtent;
     // The caller has already selected the song's tab; jump on that page's
     // own controller.
     final controller = _controllerFor(ref.read(libraryTabProvider));
@@ -869,11 +883,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       );
     }
     if (songs.length == 1) {
-      await Navigator.pushNamed(
-        context,
-        AppRoutes.player,
-        arguments: SongRouteArgs(song: songs.first),
-      );
+      await openPlayer(context, ref, SongRouteArgs(song: songs.first));
     } else {
       // Before navigating, not after: `pushNamed` only completes when the
       // player is popped, so a SnackBar shown after it was only visible
@@ -887,10 +897,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
           ),
         ),
       );
-      await Navigator.pushNamed(
+      await openPlayer(
         context,
-        AppRoutes.player,
-        arguments: SongRouteArgs(
+        ref,
+        SongRouteArgs(
           song: songs.first,
           // The whole list, first track included: playSong() resolves the
           // target inside this queue, and a queue that excludes the first
@@ -947,6 +957,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     final songsAsync = ref.watch(filteredSongsProvider);
     final permissionIssue = ref.watch(libraryPermissionDeniedProvider);
     final tab = ref.watch(libraryTabProvider);
+    final section = ref.watch(librarySectionProvider);
+    // The PC side menu writes the tab: the pages follow.
+    ref.listen(libraryTabProvider, (_, status) {
+      if (isDesktop) _tabController.index = status.index;
+    });
+    ref.listen(libraryCommandProvider, (_, sent) {
+      if (sent != null) _onCommand(sent.command);
+    });
 
     // Tells "this phone has no music" apart from "this tab is empty" — two very
     // different things to say to someone staring at a blank list.
@@ -958,7 +976,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     );
     final showBatchButton = permissionIssue == null &&
         !selecting &&
-        _section == LibrarySection.songs &&
+        section == LibrarySection.songs &&
         !_showChat &&
         tab != LyricsStatus.synced &&
         (songsAsync.valueOrNull?.isNotEmpty ?? false);
@@ -971,6 +989,33 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
             MediaQuery.textScalerOf(context).scale(1))
         .clamp(124.0, 248.0)
         .toDouble();
+
+    final startBatch = showBatchButton
+        ? () => unawaited(_startBatch(songsAsync.valueOrNull))
+        : null;
+    final content = permissionIssue != null
+        ? _PermissionRequired(
+            outcome: permissionIssue,
+            onRetry: _requestPermissions,
+          )
+        // « Morceaux » stays mounted under the other views, so coming
+        // back finds each tab where it was scrolled; the other views are
+        // built only while shown.
+        : IndexedStack(
+            index: section == LibrarySection.songs ? 0 : 1,
+            children: [
+              _songsBody(
+                tab: tab,
+                libraryIsEmpty: libraryIsEmpty,
+                onBatch: startBatch,
+              ),
+              switch (section) {
+                LibrarySection.songs => const SizedBox.shrink(),
+                LibrarySection.favorites => const FavoritesSection(),
+                LibrarySection.history => const HistorySection(),
+              },
+            ],
+          );
 
     return PopScope(
       // Never pops on its own: the confirmation decides, and it decides by
@@ -992,11 +1037,29 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         }
         _confirmExit();
       },
-      child: Scaffold(
+      child: isDesktop
+          ? Scaffold(
+              body: Column(
+                children: [
+                  DesktopLibraryHeader(
+                    visibleSongs: songsAsync.valueOrNull ?? const [],
+                    searchField: _SearchField(
+                      controller: _searchController,
+                      focusNode: _searchFocusNode,
+                      onChatSubmit: _submitChatCommand,
+                      onExitChat: _exitChatMode,
+                    ),
+                    sortButton: const _SortButton(),
+                  ),
+                  Expanded(child: content),
+                ],
+              ),
+            )
+          : Scaffold(
         appBar: permissionIssue != null
             ? null
-            : _section != LibrarySection.songs
-            ? _SectionAppBar(section: _section)
+            : section != LibrarySection.songs
+            ? _SectionAppBar(section: section)
             : _LibraryAppBar(
                 songsAsync: songsAsync,
                 bottomHeight: bottomHeight,
@@ -1006,32 +1069,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                 onChatSubmit: _submitChatCommand,
                 onExitChat: _exitChatMode,
               ),
-        body: permissionIssue != null
-            ? _PermissionRequired(
-                outcome: permissionIssue,
-                onRetry: _requestPermissions,
-              )
-            // « Morceaux » stays mounted under the other views, so coming
-            // back finds each tab where it was scrolled; the other views are
-            // built only while shown.
-            : IndexedStack(
-                index: _section == LibrarySection.songs ? 0 : 1,
-                children: [
-                  _songsBody(tab: tab, libraryIsEmpty: libraryIsEmpty),
-                  switch (_section) {
-                    LibrarySection.songs => const SizedBox.shrink(),
-                    LibrarySection.favorites => const FavoritesSection(),
-                    LibrarySection.history => const HistorySection(),
-                  },
-                ],
-              ),
+        body: content,
         // The screen's main action, where the thumb rests: search the lyrics
         // of what this tab shows. Not on « Synchronisées » (nothing left to
         // find there), not over the chat or the permission screen, and not
         // on an empty tab.
-        floatingActionButton: showBatchButton
+        floatingActionButton: startBatch != null
             ? FloatingActionButton.extended(
-                onPressed: () => _startBatch(songsAsync.valueOrNull),
+                onPressed: startBatch,
                 icon: const Icon(Icons.manage_search),
                 label: const Text('Chercher les paroles'),
                 tooltip: 'Chercher les paroles de cet onglet',
@@ -1048,7 +1093,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
             if (permissionIssue == null)
               NavigationBar(
                 height: 68,
-                selectedIndex: _section.index,
+                selectedIndex: section.index,
                 onDestinationSelected: (index) =>
                     _selectSection(LibrarySection.values[index]),
                 destinations: [
@@ -1071,6 +1116,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   Widget _songsBody({
     required LyricsStatus tab,
     required bool libraryIsEmpty,
+    required VoidCallback? onBatch,
   }) {
     return _showChat
         ? AiChatView(
@@ -1080,6 +1126,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
           )
         : TabBarView(
             controller: _tabController,
+            // On a PC the side menu changes the list, not a swipe.
+            physics: isDesktop ? const NeverScrollableScrollPhysics() : null,
             children: [
               for (final status in LyricsStatus.values)
                 _TabSongList(
@@ -1090,6 +1138,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                   // whatever happens to sit at the same index.
                   highlightIndex: status == tab ? _locateIndex : -1,
                   libraryIsEmpty: libraryIsEmpty,
+                  onBatch: isDesktop && status == tab ? onBatch : null,
                   onRefresh: _refreshLibrary,
                   onRetry: () =>
                       ref.read(songListProvider.notifier).refresh(),
@@ -1147,7 +1196,12 @@ class _TabSongList extends ConsumerStatefulWidget {
     required this.libraryIsEmpty,
     required this.onRefresh,
     required this.onRetry,
+    this.onBatch,
   });
+
+  /// PC: « Chercher les paroles », in the list's header rather than floating
+  /// over its rows. Null hides it.
+  final VoidCallback? onBatch;
 
   final LyricsStatus status;
   final ScrollController scrollController;
@@ -1247,12 +1301,13 @@ class _TabSongListState extends ConsumerState<_TabSongList>
                       songs: value,
                       query: query,
                       status: status,
+                      onBatch: widget.onBatch,
                     ),
                   ),
                   SliverFixedExtentList.builder(
-                    // Fixed extent: every row is exactly kSongTileHeight
+                    // Fixed extent: every row is exactly songRowExtent
                     // tall, so the locate jump is precise.
-                    itemExtent: kSongTileHeight,
+                    itemExtent: songRowExtent,
                     itemCount: value.length,
                     itemBuilder: (context, index) => SongTile(
                       // The locate-target row flashes a temporary outline
@@ -1279,10 +1334,10 @@ class _TabSongListState extends ConsumerState<_TabSongList>
                           ? () => ref
                                 .read(librarySelectionProvider.notifier)
                                 .toggle(value[index])
-                          : () => Navigator.pushNamed(
+                          : () => openPlayer(
                               context,
-                              AppRoutes.player,
-                              arguments: SongRouteArgs(
+                              ref,
+                              SongRouteArgs(
                                 song: value[index],
                                 queue: value,
                                 index: index,
@@ -1313,7 +1368,9 @@ class _TabSongListState extends ConsumerState<_TabSongList>
               // on the tabs that carry it, above the floating batch button.
               SliverToBoxAdapter(
                 child: SizedBox(
-                  height: status != LyricsStatus.synced
+                  height: isDesktop
+                      ? 16
+                      : status != LyricsStatus.synced
                       ? 88
                       : hasCurrentSong
                       ? 8
@@ -1335,6 +1392,32 @@ String _sortLabel(LibrarySort sort) => switch (sort) {
   LibrarySort.dateAdded => 'Ajoutés récemment',
   LibrarySort.duration => 'Par durée',
 };
+
+class _SortButton extends ConsumerWidget {
+  const _SortButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return PopupMenuButton<LibrarySort>(
+      icon: const Icon(Icons.sort),
+      tooltip: 'Trier',
+      // The provider and the sort itself were already written and wired
+      // into the list — there had simply never been a way to reach them,
+      // so the library was stuck on "par titre" without saying so.
+      initialValue: ref.watch(librarySortProvider),
+      onSelected: (value) =>
+          ref.read(librarySortProvider.notifier).state = value,
+      itemBuilder: (context) => [
+        for (final sort in LibrarySort.values)
+          CheckedPopupMenuItem(
+            value: sort,
+            checked: sort == ref.read(librarySortProvider),
+            child: Text(_sortLabel(sort)),
+          ),
+      ],
+    );
+  }
+}
 
 class _LibraryAppBar extends ConsumerWidget implements PreferredSizeWidget {
   @override
@@ -1402,31 +1485,7 @@ class _LibraryAppBar extends ConsumerWidget implements PreferredSizeWidget {
         // with Tout lire / Aléatoire, and the tabs carry their own counts.
         // The batch search moved to the floating button, in the thumb's
         // reach — it is this screen's main action (see LibraryScreen.build).
-        PopupMenuButton<LibrarySort>(
-          icon: const Icon(Icons.sort),
-          tooltip: 'Trier',
-          // The provider and the sort itself were already written and wired
-          // into the list — there had simply never been a way to reach them,
-          // so the library was stuck on "par titre" without saying so.
-          initialValue: ref.watch(librarySortProvider),
-          onSelected: (value) =>
-              ref.read(librarySortProvider.notifier).state = value,
-          itemBuilder: (context) => [
-            for (final sort in LibrarySort.values)
-              CheckedPopupMenuItem(
-                value: sort,
-                checked: sort == ref.read(librarySortProvider),
-                child: Text(_sortLabel(sort)),
-              ),
-          ],
-        ),
-        // A mouse cannot pull the list down to refresh it.
-        if (isDesktop)
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Actualiser la bibliothèque',
-            onPressed: () => ref.read(songListProvider.notifier).refresh(),
-          ),
+        const _SortButton(),
         IconButton(
           icon: const Icon(Icons.settings_outlined),
           tooltip: 'Paramètres',
@@ -1583,7 +1642,9 @@ class _SearchField extends ConsumerWidget {
             ref.read(librarySearchProvider.notifier).state =
                 searchFilterFor(text),
         decoration: InputDecoration(
-          hintText: 'Titre, artiste ou paroles — ! pour l’IA',
+          hintText: isDesktop
+              ? 'Rechercher — ! pour l’IA'
+              : 'Titre, artiste ou paroles — ! pour l’IA',
           prefixIcon: const Icon(Icons.search),
           suffixIcon: value.text.isEmpty
               ? null
@@ -1623,11 +1684,13 @@ class _ListHeader extends ConsumerWidget {
   final List<Song> songs;
   final String query;
   final LyricsStatus status;
+  final VoidCallback? onBatch;
 
   const _ListHeader({
     required this.songs,
     required this.query,
     required this.status,
+    this.onBatch,
   });
 
   @override
@@ -1641,7 +1704,7 @@ class _ListHeader extends ConsumerWidget {
     return SizedBox(
       height: kLibraryListHeaderHeight,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: EdgeInsets.symmetric(horizontal: isDesktop ? 24 : 16),
         child: Row(
           children: [
             Expanded(
@@ -1654,6 +1717,12 @@ class _ListHeader extends ConsumerWidget {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
+            if (onBatch != null)
+              TextButton.icon(
+                onPressed: onBatch,
+                icon: const Icon(Icons.manage_search, size: 20),
+                label: const Text('Chercher les paroles'),
+              ),
             if (status == LyricsStatus.synced) const _WordsOnlyChip(),
             if (query.isNotEmpty)
               IconButton(

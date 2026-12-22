@@ -784,6 +784,22 @@ class AudioPlayerService {
     return true;
   }
 
+  /// Le volume choisi dans Musync (0 à 1) — sur PC, où l'app a son propre
+  /// réglage. Toujours plein sur le téléphone. Les fondus s'y rapportent.
+  double _userVolume = 1.0;
+
+  double get userVolume => _userVolume;
+
+  Future<void> setUserVolume(double volume) async {
+    _userVolume = volume.clamp(0.0, 1.0);
+    if (_fadeTimer != null) {
+      // Le fondu en cours vise le nouveau volume, sans à-coup.
+      _fadeTargetVolume = _userVolume;
+      return;
+    }
+    await _player.setVolume(_userVolume * _trackFadeGain);
+  }
+
   /// Démarre un fondu de volume progressif : le volume part de
   /// [VolumeFade.startVolume] et monte jusqu'au volume courant en [duration].
   ///
@@ -793,20 +809,21 @@ class AudioPlayerService {
   void _startVolumeFade(Duration duration) {
     _cancelVolumeFade();
     _resetTrackFade();
-    _fadeTargetVolume = _player.volume <= 0 ? 1.0 : _player.volume;
-    final target = _fadeTargetVolume;
-    unawaited(_player.setVolume(VolumeFade.startVolume * target));
+    _fadeTargetVolume = _player.volume <= 0 ? _userVolume : _player.volume;
+    unawaited(_player.setVolume(VolumeFade.startVolume * _fadeTargetVolume));
     final start = DateTime.now();
     _fadeTimer = Timer.periodic(const Duration(milliseconds: 250), (timer) {
       final elapsed = DateTime.now().difference(start);
       if (elapsed >= duration) {
-        unawaited(_player.setVolume(target));
+        unawaited(_player.setVolume(_fadeTargetVolume));
         timer.cancel();
         _fadeTimer = null;
         return;
       }
       unawaited(
-        _player.setVolume(VolumeFade.volumeAt(elapsed, duration) * target),
+        _player.setVolume(
+          VolumeFade.volumeAt(elapsed, duration) * _fadeTargetVolume,
+        ),
       );
     });
   }
@@ -882,8 +899,7 @@ class AudioPlayerService {
       await pause();
       return true;
     }
-    final from = _player.volume <= 0 ? 1.0 : _player.volume;
-    _fadeTargetVolume = from;
+    _fadeTargetVolume = _player.volume <= 0 ? _userVolume : _player.volume;
     final completer = Completer<bool>();
     _fadeOutCompleter = completer;
     final clock = Stopwatch()..start();
@@ -899,12 +915,12 @@ class AudioPlayerService {
       // Quadratic, like the wake-up fade: the ear hears volume
       // logarithmically, so a linear ramp sounds like nothing, then a cliff.
       final left = 1 - t;
-      unawaited(_player.setVolume(from * left * left));
+      unawaited(_player.setVolume(_fadeTargetVolume * left * left));
     });
     final ranToEnd = await completer.future;
     if (!ranToEnd) return false;
     await pause();
-    await _player.setVolume(from);
+    await _player.setVolume(_fadeTargetVolume);
     return true;
   }
 
@@ -1183,7 +1199,9 @@ class AudioPlayerService {
       return;
     }
     _trackFadeGain = gain;
-    unawaited(_player.setVolume(gain).catchError((Object _) {}));
+    unawaited(
+      _player.setVolume(gain * _userVolume).catchError((Object _) {}),
+    );
   }
 
   /// Pure fade-in decision at a track change, exposed for tests: only when

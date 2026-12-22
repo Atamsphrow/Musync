@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:musync/features/desktop/ui/desktop_shell.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -397,8 +398,15 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
                 ? ThemeMode.dark
                 : ThemeMode.light,
             initialRoute: AppRoutes.library,
-            onGenerateRoute: AppRouter.generateRoute,
-            navigatorObservers: [appRouteObserver],
+            // On a PC the window itself is the home page: the screens open
+            // inside it, in its own navigator (see DesktopShell).
+            onGenerateRoute: isDesktop
+                ? (settings) => MaterialPageRoute<void>(
+                    settings: settings,
+                    builder: (_) => const DesktopShell(),
+                  )
+                : AppRouter.generateRoute,
+            navigatorObservers: [if (!isDesktop) appRouteObserver],
             scaffoldMessengerKey: appMessengerKey,
             navigatorKey: appNavigatorKey,
             // No field keeps its focus once the keyboard is gone.

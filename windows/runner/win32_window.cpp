@@ -26,6 +26,10 @@ constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
 
+// Smallest window, in logical pixels.
+constexpr int kMinWidth = 760;
+constexpr int kMinHeight = 560;
+
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
 
@@ -204,6 +208,15 @@ Win32Window::MessageHandler(HWND hwnd,
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
       }
+      return 0;
+    }
+
+    case WM_GETMINMAXINFO: {
+      // Below this the player bar has no room left for its controls.
+      const double scale = FlutterDesktopGetDpiForHWND(hwnd) / 96.0;
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      info->ptMinTrackSize.x = static_cast<LONG>(kMinWidth * scale);
+      info->ptMinTrackSize.y = static_cast<LONG>(kMinHeight * scale);
       return 0;
     }
 

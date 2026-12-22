@@ -39,7 +39,8 @@ function Save-Screen($name) {
 $app = Start-Process build/windows/x64/runner/Release/musync.exe -PassThru
 Start-Sleep 20
 Save-Screen 1-bibliotheque
-[Mouse]::Click(400, 315)
+# Première ligne de la liste, à droite du menu.
+[Mouse]::Click(400, 197)
 Start-Sleep 5
 Save-Screen 2-lecture
 Start-Sleep 5

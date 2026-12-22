@@ -1,0 +1,155 @@
+/// PC : la fenêtre de Musync. Le menu à gauche, la bibliothèque au centre,
+/// les paroles à droite, la lecture en bas.
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/router/app_router.dart';
+import 'package:musync/features/desktop/providers/desktop_providers.dart';
+import 'package:musync/features/desktop/ui/artwork_theme.dart';
+import 'package:musync/features/desktop/ui/desktop_navigation.dart';
+import 'package:musync/features/desktop/ui/desktop_shortcuts.dart';
+import 'package:musync/features/desktop/ui/desktop_sidebar.dart';
+import 'package:musync/features/desktop/ui/now_playing_view.dart';
+import 'package:musync/features/desktop/ui/player_bar.dart';
+import 'package:musync/features/desktop/ui/side_panel.dart';
+
+class DesktopShell extends ConsumerStatefulWidget {
+  const DesktopShell({super.key});
+
+  /// Window widths from which the menu has room for its labels, and the
+  /// library for a panel beside it.
+  static const double fullSidebarFrom = 1100;
+  static const double panelFrom = 980;
+
+  @override
+  ConsumerState<DesktopShell> createState() => _DesktopShellState();
+}
+
+class _DesktopShellState extends ConsumerState<DesktopShell> {
+  late final ContentRoutes _routes = ContentRoutes(ref);
+
+  bool get _panelFits =>
+      MediaQuery.sizeOf(context).width >= DesktopShell.panelFrom;
+
+  void _togglePanel(SidePanel panel) {
+    final shown = ref.read(sidePanelProvider.notifier);
+    final large = ref.read(nowPlayingOpenProvider.notifier);
+    if (large.state || !_panelFits) {
+      // In the large view the buttons choose what it shows; asking for what
+      // it shows already closes it.
+      large.state =
+          !(large.state && (shown.state ?? SidePanel.lyrics) == panel);
+      shown.state = panel;
+      return;
+    }
+    shown.state = shown.state == panel ? null : panel;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final width = MediaQuery.sizeOf(context).width;
+    final large = ref.watch(nowPlayingOpenProvider);
+    final wanted = ref.watch(sidePanelProvider);
+    final panel = _panelFits ? wanted : null;
+    // Applied from the start: the saved volume, not full blast.
+    ref.watch(desktopVolumeProvider.select((_) => null));
+
+    return DesktopShortcuts(
+      routes: _routes,
+      onTogglePanel: _togglePanel,
+      child: Material(
+        color: scheme.surface,
+        child: Column(
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _Behind(
+                    hidden: large,
+                    child: Row(
+                      children: [
+                        DesktopSidebar(
+                          collapsed: width < DesktopShell.fullSidebarFrom,
+                        ),
+                        Expanded(
+                          child: ClipRect(
+                            child: Navigator(
+                              key: contentNavigatorKey,
+                              observers: [_routes, appRouteObserver],
+                              onGenerateRoute: AppRouter.generateRoute,
+                            ),
+                          ),
+                        ),
+                        if (panel != null)
+                          SizedBox(
+                            width: (width * 0.32).clamp(340.0, 560.0),
+                            child: ArtworkTheme(
+                              child: DesktopSidePanel(panel: panel),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  ArtworkTheme(child: _LargeView(open: large)),
+                ],
+              ),
+            ),
+            ArtworkTheme(
+              child: DesktopPlayerBar(
+                shownPanel: large ? wanted ?? SidePanel.lyrics : panel,
+                onTogglePanel: _togglePanel,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// What the large view covers: still there, but at rest, out of the keyboard's
+/// and the screen reader's way.
+class _Behind extends StatelessWidget {
+  const _Behind({required this.hidden, required this.child});
+
+  final bool hidden;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ExcludeFocus(
+    excluding: hidden,
+    child: ExcludeSemantics(
+      excluding: hidden,
+      child: TickerMode(enabled: !hidden, child: child),
+    ),
+  );
+}
+
+/// Rises in, and leaves faster than it came; reversible midway.
+class _LargeView extends StatelessWidget {
+  const _LargeView({required this.open});
+
+  final bool open;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: const Duration(milliseconds: 260),
+    reverseDuration: const Duration(milliseconds: 160),
+    switchInCurve: Curves.easeOutCubic,
+    switchOutCurve: Curves.easeInCubic,
+    transitionBuilder: (child, animation) => FadeTransition(
+      opacity: animation,
+      child: SlideTransition(
+        position: Tween(
+          begin: const Offset(0, 0.03),
+          end: Offset.zero,
+        ).animate(animation),
+        child: child,
+      ),
+    ),
+    child: open ? const NowPlayingView() : const SizedBox.shrink(),
+  );
+}
