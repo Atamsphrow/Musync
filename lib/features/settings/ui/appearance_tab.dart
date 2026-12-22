@@ -5,6 +5,7 @@ library;
 
 import 'dart:io' show Platform;
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/bubble/ui/lyrics_bubble_button.dart';
@@ -50,12 +51,14 @@ class AppearanceTab extends ConsumerWidget {
               update(appearance.copyWith(themePreference: s.first)),
           showSelectedIcon: false,
         ),
-        const SizedBox(height: 4),
-        Text(
-          'La bulle flottante reste sombre : elle s’affiche par-dessus les '
-          'autres applications.',
-          style: textTheme.bodySmall,
-        ),
+        if (!isDesktop) ...[
+          const SizedBox(height: 4),
+          Text(
+            'La bulle flottante reste sombre : elle s’affiche par-dessus les '
+            'autres applications.',
+            style: textTheme.bodySmall,
+          ),
+        ],
         const Divider(height: 32),
         Text('Taille du texte', style: textTheme.titleSmall),
         const SizedBox(height: 8),
@@ -236,7 +239,7 @@ class AppearanceTab extends ConsumerWidget {
           showSelectedIcon: false,
         ),
         // iOS : la bulle flottante n'existe pas sur iPhone.
-        if (!Platform.isIOS) ...[
+        if (!Platform.isIOS && !isDesktop) ...[
           const Divider(height: 32),
           const _BubbleSetting(),
         ],

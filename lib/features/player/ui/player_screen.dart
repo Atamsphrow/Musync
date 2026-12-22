@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -72,8 +73,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// The floating bubble hides while this screen is visible: it already
   /// shows the synced lyrics itself.
+  ///
+  /// Published right after the current frame's build: the route callbacks
+  /// arrive in the middle of it, where a provider must not change.
   void _publishPlayerVisible(bool visible) {
-    _playerVisible?.state = visible;
+    final target = _playerVisible;
+    scheduleMicrotask(() {
+      if (target != null && target.mounted) target.state = visible;
+    });
   }
 
   @override
@@ -735,12 +742,14 @@ class _TopBar extends ConsumerWidget {
             ),
           ),
           // iOS : pas de fenêtre flottante par-dessus les autres applis.
-          if (hasSynced && !Platform.isIOS) const LyricsBubbleButton(),
-          IconButton(
-            icon: const Icon(Icons.open_in_new),
-            tooltip: 'Ouvrir dans Musicolet',
-            onPressed: song == null ? null : () => _share(context, song!),
-          ),
+          if (hasSynced && !Platform.isIOS && !isDesktop)
+            const LyricsBubbleButton(),
+          if (!isDesktop)
+            IconButton(
+              icon: const Icon(Icons.open_in_new),
+              tooltip: 'Ouvrir dans Musicolet',
+              onPressed: song == null ? null : () => _share(context, song!),
+            ),
           IconButton(
             isSelected: showLyrics,
             icon: const Icon(Icons.lyrics_outlined),
@@ -1557,11 +1566,13 @@ class _PlayerActions extends ConsumerWidget {
                       subtitle: Text(timerSubtitle),
                       onTap: () => go(() => showSleepTimerSheet(context)),
                     ),
-                    ListTile(
-                      leading: const Icon(Icons.nightlight_outlined),
-                      title: const Text('Veille paroles'),
-                      onTap: () => go(() => unawaited(openLockLyrics(context))),
-                    ),
+                    if (!isDesktop)
+                      ListTile(
+                        leading: const Icon(Icons.nightlight_outlined),
+                        title: const Text('Veille paroles'),
+                        onTap: () =>
+                            go(() => unawaited(openLockLyrics(context))),
+                      ),
                     ListTile(
                       leading: const Icon(Icons.playlist_play),
                       title: const Text('Files d’attente enregistrées'),

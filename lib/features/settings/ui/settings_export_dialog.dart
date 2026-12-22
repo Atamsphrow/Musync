@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:musync/core/services/debug_log.dart';
@@ -43,7 +44,7 @@ Future<void> exportSettings(BuildContext context) async {
     final prefs = await SharedPreferences.getInstance();
     final exporter = SettingsExporter(
       supportDir: await getApplicationSupportDirectory(),
-      documentsDir: await getApplicationDocumentsDirectory(),
+      documentsDir: await appDocumentsDirectory(),
     );
     final moment = DateTime.now();
     final bundle = await exporter.build(
@@ -132,7 +133,9 @@ String _shortPath(String path) {
   final filePath = uri != null && uri.scheme == 'file'
       ? uri.toFilePath()
       : path;
-  return filePath.replaceFirst('/storage/emulated/0/', '');
+  return isDesktop
+      ? filePath
+      : filePath.replaceFirst('/storage/emulated/0/', '');
 }
 
 class _ExportDialog extends StatefulWidget {

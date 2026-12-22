@@ -11,6 +11,7 @@ library;
 
 import 'dart:async';
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
@@ -50,6 +51,7 @@ const Duration kNotificationLineTick = Duration(milliseconds: 400);
 /// l'app. Son propre minuteur, actif seulement quand l'option est activée,
 /// que la lecture tourne et que le morceau a des paroles synchronisées.
 void startNotificationLyricLine(WidgetRef ref) {
+  if (isDesktop) return;
   Timer? ticker;
 
   SyncedLyrics? currentSynced() {

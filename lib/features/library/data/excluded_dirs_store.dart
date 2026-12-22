@@ -1,6 +1,8 @@
 /// Directories the library scan must skip, and where the list is kept.
 library;
 
+import 'dart:io' show Platform;
+
 import 'package:musync/core/services/debug_log.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -72,6 +74,7 @@ class ExcludedDirsStore {
   /// but not on whether the end carries one, and a prefix test needs one form.
   static String normalise(String raw) {
     var path = raw.trim();
+    if (Platform.isWindows) path = path.replaceAll(r'\', '/');
     while (path.length > 1 && path.endsWith('/')) {
       path = path.substring(0, path.length - 1);
     }

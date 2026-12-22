@@ -20,6 +20,7 @@ import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/bubble/data/bubble_payload.dart';
 import 'package:musync/features/bubble/data/bubble_sizing.dart';
@@ -171,6 +172,7 @@ class LyricsBubbleController extends Notifier<BubbleState> {
   }
 
   Future<void> _hydrate() async {
+    if (isDesktop) return; // No overlay window there.
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getInt(_prefsKey);

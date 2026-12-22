@@ -7,6 +7,7 @@ library;
 
 import 'dart:io';
 
+import 'package:musync/core/utils/swap_file.dart';
 import 'package:musync/core/id3/id3_writer.dart';
 import 'package:musync/core/id3/tag_metadata.dart';
 import 'package:musync/core/services/debug_log.dart';
@@ -60,7 +61,7 @@ Future<String?> writeTagsSafely({
     if (!await sameFileBytes(workFile, stage)) {
       return 'Copie incomplète : fichier original préservé.';
     }
-    await stage.rename(target.path);
+    await swapInto(stage, target.path);
 
     await MediaStore.rescan(target.path);
     return null;

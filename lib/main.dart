@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:workmanager/workmanager.dart';
 
+import 'core/platform/desktop.dart';
+import 'core/platform/desktop_backends.dart';
 import 'core/router/app_router.dart';
 import 'features/lyrics/ui/batch_screen.dart';
 import 'core/services/audio_backend_check.dart';
@@ -107,9 +109,64 @@ Future<void> _start() async {
   // cannot be reached.
   ErrorWidget.builder = (details) => _BuildFailure(details: details);
 
-  // Must run before any AudioPlayer is constructed: this installs the
-  // background handler behind the media notification, the lock-screen controls
-  // and playback once the app leaves the foreground.
+  // Must run before any AudioPlayer is constructed.
+  if (isDesktop) {
+    startDesktopBackends();
+  } else {
+    await _startMediaNotification();
+  }
+
+  // The player is built HERE, not on first use.
+  //
+  // This is the fix for the notification that never appeared. `AudioPlayer`
+  // resolves `JustAudioPlatform.instance` when it is constructed and then holds
+  // the platform player it was given. Built lazily from the widget tree, it was
+  // constructed long after startup — and by then the Activity attaching to
+  // audio_service's cached FlutterEngine has re-run the plugin registrant,
+  // which sets `JustAudioPlatform.instance` back to the plain
+  // `MethodChannelJustAudio`. The player then talked straight to just_audio,
+  // played flawlessly, and never told audio_service anything. No notification,
+  // no error, nothing in any log.
+  //
+  // Constructed here it is pinned to the wrapper while the wrapper is
+  // demonstrably installed, and nothing that happens to that static afterwards
+  // can unwrap it.
+  final audioService = AudioPlayerService();
+  if (!isDesktop) AudioBackendCheck.report('la construction du lecteur');
+
+  // A banner left over from before the app was backgrounded reads as stuck: its
+  // countdown does not run while the engine is paused.
+  WidgetsBinding.instance.addObserver(SnackBarLifecycle());
+
+  // Draw behind the system bars; their icon brightness comes from the theme
+  // (see AppTheme.fromScheme).
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+
+  runApp(
+    ProviderScope(
+      overrides: [
+        // The pre-built player, so the provider hands out the pinned one rather
+        // than making its own later.
+        audioPlayerServiceProvider.overrideWith((ref) {
+          ref.onDispose(() => unawaited(audioService.dispose()));
+          return audioService;
+        }),
+      ],
+      // A provider that throws does not crash anything — it settles into an
+      // error state and the screen renders the exception as text. Which is the
+      // right behaviour, and exactly why none of it ever reached the Journal:
+      // nothing was uncaught, so nothing was reported. A failed library scan or
+      // an unreadable settings file was a line of text on screen and nowhere
+      // else.
+      observers: const [LoggingProviderObserver()],
+      child: const MusyncApp(),
+    ),
+  );
+}
+
+/// Installs the background handler behind the media notification, the
+/// lock-screen controls and playback once the app leaves the foreground.
+Future<void> _startMediaNotification() async {
   try {
     await JustAudioBackground.init(
       androidNotificationChannelId: 'com.atamsphrow.musync.playback',
@@ -147,53 +204,6 @@ Future<void> _start() async {
       stackTrace: stack,
     );
   }
-
-  // The player is built HERE, not on first use.
-  //
-  // This is the fix for the notification that never appeared. `AudioPlayer`
-  // resolves `JustAudioPlatform.instance` when it is constructed and then holds
-  // the platform player it was given. Built lazily from the widget tree, it was
-  // constructed long after startup — and by then the Activity attaching to
-  // audio_service's cached FlutterEngine has re-run the plugin registrant,
-  // which sets `JustAudioPlatform.instance` back to the plain
-  // `MethodChannelJustAudio`. The player then talked straight to just_audio,
-  // played flawlessly, and never told audio_service anything. No notification,
-  // no error, nothing in any log.
-  //
-  // Constructed here it is pinned to the wrapper while the wrapper is
-  // demonstrably installed, and nothing that happens to that static afterwards
-  // can unwrap it.
-  final audioService = AudioPlayerService();
-  AudioBackendCheck.report('la construction du lecteur');
-
-  // A banner left over from before the app was backgrounded reads as stuck: its
-  // countdown does not run while the engine is paused.
-  WidgetsBinding.instance.addObserver(SnackBarLifecycle());
-
-  // Draw behind the system bars; their icon brightness comes from the theme
-  // (see AppTheme.fromScheme).
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-
-  runApp(
-    ProviderScope(
-      overrides: [
-        // The pre-built player, so the provider hands out the pinned one rather
-        // than making its own later.
-        audioPlayerServiceProvider.overrideWith((ref) {
-          ref.onDispose(() => unawaited(audioService.dispose()));
-          return audioService;
-        }),
-      ],
-      // A provider that throws does not crash anything — it settles into an
-      // error state and the screen renders the exception as text. Which is the
-      // right behaviour, and exactly why none of it ever reached the Journal:
-      // nothing was uncaught, so nothing was reported. A failed library scan or
-      // an unreadable settings file was a line of text on screen and nowhere
-      // else.
-      observers: const [LoggingProviderObserver()],
-      child: const MusyncApp(),
-    ),
-  );
 }
 
 class MusyncApp extends ConsumerStatefulWidget {

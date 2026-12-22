@@ -4,9 +4,16 @@ name: Build APK
 # de compilation (le développement se fait sur la copie locale).
 on:
   workflow_dispatch:
+    inputs:
+      cible:
+        description: Que fabriquer ?
+        type: choice
+        options: [android, windows]
+        default: android
 
 jobs:
   build:
+    if: inputs.cible != 'windows'
     runs-on: ubuntu-latest
 
     steps:
@@ -78,3 +85,61 @@ jobs:
         with:
           name: musync-apk-arm64
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+
+  # Dans ce fichier et non dans le sien : GitHub ne lance à la demande que
+  # les workflows déjà présents sur la branche par défaut.
+  windows:
+    if: inputs.cible == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.6"
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # La suite complète tourne avec l'APK ; ici, ce qui dépend de Windows
+      # (chemins avec \, fichiers ouverts, dossiers).
+      - name: Run desktop tests
+        run: flutter test test/desktop_library_test.dart test/desktop_ui_test.dart
+
+      - name: Build Windows app
+        run: flutter build windows --release
+
+      # Sans ces fichiers, un PC neuf refuse de lancer l'app (« VCRUNTIME140_1
+      # .dll introuvable »).
+      - name: Add the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $release = 'build/windows/x64/runner/Release'
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:SystemRoot/System32/$dll" $release -ErrorAction Stop
+          }
+
+      # L'app est lancée pour de vrai avec un morceau : elle doit démarrer,
+      # le trouver et ne signaler aucune panne du moteur audio.
+      - name: Start the app
+        shell: pwsh
+        run: ./tool/windows_smoke_test.ps1
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-essai
+          path: smoke/
+          if-no-files-found: ignore
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: musync-windows-x64
+          path: build/windows/x64/runner/Release

@@ -10,6 +10,8 @@ import 'dart:async' show unawaited;
 
 import 'dart:io' show Platform;
 
+import 'package:musync/features/library/ui/music_folders_section.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,6 +37,7 @@ class LibraryTab extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
               children: [
                 if (Platform.isIOS) const _IosImportHelp(),
+                if (isDesktop) const MusicFoldersSection(),
                 const _SectionHeader(title: 'Entretien'),
                 ListTile(
                   leading: const Icon(Icons.cleaning_services_outlined),
@@ -109,7 +112,7 @@ class LibraryTab extends ConsumerWidget {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _addDirectory(context, ref),
         icon: const Icon(Icons.create_new_folder_outlined),
-        label: const Text('Ajouter un dossier'),
+        label: Text(isDesktop ? 'Exclure un dossier' : 'Ajouter un dossier'),
       ),
     );
   }
@@ -331,7 +334,9 @@ Future<String?> _askForPath(BuildContext context) async {
             // The manual fallback is reachable on iOS too (the picker
             // is desktop-only there), where an Android storage path
             // does not exist: show a folder name instead.
-            hintText: Platform.isIOS
+            hintText: Platform.isWindows
+                ? r'C:\Users\moi\Music\MonDossier'
+                : Platform.isIOS
                 ? 'MonDossier'
                 : '/storage/emulated/0/MonDossier',
           ),

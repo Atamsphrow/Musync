@@ -8,6 +8,7 @@ library;
 
 import 'dart:io';
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -56,7 +57,7 @@ Future<void> importSettings(BuildContext context) async {
   try {
     importer = SettingsImporter(
       supportDir: await getApplicationSupportDirectory(),
-      documentsDir: await getApplicationDocumentsDirectory(),
+      documentsDir: await appDocumentsDirectory(),
     );
     bundle = await importer.parse(File(path));
   } on ImportFormatException catch (error) {

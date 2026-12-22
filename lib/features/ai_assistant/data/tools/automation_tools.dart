@@ -11,8 +11,13 @@ library;
 
 import 'dart:io' show Platform;
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/ai_assistant/data/ai_tool.dart';
 import 'package:musync/features/ai_assistant/providers/automation_provider.dart';
+
+const String _notOnDesktop =
+    'Non disponible sur ordinateur : les automatisations ne marchent que sur '
+    'le téléphone.';
 
 /// Valide l'outil embarqué : il existe et ne demande pas de confirmation.
 ///
@@ -80,6 +85,7 @@ class ScheduleOnceTool extends AiTool {
     Map<String, Object?> args,
   ) async {
     final tool = _checkedTool(ctx, args);
+    if (isDesktop) return AiToolResult.fail(_notOnDesktop);
     if (Platform.isIOS) {
       return AiToolResult.fail(
         'Non disponible sur iPhone : iOS ne permet pas à une application '
@@ -153,6 +159,7 @@ class ScheduleDailyTool extends AiTool {
     Map<String, Object?> args,
   ) async {
     final tool = _checkedTool(ctx, args);
+    if (isDesktop) return AiToolResult.fail(_notOnDesktop);
     if (Platform.isIOS) {
       return AiToolResult.fail(
         'Non disponible sur iPhone : iOS ne permet pas à une application '
@@ -329,6 +336,7 @@ class SetHeadphoneTriggerTool extends AiTool {
     Map<String, Object?> args,
   ) async {
     final tool = _checkedTool(ctx, args);
+    if (isDesktop) return AiToolResult.fail(_notOnDesktop);
     if (Platform.isIOS) {
       return AiToolResult.fail(
         'Non disponible sur iPhone : iOS ne prévient pas les applications '

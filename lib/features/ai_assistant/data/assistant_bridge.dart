@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HttpException, Platform, SocketException;
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:http/http.dart' as http;
 import 'package:musync/features/lyrics/data/ai_filename_reader.dart';
 import 'package:musync/features/settings/data/ai_provider_config.dart';
@@ -117,7 +118,11 @@ ${_iosNote()}- Résolution des morceaux : « query » accepte titre + artiste da
   /// Sur iPhone, les automatisations planifiées, le déclencheur écouteurs
   /// et la bulle n'existent pas : le modèle doit le dire simplement au
   /// lieu de promettre quoi que ce soit.
-  static String _iosNote() => Platform.isIOS
+  static String _iosNote() => isDesktop
+      ? '- Ordinateur : schedule_once, schedule_daily, set_headphone_trigger '
+        'et toggle_bubble n’existent que sur le téléphone — dis-le '
+        'simplement si on te les demande.\n'
+      : Platform.isIOS
       ? '- iPhone : schedule_once, schedule_daily, set_headphone_trigger '
         'et toggle_bubble n\u2019existent pas sur iOS — dis-le simplement '
         'si on te les demande.\n'

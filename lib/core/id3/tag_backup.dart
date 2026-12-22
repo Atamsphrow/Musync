@@ -14,6 +14,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:musync/core/utils/swap_file.dart';
 import 'package:flutter/foundation.dart';
 import 'package:musync/core/utils/atomic_file.dart';
 import 'package:musync/core/utils/unreadable_file.dart';
@@ -523,7 +524,7 @@ class TagBackupStore {
       } finally {
         await handle.close();
       }
-      await temp.rename(filePath);
+      await swapInto(temp, filePath);
     } on FileSystemException catch (e) {
       if (await temp.exists()) {
         try {

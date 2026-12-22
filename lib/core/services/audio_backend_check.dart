@@ -20,6 +20,7 @@
 /// So the app now checks, instead of assuming.
 library;
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:musync/core/services/debug_log.dart';
@@ -108,6 +109,8 @@ abstract final class AudioBackendCheck {
   /// not take. Callers that only care whether the interception is in place
   /// now can read [isIntercepted] afterwards.
   static AudioBackendRestore ensureIntercepted() {
+    // No media notification on a PC: nothing to intercept.
+    if (isDesktop) return AudioBackendRestore.alreadyIntercepted;
     if (isIntercepted) {
       // Recapture: the platform is provably the wrapper right now, so this
       // refreshes a capture that a later platform swap would have staled.

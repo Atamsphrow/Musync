@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io' show File, FileStat, FileSystemEntityType, Platform;
 
+import 'package:musync/features/library/ui/music_folders_section.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:musync/core/utils/snackbar.dart';
@@ -1418,6 +1420,13 @@ class _LibraryAppBar extends ConsumerWidget implements PreferredSizeWidget {
               ),
           ],
         ),
+        // A mouse cannot pull the list down to refresh it.
+        if (isDesktop)
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Actualiser la bibliothèque',
+            onPressed: () => ref.read(songListProvider.notifier).refresh(),
+          ),
         IconButton(
           icon: const Icon(Icons.settings_outlined),
           tooltip: 'Paramètres',
@@ -1771,11 +1780,25 @@ class _EmptyTab extends ConsumerWidget {
   }
 }
 
-class _EmptyLibrary extends StatelessWidget {
+class _EmptyLibrary extends ConsumerWidget {
   const _EmptyLibrary();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (isDesktop) {
+      return _CenteredMessage(
+        icon: Icons.library_music_outlined,
+        title: 'Où est votre musique ?',
+        message:
+            'Choisissez le dossier qui contient vos morceaux. Vous pourrez '
+            'en ajouter d’autres dans Paramètres › Bibliothèque.',
+        action: FilledButton.icon(
+          onPressed: () => addMusicFolder(context, ref),
+          icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+          label: const Text('Choisir un dossier'),
+        ),
+      );
+    }
     return const _CenteredMessage(
       icon: Icons.music_off,
       title: 'Aucun morceau trouvé',

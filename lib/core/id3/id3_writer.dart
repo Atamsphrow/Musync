@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:musync/core/utils/swap_file.dart';
 import 'package:musync/core/id3/audio_container.dart';
 import 'package:musync/core/id3/id3_tag.dart';
 import 'package:musync/core/id3/m4a_writer.dart';
@@ -724,7 +725,7 @@ class Id3Writer {
       } finally {
         await verificationSource.close();
       }
-      await temp.rename(file.path);
+      await swapInto(temp, file.path);
     } catch (_) {
       if (await temp.exists()) {
         try {

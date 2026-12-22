@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show File;
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter/foundation.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
@@ -279,6 +280,7 @@ class AudioPlayerService {
   /// once instead of blasting the room on the speaker. Phone calls and other
   /// audio-focus losses are handled below too (just_audio does not do it).
   Future<void> _watchBecomingNoisy() async {
+    if (isDesktop) return; // Neither calls nor audio focus on a PC.
     try {
       final session = await AudioSession.instance;
       // Declares music playback to the OS, so calls and other interruptions
