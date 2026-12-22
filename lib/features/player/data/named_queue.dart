@@ -66,26 +66,31 @@ class NamedQueue {
     );
   }
 
-  Map<String, dynamic> toJson() => {
+  /// [withSongs] false: everything but the songs, stored apart.
+  Map<String, dynamic> toJson({bool withSongs = true}) => {
         'id': id,
         'name': name,
         'currentIndex': currentIndex,
         if (auto) 'auto': true,
-        'songs': [for (final s in songs) _songToJson(s)],
+        if (withSongs) 'songs': songsToJson(),
       };
 
+  List<Map<String, dynamic>> songsToJson() =>
+      [for (final s in songs) _songToJson(s)];
+
+  static List<Song> songsFromJson(Object? raw) => [
+        if (raw is List)
+          for (final song in raw)
+            if (song is Map<String, dynamic>) _songFromJson(song),
+      ];
+
   factory NamedQueue.fromJson(Map<String, dynamic> json) {
-    final rawSongs = json['songs'];
     return NamedQueue(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
       currentIndex: (json['currentIndex'] as num?)?.toInt() ?? 0,
       auto: json['auto'] == true,
-      songs: [
-        if (rawSongs is List)
-          for (final raw in rawSongs)
-            if (raw is Map<String, dynamic>) _songFromJson(raw),
-      ],
+      songs: songsFromJson(json['songs']),
     );
   }
 
