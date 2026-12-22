@@ -275,8 +275,20 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
   /// A guess the fields already hold says so instead of searching again.
   Future<void> _fillFromFilename() async {
     FocusManager.instance.primaryFocus?.unfocus();
+    final titleBefore = _titleController.text;
+    final artistBefore = _artistController.text;
     final raw = await _guessFromFilename();
     if (raw == null || !mounted) return;
+    if (_titleController.text != titleBefore ||
+        _artistController.text != artistBefore) {
+      // Typed while the model was thinking: the user's words win.
+      ScaffoldMessenger.of(context).showOnly(
+        const SnackBar(
+          content: Text('Vous avez modifié les champs : rien n’est remplacé.'),
+        ),
+      );
+      return;
+    }
     final guess = _bare(raw);
     final title = guess.title.isNotEmpty ? guess.title : _titleController.text;
     final artist =
@@ -332,8 +344,17 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
     final tagsTitle = _titleController.text;
     final tagsArtist = _artistController.text;
     final ownQuery = widget.initialTitle != null || widget.initialArtist != null;
-    if (!ownQuery) await _applyGuessToFields();
-    if (!mounted || epoch != _cascadeEpoch) return;
+    if (!ownQuery) {
+      final raw = await _guessFromFilename(silent: true);
+      if (!mounted || epoch != _cascadeEpoch) return;
+      // Typed while the model was thinking: the fields are the user's now,
+      // and so is the search.
+      if (_titleController.text != tagsTitle ||
+          _artistController.text != tagsArtist) {
+        return;
+      }
+      _applyGuessToFields(raw);
+    }
 
     final firstTitle = _titleController.text;
     final firstArtist = _artistController.text;
@@ -395,9 +416,7 @@ class _LyricsSearchScreenState extends ConsumerState<LyricsSearchScreen> {
   }
 
   /// Deviner Artiste/Titre, appliqué aux champs pour l'ouverture.
-  Future<void> _applyGuessToFields() async {
-    final raw = await _guessFromFilename(silent: true);
-    if (!mounted) return;
+  void _applyGuessToFields(FilenameGuess? raw) {
     final answeredByModel = _guessedBy != null;
     if (raw != null && answeredByModel) {
       final guess = _bare(raw);

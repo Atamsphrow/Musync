@@ -272,9 +272,22 @@ class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen>
     // must not keep the page up), then the page goes, then the rest.
     await LockLyricsPlatform.setShowOverLock(false)
         .timeout(const Duration(seconds: 1), onTimeout: () {});
-    // pop, not maybePop: this page's own PopScope refuses maybePop.
-    if (mounted) Navigator.of(context).pop();
+    _leave();
     unawaited(_release());
+  }
+
+  /// Takes this very page off, even with another one above it: a plain pop
+  /// would take that one away and leave this one, closed for good.
+  void _leave() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    final navigator = Navigator.of(context);
+    if (route == null || route.isCurrent) {
+      // pop, not maybePop: this page's own PopScope refuses maybePop.
+      navigator.pop();
+    } else if (route.isActive) {
+      navigator.removeRoute(route);
+    }
   }
 
   Future<void> _release() async {

@@ -1,11 +1,15 @@
 // Page « Rechercher des paroles » : deviner puis chercher à l'ouverture,
 // deux essais automatiques au plus sans toucher aux champs, puis manuel ;
 // l'ordre d'affichage des résultats.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/features/library/data/models/song.dart';
+import 'package:musync/features/lyrics/data/ai_filename_reader.dart';
+import 'package:musync/features/lyrics/data/ai_filename_resolver.dart';
 import 'package:musync/features/lyrics/data/filename_guess.dart';
 import 'package:musync/features/lyrics/data/lyrics_repository.dart';
 import 'package:musync/features/lyrics/data/lyrics_source_health.dart';
@@ -13,6 +17,42 @@ import 'package:musync/features/lyrics/data/providers/lyrics_provider_interface.
 import 'package:musync/features/lyrics/providers/search_provider.dart';
 import 'package:musync/features/lyrics/ui/lyrics_search_screen.dart';
 import 'package:musync/features/lyrics/ui/source_picker_sheet.dart';
+import 'package:musync/features/settings/data/ai_provider_config.dart';
+import 'package:musync/features/settings/providers/ai_settings_provider.dart';
+
+class _SlowModel extends AiFilenameResolver {
+  _SlowModel(this.gate) : super(AiFilenameReader());
+  final Completer<void> gate;
+
+  @override
+  Future<AiResolution> resolve({
+    required AiSettings settings,
+    required String fileName,
+    String? hints,
+  }) async {
+    await gate.future;
+    return const AiResolution(
+      guess: (artist: 'IA', title: 'Deviné'),
+      providerName: 'X',
+    );
+  }
+}
+
+class _OneModel extends AiSettingsNotifier {
+  @override
+  Future<AiSettings> build() async => const AiSettings(
+    providers: [
+      AiProviderConfig(
+        id: 'a',
+        name: 'X',
+        kind: AiProviderKind.openAiCompatible,
+        baseUrl: 'https://x',
+        model: 'm',
+        apiKey: 'k',
+      ),
+    ],
+  );
+}
 
 class _EmptySource extends LyricsSource {
   final queries = <({String title, String artist})>[];
@@ -169,5 +209,50 @@ void main() {
 
     expect(find.text('Vide n’a rien trouvé pour ce morceau.'), findsOneWidget);
     expect(ref.read(lyricsSearchResultsProvider), before);
+  });
+
+  testWidgets('le texte tapé pendant que l’IA devine n’est pas remplacé',
+      (tester) async {
+    final gate = Completer<void>();
+    final source = _EmptySource();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          aiSettingsProvider.overrideWith(_OneModel.new),
+          aiFilenameResolverProvider.overrideWithValue(_SlowModel(gate)),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(sources: [source]),
+          ),
+        ],
+        child: MaterialApp(
+          home: Consumer(
+            builder: (_, ref, _) => ref.watch(aiSettingsProvider).hasValue
+                ? const LyricsSearchScreen(
+                    song: Song(
+                      id: 1,
+                      title: 'T',
+                      artist: 'A',
+                      album: '',
+                      duration: 1000,
+                      filePath: '/m/x - y.mp3',
+                    ),
+                  )
+                : const SizedBox(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Tapé à la main');
+    gate.complete();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(
+      tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+      'Tapé à la main',
+    );
+    expect(source.queries, isEmpty);
   });
 }
