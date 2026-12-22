@@ -1084,7 +1084,7 @@ class AudioPlayerService {
 
   // ── Fondu entre morceaux ──
 
-  /// Durée du fondu entre morceaux (Paramètres › Bibliothèque) ; zéro :
+  /// Durée du fondu entre morceaux (Paramètres › Lecture) ; zéro :
   /// désactivé. Un seul lecteur : la fin descend, le suivant monte, sans
   /// superposition — le passage reste sans blanc grâce à la file préparée.
   Duration _trackFade = Duration.zero;
