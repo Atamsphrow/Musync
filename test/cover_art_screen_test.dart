@@ -9,7 +9,10 @@ import 'package:musync/features/library/data/cover_art_search.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/data/music_scanner.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
+import 'package:musync/features/library/providers/tag_edit_undo.dart';
 import 'package:musync/features/library/ui/cover_art_screen.dart';
+
+import 'fake_tag_edit_journal.dart';
 
 Song _song(int id, String title, String artist) => Song(
   id: id,
@@ -61,7 +64,10 @@ void main() {
     final writes = <String>[];
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [songListProvider.overrideWith(() => _Songs(songs))],
+        overrides: [
+          songListProvider.overrideWith(() => _Songs(songs)),
+          tagEditJournalProvider.overrideWithValue(FakeTagEditJournal()),
+        ],
         child: MaterialApp(
           home: CoverArtScreen(
             onWifi: () async => true,
@@ -80,6 +86,7 @@ void main() {
                 score: 0.9,
               );
             },
+            reader: (song) async => _png,
             writer: (song, artwork) async {
               writes.add('${song.id}:${artwork.length}');
               return null;
@@ -112,7 +119,10 @@ void main() {
     final searched = <int>[];
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [songListProvider.overrideWith(() => _Songs(songs))],
+        overrides: [
+          songListProvider.overrideWith(() => _Songs(songs)),
+          tagEditJournalProvider.overrideWithValue(FakeTagEditJournal()),
+        ],
         child: MaterialApp(
           home: CoverArtScreen(
             onWifi: () async => false,

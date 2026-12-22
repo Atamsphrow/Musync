@@ -5,15 +5,13 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:musync/core/id3/id3_reader.dart';
 import 'package:musync/core/id3/safe_tag_writer.dart';
-import 'package:musync/core/id3/tag_metadata.dart';
+import 'package:musync/core/id3/tag_edit_journal.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/library/data/models/song.dart';
-import 'package:musync/features/library/data/music_scanner.dart';
 import 'package:musync/features/library/data/tag_cleanup.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
-import 'package:musync/features/player/providers/player_provider.dart';
+import 'package:musync/features/library/providers/tag_edit_undo.dart';
 import 'package:musync/features/settings/providers/ai_settings_provider.dart';
 import 'package:path/path.dart' as p;
 
@@ -21,65 +19,14 @@ import 'package:path/path.dart' as p;
 /// prendre plusieurs secondes et consomme du quota.
 const int kTagCleanupAiBatch = 30;
 
-/// Écrit un titre et/ou un artiste, rien d'autre. Null en cas de succès,
-/// sinon le message d'échec. Remplaçable pour les tests.
-typedef TagCleanupWriter = Future<String?> Function(
-  Song song, {
-  String? title,
-  String? artist,
-});
-
-/// Les tags actuels d'un fichier (titre, artiste), pour pouvoir annuler.
-typedef TagCleanupReader = Future<({String? title, String? artist})> Function(
-  Song song,
-);
-
-TrackMetadata _titleArtist(String? title, String? artist) => (
-  title: title,
-  artist: artist,
-  album: null,
-  albumArtist: null,
-  genre: null,
-  year: null,
-  trackNumber: null,
-  trackTotal: null,
-  discNumber: null,
-  discTotal: null,
-  composer: null,
-  comment: null,
-  artwork: null,
-);
-
-Future<String?> _defaultWriter(Song song, {String? title, String? artist}) =>
-    writeTagsSafely(
-      mediaStoreId: song.id,
-      filePath: song.filePath,
-      metadata: _titleArtist(title, artist),
-      askEachFile: false,
-    );
-
-Future<({String? title, String? artist})> _defaultReader(Song song) async {
-  // The ID3 reader knows MP3 only: for another container, the values the
-  // library shows are the file's own (MediaStore reads every format), a
-  // placeholder meaning « no tag ».
-  if (!song.filePath.toLowerCase().endsWith('.mp3')) {
-    return (
-      title: song.title,
-      artist: MusicScanner.isUnknown(song.artist) ? null : song.artist,
-    );
-  }
-  final tags = await Id3Reader.readMetadata(song.filePath);
-  return (title: tags.title, artist: tags.artist);
-}
-
 class TagCleanupScreen extends ConsumerStatefulWidget {
   final TagCleanupWriter writer;
   final TagCleanupReader reader;
 
   const TagCleanupScreen({
     super.key,
-    this.writer = _defaultWriter,
-    this.reader = _defaultReader,
+    this.writer = writeTitleArtist,
+    this.reader = readTitleArtist,
   });
 
   @override
@@ -247,22 +194,38 @@ class _TagCleanupScreenState extends ConsumerState<TagCleanupScreen> {
       messenger.showSnackBar(const SnackBar(content: Text(kBatchWriteDenied)));
       return;
     }
-    final undo = <({Song song, String? title, String? artist})>[];
+    if (!mounted) return;
+    final journal = ref.read(tagEditJournalProvider);
+    final undo = ref.read(tagEditUndoProvider);
+    final batchId = journal.newBatchId(TagEditKind.titles);
     final done = <String>{};
     var failed = 0;
     for (var i = 0; i < chosen.length; i++) {
-      if (!mounted) return;
+      if (!mounted) break;
       setState(() => _progress = 'Écriture : ${i + 1} / ${chosen.length}');
       final proposal = chosen[i];
-      // Never written without what it takes to undo it.
-      ({String? title, String? artist}) before;
+      // Never written without what it takes to undo it, even days later.
       try {
-        before = await widget.reader(proposal.song);
+        final before = await widget.reader(proposal.song);
+        await journal.add(
+          batchId,
+          TagEdit(
+            songId: proposal.song.id,
+            filePath: proposal.song.filePath,
+            // Only the fields that are written are put back; an absent tag
+            // goes back to absent (empty string removes the frame).
+            oldTitle: proposal.title == null ? null : (before.title ?? ''),
+            oldArtist: proposal.artist == null ? null : (before.artist ?? ''),
+            newTitle: proposal.title,
+            newArtist: proposal.artist,
+          ),
+        );
       } on Exception catch (e) {
         failed++;
         DebugLog.instance.warning(
           'Tags',
-          'Lecture impossible pour ${proposal.song.filePath} : $e',
+          'Sauvegarde impossible pour ${proposal.song.filePath}, '
+              'rien écrit : $e',
         );
         continue;
       }
@@ -277,19 +240,17 @@ class _TagCleanupScreenState extends ConsumerState<TagCleanupScreen> {
           'Tags',
           'Nettoyage impossible pour ${proposal.song.filePath} : $error',
         );
+        await journal.remove(batchId, {proposal.song.filePath});
         continue;
       }
       done.add(proposal.song.filePath);
-      undo.add((
-        song: proposal.song,
-        // Only the fields that were written are put back; an absent tag
-        // goes back to absent (empty string removes the frame).
-        title: proposal.title == null ? null : (before.title ?? ''),
-        artist: proposal.artist == null ? null : (before.artist ?? ''),
-      ));
-      _refreshCurrent(proposal.song, proposal.newTitle, proposal.newArtist);
+      undo.refreshCurrent(
+        proposal.song,
+        title: proposal.newTitle,
+        artist: proposal.newArtist,
+      );
     }
-    ref.invalidate(songListProvider);
+    undo.batchChanged();
     if (!mounted) return;
     setState(() {
       _progress = null;
@@ -309,30 +270,31 @@ class _TagCleanupScreenState extends ConsumerState<TagCleanupScreen> {
         ),
         action: written == 0
             ? null
-            : SnackBarAction(label: 'Annuler', onPressed: () => _undo(undo)),
+            : SnackBarAction(
+                label: 'Annuler',
+                onPressed: () => _undo(messenger, undo, journal, batchId),
+              ),
       ),
     );
   }
 
   Future<void> _undo(
-    List<({Song song, String? title, String? artist})> undo,
+    ScaffoldMessengerState messenger,
+    TagEditUndo undo,
+    TagEditJournal journal,
+    String batchId,
   ) async {
-    for (final item in undo) {
-      await widget.writer(item.song, title: item.title, artist: item.artist);
-      _refreshCurrent(item.song, item.song.title, item.song.artist);
-    }
-    ref.invalidate(songListProvider);
-    if (mounted) await _load();
-  }
-
-  void _refreshCurrent(Song song, String title, String artist) {
-    final service = ref.read(audioPlayerServiceProvider);
-    if (service.currentSong?.id != song.id) return;
-    service.updateCurrentSongMetadata(
-      title: title,
-      artist: artist,
-      album: song.album,
+    final batch = await journal.batch(batchId);
+    if (batch == null) return;
+    final summary = await undo.run(
+      batch,
+      titleReader: widget.reader,
+      titleWriter: widget.writer,
     );
+    if (messenger.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(summary.message)));
+    }
+    if (mounted) await _load();
   }
 
   @override
@@ -388,7 +350,8 @@ class _TagCleanupScreenState extends ConsumerState<TagCleanupScreen> {
                             : '${proposals.length} correction'
                                   '${proposals.length > 1 ? 's' : ''} '
                                   'proposée${proposals.length > 1 ? 's' : ''}. '
-                                  'Rien n’est écrit avant « Corriger ».'),
+                                  'Rien n’est écrit avant « Corriger », et tout reste '
+                                  'annulable dans Paramètres › Historique.'),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),

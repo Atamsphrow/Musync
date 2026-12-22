@@ -4,12 +4,11 @@
 library;
 
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/id3/safe_tag_writer.dart';
-import 'package:musync/core/id3/tag_metadata.dart';
+import 'package:musync/core/id3/tag_edit_journal.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/services/media_store.dart';
 import 'package:musync/core/services/shared_http_client.dart';
@@ -18,19 +17,15 @@ import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/data/music_scanner.dart';
 import 'package:musync/features/library/data/tag_cleanup.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
+import 'package:musync/features/library/providers/tag_edit_undo.dart';
 import 'package:musync/features/library/ui/widgets/song_artwork.dart';
 import 'package:musync/features/player/data/artwork_cache.dart';
-import 'package:musync/features/player/providers/player_provider.dart';
 
 /// Vrai quand [song] a déjà une pochette.
 typedef CoverChecker = Future<bool> Function(Song song);
 
 /// La pochette en ligne de [song], ou null.
 typedef CoverFinder = Future<FoundCover?> Function(Song song);
-
-/// Écrit [artwork] dans [song] (vide : retire la pochette). Null en cas de
-/// succès, sinon le message d'échec.
-typedef CoverWriter = Future<String?> Function(Song song, Uint8List artwork);
 
 /// Lectures et recherches menées en parallèle.
 const int _concurrency = 4;
@@ -49,28 +44,6 @@ Future<bool> _defaultChecker(Song song) async {
   return await ArtworkCache.embeddedPictureState(song.filePath) != false;
 }
 
-Future<String?> _defaultWriter(Song song, Uint8List artwork) =>
-    writeTagsSafely(
-      mediaStoreId: song.id,
-      filePath: song.filePath,
-      metadata: (
-        title: null,
-        artist: null,
-        album: null,
-        albumArtist: null,
-        genre: null,
-        year: null,
-        trackNumber: null,
-        trackTotal: null,
-        discNumber: null,
-        discTotal: null,
-        composer: null,
-        comment: null,
-        artwork: artwork,
-      ) as TrackMetadata,
-      askEachFile: false,
-    );
-
 /// Le titre et l'artiste à chercher : ceux que le nettoyage proposerait,
 /// sans « (Official Video) » ni artiste inconnu.
 ({String title, String artist})? coverQueryFor(Song song) {
@@ -87,6 +60,7 @@ class CoverArtScreen extends ConsumerStatefulWidget {
   final CoverChecker? checker;
   final CoverFinder? finder;
   final CoverWriter? writer;
+  final CoverReader? reader;
 
   /// Whether the phone is on Wi-Fi; remplaçable pour les tests.
   final Future<bool> Function()? onWifi;
@@ -96,6 +70,7 @@ class CoverArtScreen extends ConsumerStatefulWidget {
     this.checker,
     this.finder,
     this.writer,
+    this.reader,
     this.onWifi,
   });
 
@@ -115,7 +90,8 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
   bool _writing = false;
 
   late final CoverChecker _checker = widget.checker ?? _defaultChecker;
-  late final CoverWriter _writer = widget.writer ?? _defaultWriter;
+  late final CoverWriter _writer = widget.writer ?? writeCover;
+  late final CoverReader _reader = widget.reader ?? readCover;
   late final CoverFinder _finder = widget.finder ?? _searchOnline;
   late final Future<bool> Function() _onWifi =
       widget.onWifi ?? MediaStore.isWifiConnected;
@@ -223,13 +199,36 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
       messenger.showSnackBar(const SnackBar(content: Text(kBatchWriteDenied)));
       return;
     }
+    if (!mounted) return;
+    final journal = ref.read(tagEditJournalProvider);
+    final undo = ref.read(tagEditUndoProvider);
+    final batchId = journal.newBatchId(TagEditKind.covers);
     setState(() => _writing = true);
     final done = <Song>[];
     var failed = 0;
     for (var i = 0; i < chosen.length; i++) {
-      if (!mounted) return;
+      if (!mounted) break;
       setState(() => _phase = 'Intégration : ${i + 1} / ${chosen.length}');
       final item = chosen[i];
+      // Never written without what it takes to undo it, even days later.
+      try {
+        await journal.add(
+          batchId,
+          TagEdit(
+            songId: item.song.id,
+            filePath: item.song.filePath,
+            cover: coverFingerprint(item.cover.bytes),
+          ),
+        );
+      } on Exception catch (e) {
+        failed++;
+        DebugLog.instance.warning(
+          'Pochette',
+          'Sauvegarde impossible pour ${item.song.filePath}, '
+              'rien écrit : $e',
+        );
+        continue;
+      }
       final error = await _writer(item.song, item.cover.bytes);
       if (error != null) {
         failed++;
@@ -237,12 +236,13 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
           'Pochette',
           'Intégration impossible pour ${item.song.filePath} : $error',
         );
+        await journal.remove(batchId, {item.song.filePath});
         continue;
       }
       done.add(item.song);
-      await _forget(item.song);
+      await undo.forgetCover(item.song);
     }
-    ref.invalidate(songListProvider);
+    undo.batchChanged();
     if (!mounted) return;
     final paths = {for (final s in done) s.filePath};
     setState(() {
@@ -262,29 +262,28 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
             ? null
             : SnackBarAction(
                 label: 'Annuler',
-                // These songs had no cover: removing it restores them.
-                onPressed: () => unawaited(_undo(done)),
+                onPressed: () =>
+                    unawaited(_undo(messenger, undo, journal, batchId)),
               ),
       ),
     );
   }
 
-  Future<void> _undo(List<Song> songs) async {
-    for (final song in songs) {
-      await _writer(song, Uint8List(0));
-      await _forget(song);
-    }
-    ref.invalidate(songListProvider);
-  }
-
-  Future<void> _forget(Song song) async {
-    ThumbnailCache.instance.evict(song.id);
-    // Only a player that exists holds a cover to forget; never start one.
-    if (!ref.exists(audioPlayerServiceProvider)) return;
-    try {
-      await ref.read(audioPlayerServiceProvider).forgetArtwork(song);
-    } on Exception {
-      // Only a stale cover in the player until the next track.
+  Future<void> _undo(
+    ScaffoldMessengerState messenger,
+    TagEditUndo undo,
+    TagEditJournal journal,
+    String batchId,
+  ) async {
+    final batch = await journal.batch(batchId);
+    if (batch == null) return;
+    final summary = await undo.run(
+      batch,
+      coverReader: _reader,
+      coverWriter: _writer,
+    );
+    if (messenger.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(summary.message)));
     }
   }
 
@@ -302,7 +301,8 @@ class _CoverArtScreenState extends ConsumerState<CoverArtScreen> {
                   '${_searched > 1 ? 's' : ''} · ${_found.length} trouvée'
                   '${_found.length > 1 ? 's' : ''} · $_notFound introuvable'
                   '${_notFound > 1 ? 's' : ''}. Rien n’est écrit avant '
-                  '« Intégrer ».');
+                  '« Intégrer », et tout reste annulable dans '
+                  'Paramètres › Historique.');
     return Scaffold(
       appBar: AppBar(
         title: const Text('Pochettes manquantes'),
