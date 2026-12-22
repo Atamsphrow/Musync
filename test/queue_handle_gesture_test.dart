@@ -177,6 +177,46 @@ void main() {
     expect(scroll.position.pixels, before, reason: 'la liste ne défile pas');
   });
 
+  testWidgets('dropped: in its new place on the next frame, and stays',
+      (tester) async {
+    final player = await _pump(tester);
+    for (final (title, dy) in [('Titre 1', 170.0), ('Titre 5', -170.0)]) {
+      player.reorders.clear();
+      final handle = find.descendant(
+        of: find.ancestor(
+          of: find.text(title),
+          matching: find.byType(ListTile),
+        ),
+        matching: find.byIcon(Icons.drag_handle),
+      );
+      final gesture = await tester.startGesture(tester.getCenter(handle));
+      for (var i = 0; i < 20; i++) {
+        await gesture.moveBy(Offset(0, dy / 20));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(player.reorders, hasLength(1));
+      final landed = tester.getTopLeft(find.text(title)).dy;
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.getTopLeft(find.text(title)).dy, landed);
+      }
+      expect(player.songs[player.reorders.single.$2].title, title);
+      expect(player.reorders, hasLength(1), reason: 'appliqué une seule fois');
+    }
+  });
+
+  test('the highlight follows a moved track before the player does', () {
+    final queue = [_song(1), _song(2), _song(0), _song(1)];
+    int at(Song? current, int? player) =>
+        AudioPlayerService.resolveCurrentIndex(queue, current, player);
+    expect(at(_song(0), 0), 2, reason: 'index du lecteur en retard');
+    expect(at(_song(1), 3), 3, reason: 'doublon : le lecteur a raison');
+    expect(at(null, null), 0);
+    expect(at(_song(9), 1), 1);
+  });
+
   testWidgets('TalkBack can move and remove a row without dragging',
       (tester) async {
     final semantics = tester.ensureSemantics();

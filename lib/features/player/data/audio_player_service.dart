@@ -367,7 +367,33 @@ class AudioPlayerService {
 
   Song? get currentSong => _currentSong;
   List<Song> get queue => _queue;
-  int get currentIndex => _player.currentIndex ?? 0;
+
+  /// The current track's place in [queue].
+  ///
+  /// Not simply the player's index: after a move in the queue, the player
+  /// reports the old one until the platform has followed, and the highlight
+  /// stayed on the wrong row meanwhile.
+  int get currentIndex =>
+      resolveCurrentIndex(_queue, _currentSong, _player.currentIndex);
+
+  /// Pure: the player's index when it does name the current song (the only
+  /// way to tell two copies of a track apart), else that song's own place.
+  @visibleForTesting
+  static int resolveCurrentIndex(
+    List<Song> queue,
+    Song? current,
+    int? playerIndex,
+  ) {
+    final reported = playerIndex ?? 0;
+    if (current == null) return reported;
+    if (reported >= 0 &&
+        reported < queue.length &&
+        queue[reported] == current) {
+      return reported;
+    }
+    final found = queue.indexOf(current);
+    return found < 0 ? reported : found;
+  }
 
   /// The song the player will play after the current one — shuffle and
   /// repeat included, via just_audio's own [AudioPlayer.nextIndex].

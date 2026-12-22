@@ -256,6 +256,10 @@ class _QueueListBodyState extends ConsumerState<QueueListBody>
   /// would rebuild the list under the user's finger.
   bool _reorderActive = false;
 
+  /// The row being moved, and the list state moving it — see [_dropNow].
+  int? _reorderFrom;
+  SliverReorderableListState? _reorderSliver;
+
   /// Whether the « aller au morceau en cours » button shows: the current
   /// track is estimated outside the visible window.
   bool _showLocateButton = false;
@@ -471,6 +475,7 @@ class _QueueListBodyState extends ConsumerState<QueueListBody>
     // so a drag to the right is left to the remove gesture below.
     final sliver = SliverReorderableList.maybeOf(handleContext);
     if (sliver == null) return;
+    _reorderSliver = sliver;
     // The device's own touch slop (often 8 dp, not Flutter's default 18):
     // without it the list's scroll, which does use it, always claimed the
     // finger first and the handle could not move a track at all.
@@ -652,6 +657,27 @@ class _QueueListBodyState extends ConsumerState<QueueListBody>
     }
   }
 
+  /// The finger lifted: the row takes its new place on the very next frame.
+  ///
+  /// Flutter's list first plays a 250 ms animation and only then reports the
+  /// move, so the track seemed to hesitate before settling. Applying the
+  /// order and ending the drag ourselves skips that wait. In a microtask: we
+  /// are called from inside the drag that [cancelReorder] disposes.
+  void _dropNow(int gapIndex) {
+    _reorderActive = false;
+    final from = _reorderFrom;
+    final sliver = _reorderSliver;
+    _reorderFrom = null;
+    if (from == null || sliver == null) return;
+    scheduleMicrotask(() {
+      if (!mounted || !sliver.mounted) return;
+      sliver.cancelReorder();
+      // The gap is counted with the row still in its old slot.
+      final to = gapIndex > from ? gapIndex - 1 : gapIndex;
+      if (to != from) _reorder(from, to);
+    });
+  }
+
   void _reorder(int oldIndex, int newIndex) {
     // Synchronous: the sliver animates the displaced rows from the
     // next frame, so the new order must be applied before returning —
@@ -790,8 +816,12 @@ class _QueueListBodyState extends ConsumerState<QueueListBody>
               slivers: [
                 SliverReorderableList(
                   itemCount: queue.length,
-                  onReorderStart: (_) => _reorderActive = true,
-                  onReorderEnd: (_) => _reorderActive = false,
+                  onReorderStart: (index) {
+                    _reorderActive = true;
+                    _reorderFrom = index;
+                  },
+                  onReorderEnd: _dropNow,
+                  // Only reached if [_dropNow] could not end the drag.
                   onReorderItem: _reorder,
                   itemBuilder: (context, index) {
                     final song = queue[index];
