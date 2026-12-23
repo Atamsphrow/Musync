@@ -23,8 +23,10 @@ import 'package:musync/features/settings/data/lyrics_source_config.dart';
 import 'package:musync/core/utils/atomic_file.dart';
 import 'package:musync/features/library/data/favorites_store.dart';
 import 'package:musync/features/library/data/listening_history_store.dart';
+import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 import 'package:musync/features/settings/data/settings_export.dart';
+import 'package:musync/features/settings/data/track_transfer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Files an import knows where to put back, and whether each one lives in the
@@ -133,6 +135,24 @@ Map<String, Object?>? _validWordTimings(Object? value) {
   return entries;
 }
 
+/// What the bundle says of its tracks, by path. The id means nothing on
+/// another device: -1, which no library uses.
+Map<String, FavoriteKey> _validTracks(Object? value) {
+  if (value is! Map) return const {};
+  final tracks = <String, FavoriteKey>{};
+  for (final entry in value.entries) {
+    final path = _validSongPath(entry.key);
+    final raw = entry.value;
+    final track = raw is Map
+        ? FavoriteKey.fromJson({...raw, 'id': -1})
+        : null;
+    if (path == null || track == null) continue;
+    tracks[path] = track;
+    if (tracks.length >= _maxPathEntries) break;
+  }
+  return tracks;
+}
+
 /// Thrown when the picked file is not a Musync settings export. The [message]
 /// is shown to the user as-is, so it is written in French.
 class ImportFormatException implements Exception {
@@ -191,6 +211,18 @@ class ImportBundle {
   /// untouched.
   final TagBackupImport? tagBackups;
 
+  /// The system that wrote the bundle, as `Platform.operatingSystem` names
+  /// it. Exports from before this field all came from a phone.
+  final String platform;
+
+  /// What the bundle's tracks are, by the path they had where it was written.
+  final Map<String, FavoriteKey> tracks;
+
+  /// Tracks named by the bundle, and those found in this library. Zero until
+  /// [SettingsImporter.adapt] has looked.
+  final int tracksNamed;
+  final int tracksFound;
+
   const ImportBundle({
     required this.files,
     required this.preferences,
@@ -199,6 +231,10 @@ class ImportBundle {
     required this.includesSecrets,
     required this.ignoredFiles,
     required this.tagBackups,
+    this.platform = 'android',
+    this.tracks = const {},
+    this.tracksNamed = 0,
+    this.tracksFound = 0,
   });
 }
 
@@ -360,7 +396,107 @@ class SettingsImporter {
       includesSecrets: bundle['includesSecrets'] == true,
       ignoredFiles: ignored,
       tagBackups: tagBackups,
+      platform: switch (bundle['platform']) {
+        final String platform => platform,
+        _ => 'android',
+      },
+      tracks: _validTracks(bundle['tracks']),
     );
+  }
+
+  /// [bundle] with its tracks put back on the ones of [library].
+  ///
+  /// From another system than [platform] (a phone's export opened on a PC, or
+  /// the reverse) the tag-backup history stays out — it would replace this
+  /// device's by one whose files are not here — and the word timings join the
+  /// ones already here instead of replacing them.
+  Future<ImportBundle> adapt(
+    ImportBundle bundle, {
+    required List<Song> library,
+    required String platform,
+  }) async {
+    final elsewhere = bundle.platform != platform;
+    final prefs = bundle.preferences;
+    final favorites = prefs[FavoritesStore.prefsKey];
+    final lastSong = prefs['last_song_path'];
+    final named = <String>{
+      if (favorites is List<String>) ...favorites,
+      if (lastSong is String) lastSong,
+      for (final name in kFilesByTrack)
+        if (bundle.files[name] case final Map byPath)
+          ...byPath.keys.cast<String>(),
+    };
+    final found = matchTracks(
+      paths: named,
+      described: bundle.tracks,
+      songs: library,
+    );
+    String here(String path) => found[path] ?? path;
+    final words = elsewhere && bundle.files.containsKey(kWordTimingsFile)
+        ? await _storedWordTimings()
+        : const <String, Object?>{};
+
+    return ImportBundle(
+      files: {
+        for (final MapEntry(key: name, value: content) in bundle.files.entries)
+          name: kFilesByTrack.contains(name) && content is Map
+              ? {
+                  if (name == kWordTimingsFile) ...words,
+                  for (final entry in content.entries)
+                    here(entry.key as String): entry.value,
+                }
+              : content,
+      },
+      preferences: {
+        for (final entry in prefs.entries)
+          // The last track of the other device only when it is here too.
+          if (!elsewhere ||
+              !entry.key.startsWith('last_song_') ||
+              found.containsKey(lastSong))
+            entry.key: entry.value,
+        if (favorites is List<String>) ...{
+          FavoritesStore.prefsKey: favorites.map(here).toList(),
+          // Those not here yet are recognised once their file is copied.
+          if (bundle.tracks.isNotEmpty)
+            FavoritesStore.keysPrefsKey: jsonEncode({
+              for (final path in favorites)
+                if (bundle.tracks[path] case final track?)
+                  here(path): track.toJson(),
+            }),
+        },
+        if (lastSong is String && (!elsewhere || found.containsKey(lastSong)))
+          'last_song_path': here(lastSong),
+      },
+      exportedAt: bundle.exportedAt,
+      version: bundle.version,
+      includesSecrets: bundle.includesSecrets,
+      ignoredFiles: bundle.ignoredFiles,
+      tagBackups: elsewhere ? null : bundle.tagBackups,
+      platform: bundle.platform,
+      tracks: bundle.tracks,
+      tracksNamed: named.length,
+      tracksFound: found.length,
+    );
+  }
+
+  /// The word timings already on this device; empty when there are none.
+  Future<Map<String, Object?>> _storedWordTimings() async {
+    final file = File(
+      '${supportDir.path}${Platform.pathSeparator}$kWordTimingsFile',
+    );
+    if (!await file.exists()) return const {};
+    try {
+      final text = await file.readAsString();
+      return _validWordTimings(await Isolate.run(() => jsonDecode(text))) ??
+          const {};
+    } on FormatException {
+      return const {};
+    } on FileSystemException {
+      throw const ImportFormatException(
+        'Les paroles mot à mot de cet appareil sont illisibles : rien n’a '
+        'été importé.',
+      );
+    }
   }
 
   /// Validates the bundle's tag-backup history without writing anything.

@@ -7,6 +7,8 @@
 /// base64-encoded. The backups only make sense on the phone whose files they
 /// belong to — restoring them elsewhere would point at tracks that are not
 /// there — but they are exactly what a reinstall wipes, so they travel along.
+/// The bundle also says which system wrote it and what each track it names is
+/// (`tracks`), so that another device can find them (see track_transfer.dart).
 /// The bundle does not hold the debug journal or caches that rebuild
 /// themselves.
 ///
@@ -22,6 +24,8 @@ import 'dart:isolate';
 import 'package:musync/core/app_info.dart';
 import 'package:musync/core/id3/tag_backup.dart';
 import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/features/library/data/favorites_store.dart';
+import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/settings/data/ai_provider_config.dart';
 
 /// Value a blanked secret is replaced with. The key stays, so the export still
@@ -69,6 +73,12 @@ const List<_Source> _sources = [
   _Source('lyrics_word_timings.json'),
 ];
 
+/// The files of the bundle that are one entry per track, by path.
+const List<String> kFilesByTrack = [
+  'listening_history.json',
+  'lyrics_word_timings.json',
+];
+
 class SettingsExporter {
   /// Where the stores keep their files (`getApplicationSupportDirectory`).
   final Directory supportDir;
@@ -86,11 +96,12 @@ class SettingsExporter {
   /// [preferences] are the SharedPreferences values worth carrying, already
   /// picked by the caller. Files that are missing are left out; files that exist
   /// but cannot be read are listed under `unreadable` rather than failing the
-  /// whole export.
+  /// whole export. [library] describes the tracks the bundle names.
   Future<Map<String, Object?>> build({
     bool includeSecrets = false,
     AiSettings? aiSettings,
     Map<String, Object?> preferences = const {},
+    List<Song> library = const [],
     DateTime? now,
   }) async {
     final files = <String, Object?>{};
@@ -141,12 +152,38 @@ class SettingsExporter {
     return {
       'app': AppInfo.name,
       'version': AppInfo.version,
+      'platform': Platform.operatingSystem,
       'exportedAt': (now ?? DateTime.now()).toIso8601String(),
       'includesSecrets': includeSecrets,
       'files': files,
       'preferences': preferences,
+      'tracks': _describeTracks(files, preferences, library),
       'tagBackups': await _exportTagBackups(),
       if (unreadable.isNotEmpty) 'unreadable': unreadable,
+    };
+  }
+
+  /// What each track named by [files] and [preferences] is, by path.
+  static Map<String, Object?> _describeTracks(
+    Map<String, Object?> files,
+    Map<String, Object?> preferences,
+    List<Song> library,
+  ) {
+    final favorites = preferences[FavoritesStore.prefsKey];
+    final named = {
+      if (favorites is List) ...favorites,
+      preferences['last_song_path'],
+      for (final name in kFilesByTrack)
+        if (files[name] case final Map byPath) ...byPath.keys,
+    };
+    return {
+      for (final song in library)
+        if (named.contains(song.filePath))
+          song.filePath: {
+            'title': song.title,
+            'artist': song.artist,
+            'duration': song.duration,
+          },
     };
   }
 

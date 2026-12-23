@@ -20,6 +20,7 @@ import 'package:musync/features/library/data/favorites_store.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
 import 'package:musync/features/library/providers/listening_history_provider.dart';
 import 'package:musync/features/settings/data/settings_import.dart';
+import 'package:musync/features/settings/ui/settings_export_dialog.dart';
 import 'package:musync/features/settings/providers/ai_settings_provider.dart';
 import 'package:musync/features/settings/providers/playback_settings_provider.dart';
 import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
@@ -34,6 +35,7 @@ const Map<String, String> _fileLabels = {
   'ai_providers.json': 'Fournisseurs IA',
   'lyrics_sources.json': 'Sources de paroles',
   kListeningHistoryFile: 'Historique d’écoute',
+  kWordTimingsFile: 'Paroles mot à mot',
 };
 
 String _tracks(int n) => n == 1 ? '1 morceau' : '$n morceaux';
@@ -49,6 +51,7 @@ Future<void> importSettings(BuildContext context) async {
   if (path == null || !context.mounted) return;
 
   final messenger = ScaffoldMessenger.of(context);
+  final library = readableLibrary(ProviderScope.containerOf(context));
   // The directory lookups sit inside the try too: on a broken install
   // they can throw (MissingPluginException, PlatformException), and
   // this is called fire-and-forget from the AppBar.
@@ -59,7 +62,11 @@ Future<void> importSettings(BuildContext context) async {
       supportDir: await getApplicationSupportDirectory(),
       documentsDir: await appDocumentsDirectory(),
     );
-    bundle = await importer.parse(File(path));
+    bundle = await importer.adapt(
+      await importer.parse(File(path)),
+      library: await library,
+      platform: Platform.operatingSystem,
+    );
   } on ImportFormatException catch (error) {
     messenger.showOnly(SnackBar(content: Text(error.message)));
     return;
@@ -164,6 +171,7 @@ class _ImportConfirmDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final history = bundle.tagBackups;
+    final elsewhere = bundle.platform != Platform.operatingSystem;
     final favorites = bundle.preferences[FavoritesStore.prefsKey];
     final listens = bundle.files[kListeningHistoryFile];
     final contents = [
@@ -201,6 +209,25 @@ class _ImportConfirmDialog extends StatelessWidget {
               ),
             const SizedBox(height: 8),
             Text('Contenu : ${contents.join(', ')}.'),
+            if (bundle.tracksNamed > 0) ...[
+              const SizedBox(height: 8),
+              Text(
+                bundle.tracksFound == bundle.tracksNamed
+                    ? 'Morceaux retrouvés ici : tous '
+                          '(${bundle.tracksNamed}).'
+                    : 'Morceaux retrouvés ici : ${bundle.tracksFound} sur '
+                          '${bundle.tracksNamed}. Les favoris manquants '
+                          'reviendront quand leurs fichiers seront là.',
+              ),
+            ],
+            if (elsewhere) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Ce fichier vient d’un autre type d’appareil : les '
+                'sauvegardes de tags d’ici sont conservées, et les paroles '
+                'mot à mot s’ajoutent aux tiennes.',
+              ),
+            ],
             if (bundle.ignoredFiles.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
@@ -216,11 +243,15 @@ class _ImportConfirmDialog extends StatelessWidget {
                         'configurées sont conservées.',
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Les réglages actuels seront remplacés ; les favoris, '
-              "l'historique d'écoute et celui des sauvegardes aussi, quand "
-              'le fichier en contient.',
-              style: TextStyle(fontWeight: FontWeight.bold),
+            Text(
+              elsewhere
+                  ? 'Les réglages actuels seront remplacés ; les favoris et '
+                        "l'historique d'écoute aussi, quand le fichier en "
+                        'contient.'
+                  : 'Les réglages actuels seront remplacés ; les favoris, '
+                        "l'historique d'écoute et celui des sauvegardes "
+                        'aussi, quand le fichier en contient.',
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
           ],
         ),

@@ -5,9 +5,12 @@ import 'dart:convert';
 import 'package:musync/core/platform/desktop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/library/data/favorites_store.dart';
+import 'package:musync/features/library/data/models/song.dart';
+import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/settings/data/settings_export.dart';
 import 'package:musync/features/settings/data/ai_provider_config.dart';
 import 'package:path_provider/path_provider.dart';
@@ -16,8 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Preferences worth carrying to another install. The last-played track and its
 /// position travel along: on the target phone they re-open the same track when
 /// it is there, and are simply ignored when the file does not exist. The
-/// favourites too: by path, so they come back on the tracks found at the
-/// same place.
+/// favourites too, found again by what each track is (see track_transfer.dart).
 const List<String> _exportedPreferences = [
   'bubble_lines',
   'last_song_path',
@@ -40,6 +42,7 @@ Future<void> exportSettings(BuildContext context) async {
   if (includeSecrets == null || !context.mounted) return;
 
   final messenger = ScaffoldMessenger.of(context);
+  final container = ProviderScope.containerOf(context);
   try {
     final prefs = await SharedPreferences.getInstance();
     final exporter = SettingsExporter(
@@ -54,6 +57,7 @@ Future<void> exportSettings(BuildContext context) async {
         for (final key in _exportedPreferences)
           if (prefs.containsKey(key)) key: prefs.get(key),
       },
+      library: await readableLibrary(container),
       now: moment,
     );
     final unreadable = (bundle['unreadable'] as List?)?.cast<String>() ?? const [];
@@ -113,6 +117,21 @@ Future<void> exportSettings(BuildContext context) async {
   }
 }
 
+/// The library, or nothing when it cannot be read: a transfer then goes by
+/// the paths alone.
+Future<List<Song>> readableLibrary(ProviderContainer container) async {
+  try {
+    return await container.read(songListProvider.future);
+  } on Exception catch (error) {
+    DebugLog.instance.warning(
+      'Transfert',
+      'Bibliothèque illisible : morceaux non décrits',
+      error: error,
+    );
+    return const [];
+  }
+}
+
 String _exportStamp(DateTime t) {
   String two(int n) => n.toString().padLeft(2, '0');
   return '${t.year}${two(t.month)}${two(t.day)}-${two(t.hour)}${two(t.minute)}${two(t.second)}';
@@ -160,9 +179,18 @@ class _ExportDialogState extends State<_ExportDialog> {
           const Text(
             "Crée un fichier JSON à l'emplacement que tu choisis, avec la "
             "lecture, les sources de paroles, les fournisseurs IA, la bulle "
-            "flottante "
+            "flottante, les favoris, l'historique d'écoute, les paroles mot à "
+            "mot "
             "et l'historique des sauvegardes de tags (pour annuler une "
             'écriture après réinstallation).',
+          ),
+          const SizedBox(height: 8),
+          Text(
+            isDesktop
+                ? 'Pour passer au téléphone : copie-y le fichier, puis '
+                      'Paramètres › Importer.'
+                : 'Pour passer au PC : copie-y le fichier, puis Paramètres › '
+                      'Importer.',
           ),
           const SizedBox(height: 8),
           CheckboxListTile(
