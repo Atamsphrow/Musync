@@ -65,6 +65,15 @@ class NowPlayingView extends ConsumerWidget {
                 ),
               ),
               Positioned(
+                right: 16,
+                top: 16,
+                child: IconButton(
+                  icon: const Icon(Icons.fullscreen),
+                  tooltip: 'Karaoké plein écran (F11)',
+                  onPressed: ref.read(fullScreenProvider.notifier).toggle,
+                ),
+              ),
+              Positioned(
                 left: 16,
                 top: 16,
                 child: IconButton(

@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
+import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
 import 'package:musync/features/desktop/ui/action_menu.dart';
 import 'package:musync/features/desktop/ui/desktop_navigation.dart';
 import 'package:musync/features/desktop/ui/framed_cover.dart';
@@ -170,6 +171,7 @@ class _Tools extends ConsumerWidget {
   void _openMenu(BuildContext context, WidgetRef ref) {
     final song = this.song;
     final box = context.findRenderObject()! as RenderBox;
+    final floating = ref.read(floatingLyricsProvider.notifier);
     unawaited(
       showActionMenu(context, box.localToGlobal(Offset.zero), [
         if (song != null) ...[
@@ -187,6 +189,20 @@ class _Tools extends ConsumerWidget {
           ),
           null,
         ],
+        MenuAction(
+          Icons.fullscreen,
+          'Karaoké plein écran',
+          ref.read(fullScreenProvider.notifier).toggle,
+        ),
+        if (floating.isAvailable)
+          MenuAction(
+            Icons.picture_in_picture_alt,
+            ref.read(floatingLyricsProvider)
+                ? 'Fermer les paroles flottantes'
+                : 'Paroles flottantes',
+            () => unawaited(floating.toggle()),
+          ),
+        null,
         MenuAction(
           Icons.timer_outlined,
           'Minuteur d’arrêt',

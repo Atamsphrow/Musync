@@ -45,6 +45,14 @@ Start-Sleep 5
 Save-Screen 2-lecture
 Start-Sleep 5
 Save-Screen 3-lecture
+[System.Windows.Forms.SendKeys]::SendWait('{F11}')
+Start-Sleep 5
+Save-Screen 4-karaoke
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 1
+[System.Windows.Forms.SendKeys]::SendWait('^+l')
+Start-Sleep 6
+Save-Screen 5-paroles-flottantes
 
 $data = Get-ChildItem "$env:APPDATA/com.atamsphrow" -Recurse -File
 $data | ForEach-Object { Write-Host $_.FullName }

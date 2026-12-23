@@ -29,18 +29,13 @@ FavoriteKey _track({
   String title = 'Titre',
   String artist = 'Artiste',
   int duration = 180000,
-}) =>
-    FavoriteKey(id: -1, title: title, artist: artist, durationMs: duration);
+}) => FavoriteKey(id: -1, title: title, artist: artist, durationMs: duration);
 
 void main() {
   const phone = '/storage/emulated/0/Music/Dassin/Été indien.mp3';
 
   Map<String, String> match(FavoriteKey? track, List<Song> songs) =>
-      matchTracks(
-        paths: [phone],
-        described: {phone: ?track},
-        songs: songs,
-      );
+      matchTracks(paths: [phone], described: {phone: ?track}, songs: songs);
 
   group('matchTracks', () {
     test('un chemin déjà connu reste le même', () {
@@ -53,8 +48,10 @@ void main() {
     });
 
     test('même nom mais autre durée : un autre morceau', () {
-      expect(match(_track(), [_song(r'D:\Été indien.mp3', duration: 90000)]),
-          isEmpty);
+      expect(
+        match(_track(), [_song(r'D:\Été indien.mp3', duration: 90000)]),
+        isEmpty,
+      );
     });
 
     test('sans durée connue, le dossier doit confirmer', () {
@@ -65,10 +62,9 @@ void main() {
 
     test('deux copies : celle du même dossier, sinon aucune', () {
       const good = r'D:\Dassin\Été indien.mp3';
-      expect(
-        match(_track(), [_song(r'D:\Vrac\Été indien.mp3'), _song(good)]),
-        {phone: good},
-      );
+      expect(match(_track(), [_song(r'D:\Vrac\Été indien.mp3'), _song(good)]), {
+        phone: good,
+      });
       expect(
         match(_track(), [
           _song(r'D:\A\Été indien.mp3'),
@@ -125,27 +121,28 @@ void main() {
           phone: {'count': 7, 'last': 1000},
         }),
       );
-      await File('${phoneDir.path}/lyrics_word_timings.json').writeAsString(
-        jsonEncode({phone: words('téléphone')}),
-      );
-      await File('${pcDir.path}/lyrics_word_timings.json').writeAsString(
-        jsonEncode({r'C:\autre.mp3': words('pc')}),
-      );
-      final built = await SettingsExporter(
-        supportDir: phoneDir,
-        documentsDir: phoneDir,
-      ).build(
-        preferences: {
-          FavoritesStore.prefsKey: [phone, absent],
-          'last_song_path': absent,
-          'last_song_position_ms': 42,
-        },
-        library: [
-          _song(phone),
-          _song(absent, title: 'Absent'),
-          _song('/storage/emulated/0/Music/Pas cité.mp3'),
-        ],
-      );
+      await File(
+        '${phoneDir.path}/lyrics_word_timings.json',
+      ).writeAsString(jsonEncode({phone: words('téléphone')}));
+      await File(
+        '${pcDir.path}/lyrics_word_timings.json',
+      ).writeAsString(jsonEncode({r'C:\autre.mp3': words('pc')}));
+      final built =
+          await SettingsExporter(
+            supportDir: phoneDir,
+            documentsDir: phoneDir,
+          ).build(
+            preferences: {
+              FavoritesStore.prefsKey: [phone, absent],
+              'last_song_path': absent,
+              'last_song_position_ms': 42,
+            },
+            library: [
+              _song(phone),
+              _song(absent, title: 'Absent'),
+              _song('/storage/emulated/0/Music/Pas cité.mp3'),
+            ],
+          );
       expect((built['tracks']! as Map).keys, unorderedEquals([phone, absent]));
       final file = File('${root.path}/export.json');
       await file.writeAsString(jsonEncode({...built, 'platform': from}));
@@ -157,26 +154,27 @@ void main() {
       );
     }
 
-    test('favoris, écoutes et mot à mot arrivent sur les fichiers du PC',
-        () async {
-      final bundle = await transfer();
+    test(
+      'favoris, écoutes et mot à mot arrivent sur les fichiers du PC',
+      () async {
+        final bundle = await transfer();
 
-      expect(bundle.tracksNamed, 2);
-      expect(bundle.tracksFound, 1);
-      expect(bundle.preferences[FavoritesStore.prefsKey], [pc, absent]);
-      expect((bundle.files[kListeningHistoryFile]! as Map).keys, [pc]);
-      expect(
-        (bundle.files[kWordTimingsFile]! as Map).keys,
-        unorderedEquals([pc, r'C:\autre.mp3']),
-        reason: 'le mot à mot déjà sur le PC est gardé',
-      );
-      expect(bundle.tagBackups, isNull);
-      expect(bundle.preferences, isNot(contains('last_song_path')));
-      expect(bundle.preferences, isNot(contains('last_song_position_ms')));
-    });
+        expect(bundle.tracksNamed, 2);
+        expect(bundle.tracksFound, 1);
+        expect(bundle.preferences[FavoritesStore.prefsKey], [pc, absent]);
+        expect((bundle.files[kListeningHistoryFile]! as Map).keys, [pc]);
+        expect(
+          (bundle.files[kWordTimingsFile]! as Map).keys,
+          unorderedEquals([pc, r'C:\autre.mp3']),
+          reason: 'le mot à mot déjà sur le PC est gardé',
+        );
+        expect(bundle.tagBackups, isNull);
+        expect(bundle.preferences, isNot(contains('last_song_path')));
+        expect(bundle.preferences, isNot(contains('last_song_position_ms')));
+      },
+    );
 
-    test('un favori dont le fichier est copié plus tard est reconnu',
-        () async {
+    test('un favori dont le fichier est copié plus tard est reconnu', () async {
       final bundle = await transfer();
       final prefs = await SharedPreferences.getInstance();
       await SettingsImporter(

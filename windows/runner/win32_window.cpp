@@ -26,10 +26,6 @@ constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
 
-// Smallest window, in logical pixels.
-constexpr int kMinWidth = 760;
-constexpr int kMinHeight = 560;
-
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
 
@@ -126,7 +122,9 @@ Win32Window::~Win32Window() {
 
 bool Win32Window::Create(const std::wstring& title,
                          const Point& origin,
-                         const Size& size) {
+                         const Size& size,
+                         DWORD style,
+                         DWORD extended_style) {
   Destroy();
 
   const wchar_t* window_class =
@@ -138,8 +136,8 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
-  HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+  HWND window = CreateWindowEx(
+      extended_style, window_class, title.c_str(), style,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
       Scale(size.width, scale_factor), Scale(size.height, scale_factor),
       nullptr, nullptr, GetModuleHandle(nullptr), this);
@@ -212,11 +210,11 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_GETMINMAXINFO: {
-      // Below this the player bar has no room left for its controls.
+      const Size minimum = MinimumSize();
       const double scale = FlutterDesktopGetDpiForHWND(hwnd) / 96.0;
       auto info = reinterpret_cast<MINMAXINFO*>(lparam);
-      info->ptMinTrackSize.x = static_cast<LONG>(kMinWidth * scale);
-      info->ptMinTrackSize.y = static_cast<LONG>(kMinHeight * scale);
+      info->ptMinTrackSize.x = static_cast<LONG>(minimum.width * scale);
+      info->ptMinTrackSize.y = static_cast<LONG>(minimum.height * scale);
       return 0;
     }
 
@@ -251,7 +249,7 @@ Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
       GetWindowLongPtr(window, GWLP_USERDATA));
 }
 
-void Win32Window::SetChildContent(HWND content) {
+void Win32Window::SetChildContent(HWND content, bool take_focus) {
   child_content_ = content;
   SetParent(content, window_handle_);
   RECT frame = GetClientArea();
@@ -259,7 +257,9 @@ void Win32Window::SetChildContent(HWND content) {
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
 
-  SetFocus(child_content_);
+  if (take_focus) {
+    SetFocus(child_content_);
+  }
 }
 
 RECT Win32Window::GetClientArea() {

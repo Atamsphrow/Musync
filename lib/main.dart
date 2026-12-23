@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:musync/features/desktop/floating/floating_lyrics_window.dart';
 import 'package:musync/features/desktop/ui/desktop_shell.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
@@ -494,3 +495,8 @@ class _BuildFailure extends StatelessWidget {
 // this file, and the pragma keeps it from being stripped from release builds.
 @pragma('vm:entry-point')
 void overlayMain() => runApp(const LyricsBubbleApp());
+
+// Same thing for the floating lyrics on Windows, by name too: see
+// windows/runner/lyrics_window.cpp.
+@pragma('vm:entry-point')
+void lyricsWindowMain() => runApp(const FloatingLyricsApp());

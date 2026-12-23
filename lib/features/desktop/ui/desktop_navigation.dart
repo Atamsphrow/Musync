@@ -61,6 +61,7 @@ class ContentRoutes extends NavigatorObserver {
 /// editor with unsaved work may refuse, or put its question. True once the
 /// library is what the central area shows.
 Future<bool> showLibrary(WidgetRef ref) async {
+  ref.read(fullScreenProvider.notifier).leave();
   ref.read(nowPlayingOpenProvider.notifier).state = false;
   final navigator = contentNavigatorKey.currentState;
   if (navigator == null) return false;

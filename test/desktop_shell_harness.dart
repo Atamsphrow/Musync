@@ -142,12 +142,14 @@ Future<FakePlayer> pumpDesktop(
   ColorScheme? artwork,
   Uint8List? cover,
   LyricsStatus status = LyricsStatus.synced,
+  Map<String, Object> prefs = const {},
+  List<Override> overrides = const [],
 }) async {
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(prefs);
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     const MethodChannel('flutter.baseflow.com/permissions/methods'),
     (call) async => switch (call.method) {
@@ -193,6 +195,7 @@ Future<FakePlayer> pumpDesktop(
         ),
         currentLineIndexProvider.overrideWith((ref) => Stream.value(4)),
         currentWordIndexProvider.overrideWith((ref) => Stream.value(null)),
+        ...overrides,
       ],
       child: MaterialApp(
         debugShowCheckedModeBanner: false,

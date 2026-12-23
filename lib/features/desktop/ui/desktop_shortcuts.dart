@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
+import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
+import 'package:musync/features/desktop/providers/media_controls_provider.dart';
 import 'package:musync/features/desktop/ui/desktop_navigation.dart';
 import 'package:musync/features/library/providers/library_selection_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
@@ -64,7 +66,9 @@ class DesktopShortcuts extends ConsumerWidget {
 
     // A key held down seeks or turns the volume, but skips one track.
     final first = event is KeyDownEvent;
-    if (first) {
+    // Windows hands the multimedia keys over by itself when it can (see
+    // mediaControlsProvider): used here too, each press would count twice.
+    if (first && !ref.read(mediaControlsProvider)) {
       if (key == LogicalKeyboardKey.mediaPlayPause) return playPause;
       if (key == LogicalKeyboardKey.mediaTrackNext) {
         return () => run(player.next);
@@ -72,7 +76,12 @@ class DesktopShortcuts extends ConsumerWidget {
       if (key == LogicalKeyboardKey.mediaTrackPrevious) {
         return () => run(player.previous);
       }
+    }
+    if (first) {
       if (key == LogicalKeyboardKey.escape) return _escape(ref);
+      if (key == LogicalKeyboardKey.f11) {
+        return ref.read(fullScreenProvider.notifier).toggle;
+      }
     }
 
     final keys = HardwareKeyboard.instance;
@@ -85,6 +94,12 @@ class DesktopShortcuts extends ConsumerWidget {
         };
       }
       if (first && key == LogicalKeyboardKey.keyL) {
+        if (keys.isShiftPressed) {
+          return () =>
+              unawaited(ref.read(floatingLyricsProvider.notifier).toggle());
+        }
+        // Full screen, there is nothing but lyrics already.
+        if (ref.read(fullScreenProvider)) return null;
         return () => onTogglePanel(SidePanel.lyrics);
       }
       if (_typing) return null;
@@ -102,7 +117,11 @@ class DesktopShortcuts extends ConsumerWidget {
     }
 
     if (keys.isAltPressed || keys.isMetaPressed || _typing) return null;
-    if (!routes.atLibrary && !ref.read(nowPlayingOpenProvider)) return null;
+    if (!routes.atLibrary &&
+        !ref.read(nowPlayingOpenProvider) &&
+        !ref.read(fullScreenProvider)) {
+      return null;
+    }
     if (first && key == LogicalKeyboardKey.space) return playPause;
     if (key == LogicalKeyboardKey.arrowRight) {
       return () => run(() => player.seekBy(_seekStep));
@@ -124,10 +143,13 @@ class DesktopShortcuts extends ConsumerWidget {
             .set(ref.read(desktopVolumeProvider) + step),
       );
 
-  /// Backs out of one thing at a time: the field, the large view, the open
-  /// screen, the selection. Null when there is nothing to leave.
+  /// Backs out of one thing at a time: the field, the full screen, the large
+  /// view, the open screen, the selection. Null when there is nothing to leave.
   VoidCallback? _escape(WidgetRef ref) {
     if (_typing) return () => FocusManager.instance.primaryFocus?.unfocus();
+    if (ref.read(fullScreenProvider)) {
+      return ref.read(fullScreenProvider.notifier).leave;
+    }
     if (ref.read(nowPlayingOpenProvider)) {
       return () => ref.read(nowPlayingOpenProvider.notifier).state = false;
     }

@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/desktop_window.dart';
 import 'package:musync/core/router/app_router.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
@@ -18,6 +19,28 @@ final sidePanelProvider = StateProvider<SidePanel?>((ref) => SidePanel.lyrics);
 
 /// Whether the large now-playing view covers the library.
 final nowPlayingOpenProvider = StateProvider<bool>((ref) => false);
+
+/// Whether the full-screen karaoke covers the whole window — and, on Windows,
+/// the whole screen.
+final fullScreenProvider = NotifierProvider<FullScreenNotifier, bool>(
+  FullScreenNotifier.new,
+);
+
+class FullScreenNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void toggle() => _set(!state);
+
+  void leave() {
+    if (state) _set(false);
+  }
+
+  void _set(bool fullScreen) {
+    state = fullScreen;
+    unawaited(ref.read(desktopWindowProvider).setFullScreen(fullScreen));
+  }
+}
 
 /// The screen open in the central area (an [AppRoutes] name).
 final contentRouteProvider = StateProvider<String>((ref) => AppRoutes.library);

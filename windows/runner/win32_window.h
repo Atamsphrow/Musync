@@ -34,7 +34,8 @@ class Win32Window {
   // consistent size this function will scale the inputted width and height as
   // as appropriate for the default monitor. The window is invisible until
   // |Show| is called. Returns true if the window was created successfully.
-  bool Create(const std::wstring& title, const Point& origin, const Size& size);
+  bool Create(const std::wstring& title, const Point& origin, const Size& size,
+              DWORD style = WS_OVERLAPPEDWINDOW, DWORD extended_style = 0);
 
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
@@ -43,7 +44,7 @@ class Win32Window {
   void Destroy();
 
   // Inserts |content| into the window tree.
-  void SetChildContent(HWND content);
+  void SetChildContent(HWND content, bool take_focus = true);
 
   // Returns the backing Window handle to enable clients to set icon and other
   // window properties. Returns nullptr if the window has been destroyed.
@@ -70,6 +71,9 @@ class Win32Window {
 
   // Called when Destroy is called.
   virtual void OnDestroy();
+
+  // Smallest size the user can give the window, in logical pixels.
+  virtual Size MinimumSize() const { return Size(0, 0); }
 
  private:
   friend class WindowClassRegistrar;
