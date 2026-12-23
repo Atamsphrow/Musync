@@ -7,10 +7,10 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/platform/desktop_window.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/desktop/providers/player_commands.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
-import 'package:musync/features/player/ui/widgets/player_controls.dart';
 
 /// True once Windows hands the multimedia keys to Musync. The window's own
 /// shortcuts then leave them alone, or each press would count twice.
@@ -64,15 +64,6 @@ class MediaControlsNotifier extends Notifier<bool> {
   }
 
   void _onEvent(DesktopWindowEvent event) {
-    if (event.name != 'mediaButton') return;
-    final player = ref.read(audioPlayerServiceProvider);
-    final action = switch (event.value) {
-      'play' => player.play,
-      'pause' => player.pause,
-      'next' => player.next,
-      'previous' => player.previous,
-      _ => null,
-    };
-    if (action != null) unawaited(PlayerControls.run(action));
+    if (event.name == 'mediaButton') runPlayerCommand(ref, event.value);
   }
 }

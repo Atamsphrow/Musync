@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/bubble/providers/bubble_provider.dart';
 import 'package:musync/features/bubble/providers/lyrics_everywhere.dart';
+import 'package:musync/core/platform/desktop_window.dart';
+import 'package:musync/features/desktop/providers/tray_provider.dart';
 import 'package:musync/features/settings/data/playback_settings.dart';
 import 'package:musync/features/settings/providers/playback_settings_provider.dart';
 
@@ -20,7 +22,9 @@ class PlaybackTab extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
     children: [
       const _TrackFadeSetting(),
-      if (!isDesktop) ...const [
+      if (isDesktop)
+        const _CloseToTraySetting()
+      else ...const [
         _NotificationLineSetting(),
         _LockLyricsSettings(),
       ],
@@ -65,6 +69,29 @@ class _TrackFadeSetting extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// PC : ce que fait la croix de la fenêtre.
+class _CloseToTraySetting extends ConsumerWidget {
+  const _CloseToTraySetting();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(desktopWindowProvider).isAvailable) {
+      return const SizedBox.shrink();
+    }
+    return SwitchListTile(
+      secondary: const Icon(Icons.move_to_inbox_outlined),
+      title: const Text('Continuer quand la fenêtre est fermée'),
+      subtitle: const Text(
+        'La croix réduit Musync près de l’horloge et la musique continue. '
+        'Pour quitter : clic droit sur son icône.',
+      ),
+      value: ref.watch(closeToTrayProvider) ?? CloseToTrayNotifier.byDefault,
+      onChanged: (on) =>
+          unawaited(ref.read(closeToTrayProvider.notifier).set(on)),
     );
   }
 }

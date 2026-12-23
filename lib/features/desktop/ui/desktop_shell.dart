@@ -8,6 +8,8 @@ import 'package:musync/core/router/app_router.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
 import 'package:musync/features/desktop/providers/media_controls_provider.dart';
+import 'package:musync/features/desktop/providers/opened_files_provider.dart';
+import 'package:musync/features/desktop/providers/tray_provider.dart';
 import 'package:musync/features/desktop/ui/artwork_theme.dart';
 import 'package:musync/features/desktop/ui/desktop_navigation.dart';
 import 'package:musync/features/desktop/ui/desktop_shortcuts.dart';
@@ -16,6 +18,7 @@ import 'package:musync/features/desktop/ui/karaoke_view.dart';
 import 'package:musync/features/desktop/ui/now_playing_view.dart';
 import 'package:musync/features/desktop/ui/player_bar.dart';
 import 'package:musync/features/desktop/ui/side_panel.dart';
+import 'package:musync/features/library/providers/music_folders_provider.dart';
 
 class DesktopShell extends ConsumerStatefulWidget {
   const DesktopShell({super.key});
@@ -61,6 +64,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // The media flyout, and the floating lyrics if they were left open.
     ref.watch(mediaControlsProvider.select((_) => null));
     ref.watch(floatingLyricsProvider.select((_) => null));
+    // The icon near the clock, the files opened from Explorer, and the music
+    // folders.
+    ref
+      ..watch(trayProvider)
+      ..watch(openedFilesProvider)
+      ..watch(libraryWatcherProvider);
     final fullScreen = ref.watch(fullScreenProvider);
 
     return DesktopShortcuts(
@@ -125,7 +134,40 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ArtworkTheme(
               child: _Rising(child: fullScreen ? const KaraokeView() : null),
             ),
+            const _DropHint(),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Over everything while files are held above the window.
+class _DropHint extends ConsumerWidget {
+  const _DropHint();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    if (!ref.watch(filesHoverProvider)) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: ColoredBox(
+        color: scheme.surface.withValues(alpha: 0.88),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.play_circle_outline, size: 64, color: scheme.primary),
+              const SizedBox(height: 16),
+              Text(
+                'Déposez pour écouter',
+                style: textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

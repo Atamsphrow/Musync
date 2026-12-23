@@ -7,8 +7,10 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/desktop_window.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
+import 'package:musync/features/desktop/providers/tray_provider.dart';
 import 'package:musync/features/desktop/ui/action_menu.dart';
 import 'package:musync/features/desktop/ui/desktop_navigation.dart';
 import 'package:musync/features/desktop/ui/framed_cover.dart';
@@ -213,6 +215,16 @@ class _Tools extends ConsumerWidget {
           'Files d’attente enregistrées',
           () => unawaited(showQueuesSheet(context)),
         ),
+        // Closing the window is not enough then.
+        if (floating.isAvailable &&
+            (ref.read(closeToTrayProvider) ?? false)) ...[
+          null,
+          MenuAction(
+            Icons.power_settings_new,
+            'Quitter Musync',
+            () => unawaited(ref.read(desktopWindowProvider).quit()),
+          ),
+        ],
       ]),
     );
   }

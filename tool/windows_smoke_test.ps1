@@ -26,6 +26,10 @@ public static class Mouse {
     mouse_event(2, 0, 0, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(60);
     mouse_event(4, 0, 0, 0, System.UIntPtr.Zero);
   }
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr window, out Rect rect);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
+  [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l);
 }
 '@
 function Save-Screen($name) {
@@ -36,11 +40,17 @@ function Save-Screen($name) {
   $image.Save("$smoke/$name.png")
 }
 
-$app = Start-Process build/windows/x64/runner/Release/musync.exe -PassThru
+$exe = 'build/windows/x64/runner/Release/musync.exe'
+$app = Start-Process $exe -PassThru
 Start-Sleep 20
+$app.Refresh()
+$window = $app.MainWindowHandle
+if ($window -eq 0) { throw 'Fenêtre jamais affichée' }
 Save-Screen 1-bibliotheque
 # Première ligne de la liste, à droite du menu.
-[Mouse]::Click(400, 197)
+$frame = New-Object Mouse+Rect
+[void][Mouse]::GetWindowRect($window, [ref]$frame)
+[Mouse]::Click($frame.Left + 390, $frame.Top + 187)
 Start-Sleep 5
 Save-Screen 2-lecture
 Start-Sleep 5
@@ -53,6 +63,20 @@ Start-Sleep 1
 [System.Windows.Forms.SendKeys]::SendWait('^+l')
 Start-Sleep 6
 Save-Screen 5-paroles-flottantes
+
+# La croix réduit Musync près de l'horloge ; ouvrir un morceau le ramène, sans
+# en lancer un second.
+$WM_CLOSE = 0x10
+[void][Mouse]::PostMessage($window, $WM_CLOSE, 0, 0)
+Start-Sleep 3
+if ($app.HasExited) { throw 'La croix a quitté Musync au lieu de le réduire' }
+if ([Mouse]::IsWindowVisible($window)) { throw 'La croix n’a pas fermé la fenêtre' }
+Save-Screen 6-pres-de-l-horloge
+$second = Start-Process $exe -ArgumentList "`"$music/été 100% #1.wav`"" -PassThru
+if (-not $second.WaitForExit(15000)) { throw 'Un second Musync est resté ouvert' }
+Start-Sleep 4
+if (-not [Mouse]::IsWindowVisible($window)) { throw 'La fenêtre n’est pas revenue' }
+Save-Screen 7-fichier-ouvert
 
 $data = Get-ChildItem "$env:APPDATA/com.atamsphrow" -Recurse -File
 $data | ForEach-Object { Write-Host $_.FullName }

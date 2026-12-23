@@ -13,6 +13,7 @@ import 'package:musync/features/library/data/lyrics_status.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/catalogue_provider.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
+import 'package:musync/features/library/providers/music_folders_provider.dart';
 import 'package:musync/features/library/ui/widgets/song_artwork.dart';
 import 'package:musync/features/player/data/audio_player_service.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
@@ -66,6 +67,9 @@ class FakePlayer extends AudioPlayerService {
   final calls = <String>[];
   bool playing = true;
 
+  /// The queue given with the last playSong.
+  List<Song>? lastQueue;
+
   @override
   Song? get currentSong => song;
   @override
@@ -98,7 +102,10 @@ class FakePlayer extends AudioPlayerService {
     List<Song>? queue,
     int? index,
     Duration? fadeIn,
-  }) async => calls.add('playSong ${song.id}');
+  }) async {
+    lastQueue = queue;
+    calls.add('playSong ${song.id}');
+  }
   @override
   Future<void> play({Duration? fadeIn}) async => calls.add('play');
   @override
@@ -173,6 +180,7 @@ Future<FakePlayer> pumpDesktop(
     ProviderScope(
       overrides: [
         songListProvider.overrideWith(() => _DemoSongs(songs)),
+        libraryWatcherProvider.overrideWithValue(null),
         lyricsStatusProvider.overrideWith(
           (ref) async => {for (final s in songs) s.filePath: status},
         ),

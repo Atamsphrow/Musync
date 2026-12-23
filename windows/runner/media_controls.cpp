@@ -11,6 +11,8 @@
 #include <wrl/ftm.h>
 #include <wrl/implements.h>
 
+#include "utils.h"
+
 namespace {
 
 namespace media = ABI::Windows::Media;
@@ -25,11 +27,7 @@ using ButtonHandler = ABI::Windows::Foundation::ITypedEventHandler<
 class RuntimeString {
  public:
   explicit RuntimeString(const std::string& utf8) {
-    const int size = static_cast<int>(utf8.size());
-    const int length =
-        ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), size, nullptr, 0);
-    std::wstring wide(static_cast<size_t>(length), L'\0');
-    ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), size, wide.data(), length);
+    const std::wstring wide = Utf16FromUtf8(utf8);
     ::WindowsCreateString(wide.data(), static_cast<UINT32>(wide.size()),
                           &value_);
   }

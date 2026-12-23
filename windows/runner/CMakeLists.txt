@@ -7,12 +7,16 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
+  "file_drop.cpp"
   "flutter_window.cpp"
   "lyrics_window.cpp"
   "main.cpp"
   "media_controls.cpp"
+  "single_instance.cpp"
+  "tray_icon.cpp"
   "utils.cpp"
   "win32_window.cpp"
+  "window_placement.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
   "runner.exe.manifest"
@@ -38,6 +42,9 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 # The media flyout (media_controls.cpp).
 target_link_libraries(${BINARY_NAME} PRIVATE "runtimeobject.lib" "shcore.lib" "shlwapi.lib")
+# Files dropped on the window (file_drop.cpp), the registry and the icon near
+# the clock.
+target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib" "shell32.lib" "advapi32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

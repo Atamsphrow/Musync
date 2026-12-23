@@ -12,9 +12,9 @@ import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/theme/artwork_scheme_provider.dart';
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/desktop/floating/floating_lyrics_content.dart';
+import 'package:musync/features/desktop/providers/player_commands.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
-import 'package:musync/features/player/ui/widgets/player_controls.dart';
 import 'package:musync/features/settings/data/lyrics_appearance.dart';
 import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -177,21 +177,14 @@ class FloatingLyricsNotifier extends Notifier<bool> {
       return;
     }
     if (event.name != 'lyricsEvent') return;
-    final player = ref.read(audioPlayerServiceProvider);
-    void run(Future<void> Function() action) =>
-        unawaited(PlayerControls.run(action));
     switch (event.value) {
       // The window has only just started: what was sent so far is lost.
       case 'ready':
         if (_content?.read() case final content?) _send(content);
       case 'close':
         if (state) unawaited(toggle());
-      case 'playPause':
-        run(player.isPlaying ? player.pause : player.play);
-      case 'next':
-        run(player.next);
-      case 'previous':
-        run(player.previous);
+      case final command:
+        runPlayerCommand(ref, command);
     }
   }
 

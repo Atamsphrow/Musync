@@ -109,7 +109,7 @@ jobs:
       # La suite complète tourne avec l'APK ; ici, ce qui dépend de Windows
       # (chemins avec \, fichiers ouverts, dossiers).
       - name: Run desktop tests
-        run: flutter test test/desktop_library_test.dart test/desktop_ui_test.dart
+        run: flutter test test/desktop_library_test.dart test/desktop_ui_test.dart test/desktop_window_test.dart test/library_watcher_test.dart
 
       - name: Build Windows app
         run: flutter build windows --release
@@ -130,6 +130,16 @@ jobs:
         shell: pwsh
         run: ./tool/windows_smoke_test.ps1
 
+      # Installé pour de vrai, puis retiré : le raccourci, « Ouvrir avec » et
+      # le ménage à la fin.
+      - name: Build and try the installer
+        shell: pwsh
+        run: |
+          $version = (Select-String '^version: ([\d.]+)' pubspec.yaml).Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=$version" windows/installer/musync.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installateur non construit' }
+          ./tool/windows_installer_test.ps1 "build/windows/installer/Musync-$version-setup.exe"
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -137,6 +147,13 @@ jobs:
           name: windows-essai
           path: smoke/
           if-no-files-found: ignore
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: musync-windows-installateur
+          path: build/windows/installer/*.exe
+          if-no-files-found: error
 
       - name: Upload app
         uses: actions/upload-artifact@v4

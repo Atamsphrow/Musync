@@ -12,9 +12,12 @@ import 'package:musync/core/platform/desktop_window.dart';
 import 'package:musync/features/desktop/floating/floating_lyrics_content.dart';
 import 'package:musync/features/desktop/floating/floating_lyrics_window.dart';
 import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
+import 'package:musync/features/desktop/providers/opened_files_provider.dart';
+import 'package:musync/features/desktop/providers/tray_provider.dart';
 import 'package:musync/features/desktop/ui/karaoke_view.dart';
 import 'package:musync/features/desktop/ui/now_playing_view.dart';
 import 'package:musync/features/desktop/ui/player_bar.dart';
+import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/data/music_scanner.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/player/ui/widgets/synced_lyrics_view.dart';
@@ -26,7 +29,12 @@ const _channel = MethodChannel('musync/window');
 
 /// The Windows side: records what is asked, and speaks up on demand.
 class _Windows {
-  _Windows(this.tester, {this.media = true, this.lyrics = true}) {
+  _Windows(
+    this.tester, {
+    this.media = true,
+    this.lyrics = true,
+    this.files = const [],
+  }) {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (
       call,
     ) async {
@@ -34,6 +42,7 @@ class _Windows {
       return switch (call.method) {
         'startMedia' => media,
         'openLyrics' => lyrics,
+        'takeFiles' => files,
         _ => null,
       };
     });
@@ -48,6 +57,7 @@ class _Windows {
   final WidgetTester tester;
   final bool media;
   final bool lyrics;
+  final List<String> files;
   final calls = <MethodCall>[];
 
   List<Object?> argumentsOf(String method) => [
@@ -83,6 +93,20 @@ void main() {
     prefs: prefs,
     overrides: [
       musicScannerProvider.overrideWithValue(_Covers()),
+      fileReaderProvider.overrideWithValue(
+        (paths) async => [
+          for (final path in paths)
+            if (path.endsWith('.mp3'))
+              Song(
+                id: path.hashCode,
+                title: path,
+                artist: 'Ailleurs',
+                album: '',
+                duration: 1000,
+                filePath: path,
+              ),
+        ],
+      ),
       desktopWindowProvider.overrideWith((ref) {
         final window = DesktopWindow(isAvailable: true);
         ref.onDispose(window.dispose);
@@ -356,6 +380,125 @@ void main() {
       await settle(tester);
       expect(find.text('Karaoké plein écran'), findsOneWidget);
       expect(find.text('Paroles flottantes'), findsNothing);
+      await finish(tester);
+    });
+  });
+
+  group('près de l’horloge', () {
+    testWidgets('l’icône suit la lecture, son menu commande', (tester) async {
+      final windows = _Windows(tester);
+      final player = await pumpWindows(tester);
+      expect(windows.argumentsOf('tray').last, [
+        true,
+        'Été indien – Joe Dassin',
+        true,
+        false,
+      ]);
+      player.calls.clear();
+      await windows.say('trayAction', 'playPause');
+      await windows.say('trayAction', 'next');
+      expect(player.calls, ['pause', 'next']);
+      await windows.say('trayAction', 'lyrics');
+      expect(windows.argumentsOf('openLyrics'), hasLength(1));
+      expect((windows.argumentsOf('tray').last! as List).last, isTrue);
+      await finish(tester);
+    });
+
+    testWidgets('fermée en plein écran, la fenêtre en sort', (tester) async {
+      final windows = _Windows(tester);
+      await pumpWindows(tester);
+      await press(tester, LogicalKeyboardKey.f11);
+      await windows.say('hidden', null);
+      expect(find.byType(KaraokeView), findsNothing);
+      await finish(tester);
+    });
+
+    testWidgets('désactivée dans les Paramètres, l’icône s’en va', (
+      tester,
+    ) async {
+      final windows = _Windows(tester);
+      await pumpWindows(tester, prefs: {CloseToTrayNotifier.prefsKey: false});
+      expect([
+        for (final call in windows.argumentsOf('tray')) (call! as List).first,
+      ], everyElement(isFalse));
+      await tester.tap(find.byTooltip('Plus d’actions').last);
+      await settle(tester);
+      expect(find.text('Quitter Musync'), findsNothing);
+      await finish(tester);
+    });
+
+    testWidgets('« Quitter Musync » quitte pour de bon', (tester) async {
+      final windows = _Windows(tester);
+      await pumpWindows(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(DesktopPlayerBar),
+          matching: find.byTooltip('Plus d’actions'),
+        ),
+      );
+      await settle(tester);
+      await tester.tap(find.text('Quitter Musync'));
+      await settle(tester);
+      expect(windows.argumentsOf('quit'), hasLength(1));
+      await finish(tester);
+    });
+  });
+
+  group('fichiers ouverts depuis l’Explorateur', () {
+    testWidgets('celui du lancement joue', (tester) async {
+      _Windows(tester, files: [r'D:\ailleurs.mp3']);
+      final player = await pumpWindows(tester);
+      expect(player.calls, ['playSong ${r'D:\ailleurs.mp3'.hashCode}']);
+      await finish(tester);
+    });
+
+    testWidgets('plusieurs font une seule file, la bibliothèque reconnue', (
+      tester,
+    ) async {
+      final windows = _Windows(tester);
+      final player = await pumpWindows(tester);
+      player.calls.clear();
+      // Un Musync lancé par fichier choisi : ils arrivent l'un après l'autre.
+      for (final path in ['/music/3.mp3', '/ailleurs/x.mp3']) {
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          _channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('openFiles', [path]),
+          ),
+          (_) {},
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await settle(tester);
+      expect(player.calls, ['playSong 4']);
+      expect(player.lastQueue?.map((s) => s.filePath), [
+        '/music/3.mp3',
+        '/ailleurs/x.mp3',
+      ]);
+      expect(windows.calls, isNotEmpty);
+      await finish(tester);
+    });
+
+    testWidgets('rien de lisible : la lecture en cours continue', (
+      tester,
+    ) async {
+      final windows = _Windows(tester);
+      final player = await pumpWindows(tester);
+      player.calls.clear();
+      await windows.say('openFiles', ['/photo.jpg']);
+      expect(player.calls, isEmpty);
+      await finish(tester);
+    });
+
+    testWidgets('tenus au-dessus de la fenêtre, elle les attend', (
+      tester,
+    ) async {
+      final windows = _Windows(tester);
+      await pumpWindows(tester);
+      await windows.say('filesHover', true);
+      expect(find.text('Déposez pour écouter'), findsOneWidget);
+      await windows.say('filesHover', false);
+      expect(find.text('Déposez pour écouter'), findsNothing);
       await finish(tester);
     });
   });

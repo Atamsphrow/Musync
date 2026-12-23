@@ -1,5 +1,6 @@
 /// PC : ce que Musync demande à Windows lui-même — le plein écran, le volet
-/// multimédia et la fenêtre des paroles flottantes.
+/// multimédia, la fenêtre des paroles flottantes, l'icône près de l'horloge
+/// et les fichiers ouverts depuis l'Explorateur.
 ///
 /// The other side is windows/runner/flutter_window.cpp.
 library;
@@ -12,7 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/services/debug_log.dart';
 
 /// Something Windows tells Musync: a media button, a click in the floating
-/// lyrics, the place they were dragged to.
+/// lyrics, files dropped on the window.
 typedef DesktopWindowEvent = ({String name, Object? value});
 
 class DesktopWindow {
@@ -58,6 +59,24 @@ class DesktopWindow {
 
   Future<void> setMediaCover(Uint8List? image) =>
       _invoke<void>('mediaCover', [image]);
+
+  /// The files opened with Musync so far. The next ones come as « openFiles »
+  /// events.
+  Future<List<String>> takeFiles() async => [
+    ...?await _invoke<List<Object?>>('takeFiles'),
+  ].whereType<String>().toList();
+
+  /// The icon near the clock. While it is there, closing the window only hides
+  /// it.
+  Future<void> setTray({
+    required bool enabled,
+    required String tooltip,
+    required bool playing,
+    required bool lyricsShown,
+  }) => _invoke<void>('tray', [enabled, tooltip, playing, lyricsShown]);
+
+  /// Really leaves, icon near the clock or not.
+  Future<void> quit() => _invoke<void>('quit');
 
   /// None of this is worth stopping the music for: a refusal is recorded, and
   /// the caller goes on without.

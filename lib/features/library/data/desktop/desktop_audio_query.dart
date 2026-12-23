@@ -94,6 +94,9 @@ class DesktopAudioQuery extends OnAudioQueryPlatform {
 
   Map<String, _Entry>? _cache;
   Map<int, String> _pathById = const {};
+
+  /// Files opened from outside the library, for their covers.
+  final Map<int, String> _openedById = {};
   Future<List<SongModel>>? _scan;
 
   /// The songs found, one scan shared by whoever asks while it runs.
@@ -142,6 +145,35 @@ class DesktopAudioQuery extends OnAudioQueryPlatform {
       'Dossiers lus : ${songs.length} morceaux, $read analysés, '
           '${clock.elapsedMilliseconds} ms',
     );
+    return songs;
+  }
+
+  /// The songs behind [paths] — files or whole folders — wherever they are.
+  /// What is not audio, or gone, is left out.
+  Future<List<SongModel>> describe(List<String> paths) async {
+    final files = <File>[];
+    for (final path in paths) {
+      if (await FileSystemEntity.isDirectory(path)) {
+        final inside = <File>[];
+        await _collect(Directory(path), inside);
+        inside.sort((a, b) => a.path.compareTo(b.path));
+        files.addAll(inside);
+      } else if (extensions.contains(p.extension(path).toLowerCase())) {
+        files.add(File(path));
+      }
+    }
+    final songs = <SongModel>[];
+    for (var i = 0; i < files.length; i += _batch) {
+      final results = await Future.wait([
+        for (final file in files.skip(i).take(_batch))
+          _entryFor(file, _cache?[file.path]),
+      ]);
+      for (final (file, entry, added, _) in results.nonNulls) {
+        final id = MusicScanner.stableIdForPath(file.path);
+        _openedById[id] = file.path;
+        songs.add(_model(id, file.path, entry, added));
+      }
+    }
     return songs;
   }
 
@@ -270,8 +302,10 @@ class DesktopAudioQuery extends OnAudioQueryPlatform {
     int? size,
     int? quality,
   }) async {
-    if (!_pathById.containsKey(id)) await _scan;
-    final path = _pathById[id];
+    if (!_pathById.containsKey(id) && !_openedById.containsKey(id)) {
+      await _scan;
+    }
+    final path = _pathById[id] ?? _openedById[id];
     if (path == null) return null;
     final picture = await _readPicture(path);
     if (picture == null || picture.isEmpty) return null;

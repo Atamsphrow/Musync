@@ -129,6 +129,15 @@ class SongListNotifier extends AsyncNotifier<List<Song>> {
     });
   }
 
+  /// Scans again behind the list on screen, which stays there meanwhile — and
+  /// for good if the scan fails.
+  Future<void> refreshQuietly() async {
+    final scanned = await AsyncValue.guard(_scan);
+    if (scanned case AsyncData(value: final songs)) {
+      state = AsyncData(_sorted(songs, ref.read(librarySortProvider)));
+    }
+  }
+
   static List<Song> _sorted(List<Song> songs, LibrarySort sort) =>
       sortedSongs(songs, sort);
 }
