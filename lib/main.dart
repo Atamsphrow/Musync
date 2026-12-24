@@ -26,6 +26,7 @@ import 'core/theme/artwork_scheme_provider.dart';
 import 'features/bubble/providers/bubble_provider.dart';
 import 'features/bubble/providers/notification_bubble_button.dart';
 import 'features/bubble/ui/lyrics_bubble.dart';
+import 'features/karaoke/engine/karaoke_worker.dart';
 import 'features/player/data/audio_player_service.dart';
 import 'features/player/providers/lyrics_provider.dart';
 import 'features/settings/providers/lyrics_appearance_provider.dart';
@@ -502,3 +503,8 @@ void overlayMain() => runApp(const LyricsBubbleApp());
 // windows/runner/lyrics_window.cpp.
 @pragma('vm:entry-point')
 void lyricsWindowMain() => runApp(const FloatingLyricsApp());
+
+// And for the process that takes the voice out of a song, without a window:
+// see windows/runner/karaoke_worker.cpp.
+@pragma('vm:entry-point')
+void karaokeWorkerMain() => unawaited(runKaraokeWorker());

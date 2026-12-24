@@ -13,15 +13,20 @@ $command = 'HKCU:/Software/Classes/Musync.Audio/shell/open/command'
 $openWith = 'HKCU:/Software/Classes/.mp3/OpenWithProgids'
 
 Invoke-Quietly (Resolve-Path $Setup)
-foreach ($path in "$folder/musync.exe", "$folder/data/flutter_assets", $shortcut, $command) {
+foreach ($path in "$folder/musync.exe", "$folder/onnxruntime.dll", "$folder/msvcp140_1.dll", "$folder/data/flutter_assets", $shortcut, $command) {
   if (-not (Test-Path $path)) { throw "Absent après l'installation : $path" }
 }
 Write-Host (Get-ItemProperty $command).'(default)'
 if ((Get-Item $openWith).Property -notcontains 'Musync.Audio') { throw '« Ouvrir avec » absent' }
 
+# Ce que le karaoké télécharge et prépare.
+$karaoke = "$env:LOCALAPPDATA/com.atamsphrow/Musync/karaoke"
+[void](New-Item -ItemType Directory -Force "$karaoke/modeles")
+'essai' | Set-Content "$karaoke/modeles/essai.onnx"
+
 Invoke-Quietly "$folder/unins000.exe"
 Start-Sleep 3
-foreach ($path in "$folder/musync.exe", $shortcut, $command) {
+foreach ($path in "$folder/musync.exe", $shortcut, $command, $karaoke) {
   if (Test-Path $path) { throw "Resté après la désinstallation : $path" }
 }
 Write-Host 'Installation et désinstallation : OK'

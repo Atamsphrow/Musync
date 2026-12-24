@@ -91,6 +91,30 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
+# ONNX Runtime (Microsoft, MIT licence), which takes the voice out of a song:
+# see lib/features/karaoke/engine/onnx_runtime.dart. Taken from the smallest
+# package with Microsoft's own build of it: the one for C++ weighs 184 MB.
+set(ONNXRUNTIME_DIR "${CMAKE_BINARY_DIR}/onnxruntime")
+set(ONNXRUNTIME_LIBRARY "${ONNXRUNTIME_DIR}/onnxruntime/capi/onnxruntime.dll")
+if(NOT EXISTS "${ONNXRUNTIME_LIBRARY}")
+  message(STATUS "Downloading ONNX Runtime (17 MB)")
+  file(DOWNLOAD
+    "https://files.pythonhosted.org/packages/6f/ee/a776ccc71ba54de3739c20c7c815d9695c55db1d08e2b3c621452676c23f/onnxruntime-1.32.0-cp313-cp313-win_amd64.whl"
+    "${ONNXRUNTIME_DIR}/package.zip"
+    EXPECTED_HASH SHA256=c7f9aa98036ba2a47aa041a4a8c6d0a1f7bfe1bde44c131dcd15ce334f2f148d)
+  file(ARCHIVE_EXTRACT INPUT "${ONNXRUNTIME_DIR}/package.zip"
+    DESTINATION "${ONNXRUNTIME_DIR}"
+    PATTERNS "onnxruntime/capi/onnxruntime.dll" "onnxruntime/LICENSE"
+      "onnxruntime/ThirdPartyNotices.txt")
+endif()
+install(FILES "${ONNXRUNTIME_LIBRARY}"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+install(FILES "${ONNXRUNTIME_DIR}/onnxruntime/LICENSE"
+  "${ONNXRUNTIME_DIR}/onnxruntime/ThirdPartyNotices.txt"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/licenses/onnxruntime"
+  COMPONENT Runtime)
+
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

@@ -2,7 +2,8 @@
 /// fichiers gardés, les modèles à télécharger, le moment de la bascule.
 ///
 /// Le processus n'est essayé pour de vrai que si les bibliothèques sont
-/// données par MUSYNC_ORT et MUSYNC_LIBMPV.
+/// données par MUSYNC_ORT et MUSYNC_LIBMPV. MUSYNC_EXE désigne alors le
+/// musync.exe qui fera les calculs, à la place de Dart.
 library;
 
 import 'dart:async';
@@ -41,6 +42,8 @@ Song _song(String path, {int duration = 200000}) => Song(
 /// A worker over the plain Dart of the Flutter SDK, as Musync would start
 /// itself.
 Future<Process> _startWorker() {
+  final app = Platform.environment['MUSYNC_EXE'];
+  if (app != null) return Process.start(app, const ['--karaoke-worker']);
   final flutter = Platform.environment['FLUTTER_ROOT']!;
   return Process.start(
     p.join(flutter, 'bin', 'cache', 'dart-sdk', 'bin', 'dart'),

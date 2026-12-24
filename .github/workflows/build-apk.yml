@@ -114,13 +114,17 @@ jobs:
       - name: Build Windows app
         run: flutter build windows --release
 
-      # La lecture avec le vrai moteur, qui n'existe qu'une fois l'app
-      # construite. Sans son : la machine de GitHub n'a pas de sortie audio.
-      - name: Test the audio engine
+      # La lecture et le karaoké avec les vrais moteurs, qui n'existent qu'une
+      # fois l'app construite. Sans son : la machine de GitHub n'a pas de
+      # sortie audio. Le vrai musync.exe fait les calculs du karaoké.
+      - name: Test the audio engines
         shell: pwsh
         run: |
-          $env:MUSYNC_LIBMPV = Resolve-Path build/windows/x64/runner/Release/libmpv-2.dll
-          flutter test test/desktop_audio_engine_test.dart
+          $release = Resolve-Path build/windows/x64/runner/Release
+          $env:MUSYNC_LIBMPV = "$release\libmpv-2.dll"
+          $env:MUSYNC_ORT = "$release\onnxruntime.dll"
+          $env:MUSYNC_EXE = "$release\musync.exe"
+          flutter test --concurrency=1 test/desktop_audio_engine_test.dart test/karaoke_engine_test.dart test/karaoke_work_test.dart test/karaoke_provider_test.dart
 
       # Sans ces fichiers, un PC neuf refuse de lancer l'app (« VCRUNTIME140_1
       # .dll introuvable »).
@@ -128,7 +132,7 @@ jobs:
         shell: pwsh
         run: |
           $release = 'build/windows/x64/runner/Release'
-          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+          foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
             Copy-Item "$env:SystemRoot/System32/$dll" $release -ErrorAction Stop
           }
 

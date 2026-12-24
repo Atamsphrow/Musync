@@ -5,7 +5,8 @@
 ;
 ; Pour l'utilisateur seul, sans droits d'administrateur. La bibliothèque, les
 ; favoris et les réglages vivent ailleurs (%APPDATA%\com.atamsphrow) : ni une
-; mise à jour ni une désinstallation n'y touchent.
+; mise à jour ni une désinstallation n'y touchent. Ce que le karaoké a
+; téléchargé et préparé, qui peut peser 3 Go, part avec Musync.
 
 #ifndef AppVersion
   #error Donnez la version : iscc /DAppVersion=x.y.z musync.iss
@@ -51,6 +52,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 [InstallDelete]
 ; Les ressources d'une version précédente ne doivent pas s'accumuler.
 Type: filesandordirs; Name: "{app}\data"
+
+[UninstallDelete]
+; Voir karaokeFolderProvider.
+Type: filesandordirs; Name: "{localappdata}\com.atamsphrow\Musync\karaoke"
 
 [Files]
 Source: "{#Release}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

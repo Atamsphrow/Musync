@@ -38,6 +38,9 @@ class _Api {
   late final createEnv = _at<_Handle Function(Int32, Pointer<Utf8>, _Out)>(
     3,
   ).asFunction<_Handle Function(int, Pointer<Utf8>, _Out)>();
+  late final disableTelemetry = _at<_Handle Function(_Handle)>(
+    6,
+  ).asFunction<_Handle Function(_Handle)>();
   late final createSession =
       _at<_Handle Function(_Handle, _Handle, _Handle, _Out)>(
         7,
@@ -70,9 +73,6 @@ class _Api {
   late final createSessionOptions = _at<_Handle Function(_Out)>(
     10,
   ).asFunction<_Handle Function(_Out)>();
-  late final disableMemoryPattern = _at<_Handle Function(_Handle)>(
-    17,
-  ).asFunction<_Handle Function(_Handle)>();
   late final disableMemoryArena = _at<_Handle Function(_Handle)>(
     19,
   ).asFunction<_Handle Function(_Handle)>();
@@ -172,6 +172,8 @@ class OnnxRuntime {
           env,
         ),
       );
+      // On by default in Microsoft's builds for Windows.
+      _check(api, api.disableTelemetry(env.value));
       final memory = arena<_Handle>();
       _check(api, api.cpuMemory(_arenaAllocator, _defaultMemory, memory));
       return OnnxRuntime._(api, env.value, memory.value, version);
@@ -200,8 +202,8 @@ class OnnxRuntime {
   }
 
   /// Opens the model at [path]. [threads] 0 leaves it to the engine: one per
-  /// physical core. With [leanMemory] it gives back what it no longer needs
-  /// at once, instead of keeping it for the next run.
+  /// physical core. With [leanMemory] it gives its memory back after a run,
+  /// instead of keeping it for the next one.
   OnnxSession openModel(
     String path, {
     int threads = 0,
@@ -212,10 +214,7 @@ class OnnxRuntime {
     _check(_api, _api.createSessionOptions(options));
     try {
       if (threads > 0) _check(_api, _api.setThreads(options.value, threads));
-      if (leanMemory) {
-        _check(_api, _api.disableMemoryArena(options.value));
-        _check(_api, _api.disableMemoryPattern(options.value));
-      }
+      if (leanMemory) _check(_api, _api.disableMemoryArena(options.value));
       for (final MapEntry(:key, :value) in config.entries) {
         _check(
           _api,

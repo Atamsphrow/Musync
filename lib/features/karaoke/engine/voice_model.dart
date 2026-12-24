@@ -23,8 +23,8 @@ abstract interface class VoiceModel {
 /// answers both ways; the two answers are added up.
 class DemucsVoiceModel implements VoiceModel {
   DemucsVoiceModel(OnnxRuntime runtime, String path)
-    // A tenth slower than keeping its memory from one segment to the next,
-    // but half a gigabyte less.
+    // Hardly slower than keeping its memory from one segment to the next,
+    // for 700 MB less.
     : _session = runtime.openModel(path, leanMemory: true),
       _sound = runtime.floats(const [1, 2, DemucsSpectrogram.segment]),
       _spectrum = runtime.floats(const [

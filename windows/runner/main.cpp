@@ -5,13 +5,18 @@
 #include <ole2.h>
 
 #include "flutter_window.h"
+#include "karaoke_worker.h"
 #include "single_instance.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
-  // The files to play: opened from Explorer with Musync.
   std::vector<std::string> command_line_arguments = GetCommandLineArguments();
+  if (IsKaraokeWorker(command_line_arguments)) {
+    return RunKaraokeWorker();
+  }
+
+  // Otherwise the files to play: opened from Explorer with Musync.
   constexpr wchar_t kTitle[] = L"Musync";
   if (!BecomeOnlyInstance(command_line_arguments, kTitle)) {
     return EXIT_SUCCESS;
