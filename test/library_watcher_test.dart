@@ -18,7 +18,7 @@ void main() {
   LibraryWatcher? watcher;
 
   const calm = Duration(milliseconds: 30);
-  Future<void> settle() => Future<void>.delayed(calm * 5);
+  Future<void> settle() => Future<void>.delayed(calm * 10);
 
   setUp(() async {
     folder = await Directory.systemTemp.createTemp('musync_veille_');
@@ -52,8 +52,10 @@ void main() {
     'un album copié : une seule relecture, une fois le calme revenu',
     () async {
       start();
-      for (var i = 0; i < 12; i++) {
-        disk.add(FileSystemCreateEvent(await write('$i.mp3'), false));
+      // Written first: a slow disk must not pass for a calm one.
+      final album = [for (var i = 0; i < 12; i++) await write('$i.mp3')];
+      for (final path in album) {
+        disk.add(FileSystemCreateEvent(path, false));
       }
       expect(changes, 0);
       await settle();
