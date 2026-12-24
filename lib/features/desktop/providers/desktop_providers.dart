@@ -98,7 +98,10 @@ class DesktopVolumeNotifier extends Notifier<double> {
   Future<void> _apply(double volume) async {
     state = volume.clamp(0.0, 1.0);
     try {
-      await ref.read(audioPlayerServiceProvider).setUserVolume(state);
+      // The ear is not linear: half-way along the slider has to sound like
+      // half as loud, which is an eighth of the gain.
+      final gain = state * state * state;
+      await ref.read(audioPlayerServiceProvider).setUserVolume(gain);
     } on Exception catch (error) {
       DebugLog.instance.warning('Audio', 'Volume non réglé', error: error);
     }

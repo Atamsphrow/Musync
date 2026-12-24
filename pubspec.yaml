@@ -86,13 +86,20 @@ dependencies:
   # no storage permission needed).
   file_picker: ^13.1.0
   workmanager: ^0.10.10
-  just_audio_media_kit: ^2.1.0
+  # Vendored copy of just_audio_media_kit 2.1.0 (the PC's audio), see
+  # packages/just_audio_media_kit: a track really leaves pause, a .lrc beside
+  # it or a missing next track no longer stops it, shuffle and queue edits
+  # reach mpv, and what cannot be played is reported.
+  just_audio_media_kit:
+    path: packages/just_audio_media_kit
   media_kit_libs_windows_audio: ^1.0.9
   on_audio_query_platform_interface: ^1.7.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
 
+  # test/desktop_audio_engine_test.dart plays with it, without a sound card.
+  media_kit: ^1.2.6
   flutter_lints: ^6.0.0
 
 flutter:

@@ -3,9 +3,11 @@ import 'dart:io' show File;
 
 import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:just_audio_media_kit/mediakit_player.dart' show MediaKitPlayer;
 import 'package:musync/core/services/audio_backend_check.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -30,14 +32,22 @@ class PlaybackFailure {
   /// Whether a next track exists, so the message can offer to skip to it.
   final bool canSkip;
 
+  /// PC: nothing is wrong with the track, the computer has no sound output.
+  final bool noOutput;
+
   const PlaybackFailure({
     required this.song,
     required this.missingFile,
     required this.canSkip,
+    this.noOutput = false,
   });
 
   /// What the user is told.
   String get message {
+    if (noOutput) {
+      return 'Aucune sortie audio : branchez ou activez un casque ou des '
+          'haut-parleurs, puis relancez la lecture.';
+    }
     final target = song;
     final name = target == null ? 'ce morceau' : '« ${target.title} »';
     return missingFile
@@ -73,8 +83,9 @@ class AudioPlayerService {
   /// count, total length) follow it without each mutation having to tell
   /// them. Always an unmodifiable list, replaced — never mutated in place —
   /// so a change is a new value.
-  final ValueNotifier<List<Song>> _queueNotifier =
-      ValueNotifier<List<Song>>(const []);
+  final ValueNotifier<List<Song>> _queueNotifier = ValueNotifier<List<Song>>(
+    const [],
+  );
   List<Song> get _queue => _queueNotifier.value;
   set _queue(List<Song> value) => _queueNotifier.value = value;
 
@@ -243,12 +254,12 @@ class AudioPlayerService {
       );
     });
     // A seek or a skip — from the app or the notification — restarts it.
-    _idleTouchSubscription = _player.positionDiscontinuityStream.listen(
-      (discontinuity) {
-        _idleStop.touch();
-        _onTrackFadeDiscontinuity(discontinuity);
-      },
-    );
+    _idleTouchSubscription = _player.positionDiscontinuityStream.listen((
+      discontinuity,
+    ) {
+      _idleStop.touch();
+      _onTrackFadeDiscontinuity(discontinuity);
+    });
   }
 
   /// The pause has lasted [notificationIdleTimeout]: stop the player, which
@@ -263,7 +274,7 @@ class AudioPlayerService {
       DebugLog.instance.info(
         'Player',
         'pause depuis ${notificationIdleTimeout.inMinutes} min : '
-        'arrêt, la notification disparaît',
+            'arrêt, la notification disparaît',
       );
       await _player.stop();
     } catch (error, stack) {
@@ -353,7 +364,7 @@ class AudioPlayerService {
   Stream<PlaybackFailure> get playbackFailures => _failureController.stream;
 
   void _onPlaybackError(Object error, StackTrace stack) {
-    final song = _currentSong;
+    final song = _failedOnDesktop(error) ?? _currentSong;
     DebugLog.instance.error(
       'Player',
       'Erreur de lecture${song == null ? '' : ' : ${song.filePath}'}',
@@ -361,7 +372,38 @@ class AudioPlayerService {
       stackTrace: stack,
     );
     if (_failureController.isClosed) return;
-    _failureController.add(PlaybackFailure.of(song, canSkip: _player.hasNext));
+    if (_isNoOutput(error)) {
+      _failureController.add(
+        PlaybackFailure(
+          song: song,
+          missingFile: false,
+          canSkip: false,
+          noOutput: true,
+        ),
+      );
+      // Not playing: the button must offer to start again. Once this event is
+      // over: just_audio cannot send another from inside it.
+      unawaited(Future(_player.pause));
+      return;
+    }
+    // On a PC the engine is already on the next track: skipping would drop it.
+    _failureController.add(
+      PlaybackFailure.of(song, canSkip: !isDesktop && _player.hasNext),
+    );
+  }
+
+  static bool _isNoOutput(Object error) =>
+      isDesktop &&
+      error is PlatformException &&
+      error.code == '${MediaKitPlayer.kNoOutputCode}';
+
+  /// PC: the track that could not be played, named by the error itself — the
+  /// engine reports it once it has moved on, when the current one is fine.
+  Song? _failedOnDesktop(Object error) {
+    if (!isDesktop || error is! PlatformException) return null;
+    final index = error.details is Map ? (error.details as Map)['index'] : null;
+    if (index is! int || index < 0 || index >= _queue.length) return null;
+    return _queue[index];
   }
 
   /// Whether the queue has a track after the current one.
@@ -514,6 +556,7 @@ class AudioPlayerService {
   final ArtworkBytesCache _artworkBytes = ArtworkBytesCache();
   bool get isShuffleEnabled => _player.shuffleModeEnabled;
   LoopMode get loopMode => _player.loopMode;
+
   /// Whether audio is actually advancing.
   ///
   /// Not `_player.playing` alone: just_audio leaves `playing` true once the
@@ -710,8 +753,10 @@ class AudioPlayerService {
   /// While a queue loads ([pending] set), only its own start index does —
   /// any other is the previous queue's, reported late.
   @visibleForTesting
-  static bool acceptIndexDuringLoad({required int? pending, required int? index}) =>
-      pending == null || index == pending;
+  static bool acceptIndexDuringLoad({
+    required int? pending,
+    required int? index,
+  }) => pending == null || index == pending;
 
   /// A new shuffled order for the installed queue, beginning at [child].
   ///
@@ -1186,7 +1231,8 @@ class AudioPlayerService {
       position: position,
       duration: _player.duration,
       fade: _trackFade,
-      fadeOut: loop != LoopMode.one && (_player.hasNext || loop == LoopMode.all),
+      fadeOut:
+          loop != LoopMode.one && (_player.hasNext || loop == LoopMode.all),
       fadeIn: _fadingIn,
     );
     _setTrackFadeGain(gain);
@@ -1199,9 +1245,7 @@ class AudioPlayerService {
       return;
     }
     _trackFadeGain = gain;
-    unawaited(
-      _player.setVolume(gain * _userVolume).catchError((Object _) {}),
-    );
+    unawaited(_player.setVolume(gain * _userVolume).catchError((Object _) {}));
   }
 
   /// Pure fade-in decision at a track change, exposed for tests: only when
@@ -1214,8 +1258,7 @@ class AudioPlayerService {
     required double gainBefore,
     required bool loopOne,
     required bool otherFadeRunning,
-  }) =>
-      autoAdvance && gainBefore < 0.5 && !loopOne && !otherFadeRunning;
+  }) => autoAdvance && gainBefore < 0.5 && !loopOne && !otherFadeRunning;
 
   void _onTrackFadeDiscontinuity(PositionDiscontinuity discontinuity) {
     if (_trackFade == Duration.zero) return;
@@ -1408,7 +1451,9 @@ class AudioPlayerService {
     required DateTime? lastServiceSeekAt,
     required DateTime now,
   }) {
-    if (!playing || previousIndex == null || currentIndex == null ||
+    if (!playing ||
+        previousIndex == null ||
+        currentIndex == null ||
         previousIndex == currentIndex) {
       return false;
     }
@@ -1485,7 +1530,8 @@ class AudioPlayerService {
     // only if it was playing — a paused one stays where it stopped, however
     // long the pause.
     final expected = prevWasPlaying
-        ? prev.updatePosition + (now.difference(prev.updateTime) * _player.speed)
+        ? prev.updatePosition +
+              (now.difference(prev.updateTime) * _player.speed)
         : prev.updatePosition;
     if (shouldCorrectStaleSeekAnchor(
       prevIndex: prev.currentIndex,
@@ -1499,7 +1545,7 @@ class AudioPlayerService {
       DebugLog.instance.warning(
         'Player',
         'Ancre de position périmée (${event.updatePosition.inMilliseconds}ms, '
-        'ancien seek) au lieu de ${expected.inMilliseconds}ms : recalage',
+            'ancien seek) au lieu de ${expected.inMilliseconds}ms : recalage',
       );
       _deferCorrectiveSeek(
         expected,

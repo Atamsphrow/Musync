@@ -16,6 +16,9 @@ with wave.open(sys.argv[1], 'wb') as out:
 '@ | Set-Content smoke_wave.py
 python smoke_wave.py "$music/été 100% #1.wav"
 if ($LASTEXITCODE -ne 0) { throw "Morceau d’essai non créé" }
+# Des paroles à côté : le moteur audio les prenait pour des sous-titres.
+"[00:00.50]Première ligne`n[00:20.00]Deuxième ligne" |
+  Set-Content "$music/été 100% #1.lrc" -Encoding utf8
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -65,6 +68,17 @@ Start-Sleep 1
 [System.Windows.Forms.SendKeys]::SendWait('^+l')
 Start-Sleep 6
 Save-Screen 5-paroles-flottantes
+$prefs = "$env:APPDATA/com.atamsphrow/Musync/shared_preferences.json"
+function Test-FloatingLyrics { (Get-Content $prefs -Raw) -match 'desktop_floating_lyrics":true' }
+$shortcut = Test-FloatingLyrics
+Write-Host "Ctrl+Maj+L ouvre les paroles flottantes : $shortcut"
+if (-not $shortcut) {
+  # Le bouton du panneau des paroles.
+  [Mouse]::Click($frame.Right - 112, $frame.Top + 62)
+  Start-Sleep 6
+  Save-Screen 5-paroles-flottantes-bouton
+  Write-Host "Le bouton les ouvre : $(Test-FloatingLyrics)"
+}
 
 # La croix réduit Musync près de l'horloge ; ouvrir un morceau le ramène, sans
 # en lancer un second.
@@ -91,5 +105,6 @@ if ($library -notmatch 'été 100% #1\.wav') { throw 'Morceau non trouvé par le
 if (Test-Path "$smoke/debug_log.json") {
   $log = Get-Content "$smoke/debug_log.json" -Raw -Encoding utf8
   Write-Host $log
+  if ($log -match 'Erreur non capturée') { throw 'Erreur interne au journal' }
   if ($log -match "moteur audio n’a pas démarré") { throw 'Moteur audio en panne' }
 }

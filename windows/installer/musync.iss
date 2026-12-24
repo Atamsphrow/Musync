@@ -80,7 +80,7 @@ Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueNa
 #dim Extensions[9] {".mp3", ".m4a", ".flac", ".ogg", ".oga", ".opus", ".wav", ".aac", ".wma"}
 #define I 0
 #sub Extension
-Root: HKA; Subkey: "{#Classes}\{#Extensions[I]}\OpenWithProgids"; ValueType: none; ValueName: "Musync.Audio"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "{#Classes}\{#Extensions[I]}\OpenWithProgids"; ValueType: string; ValueName: "Musync.Audio"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "{#Classes}\Applications\musync.exe\SupportedTypes"; ValueType: string; ValueName: "{#Extensions[I]}"; ValueData: ""
 Root: HKA; Subkey: "{#Capabilities}\FileAssociations"; ValueType: string; ValueName: "{#Extensions[I]}"; ValueData: "Musync.Audio"
 #endsub

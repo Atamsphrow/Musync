@@ -114,6 +114,14 @@ jobs:
       - name: Build Windows app
         run: flutter build windows --release
 
+      # La lecture avec le vrai moteur, qui n'existe qu'une fois l'app
+      # construite. Sans son : la machine de GitHub n'a pas de sortie audio.
+      - name: Test the audio engine
+        shell: pwsh
+        run: |
+          $env:MUSYNC_LIBMPV = Resolve-Path build/windows/x64/runner/Release/libmpv-2.dll
+          flutter test test/desktop_audio_engine_test.dart
+
       # Sans ces fichiers, un PC neuf refuse de lancer l'app (« VCRUNTIME140_1
       # .dll introuvable »).
       - name: Add the Visual C++ runtime
