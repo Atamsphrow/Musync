@@ -31,6 +31,13 @@ public static class Mouse {
     mouse_event(2, 0, 0, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(60);
     mouse_event(4, 0, 0, 0, System.UIntPtr.Zero);
   }
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint f, System.UIntPtr e);
+  // Comme un vrai clavier, code matériel compris : SendKeys ne le donne pas.
+  public static void CtrlShiftL() {
+    byte[] keys = { 0x11, 0x10, 0x4C }, scans = { 0x1D, 0x2A, 0x26 };
+    for (int i = 0; i < 3; i++) { keybd_event(keys[i], scans[i], 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(60); }
+    for (int i = 2; i >= 0; i--) { keybd_event(keys[i], scans[i], 2, System.UIntPtr.Zero); System.Threading.Thread.Sleep(60); }
+  }
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr window, out Rect rect);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
@@ -52,9 +59,11 @@ $app.Refresh()
 $window = $app.MainWindowHandle
 if ($window -eq 0) { throw 'Fenêtre jamais affichée' }
 Save-Screen 1-bibliotheque
-# Première ligne de la liste, à droite du menu.
 $frame = New-Object Mouse+Rect
 [void][Mouse]::GetWindowRect($window, [ref]$frame)
+# « Synchronisées » dans le menu, puis la première ligne de la liste.
+[Mouse]::Click($frame.Left + 42, $frame.Top + 93)
+Start-Sleep 2
 [Mouse]::Click($frame.Left + 390, $frame.Top + 187)
 Start-Sleep 5
 Save-Screen 2-lecture
@@ -65,19 +74,21 @@ Start-Sleep 5
 Save-Screen 4-karaoke
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
 Start-Sleep 1
-[System.Windows.Forms.SendKeys]::SendWait('^+l')
+[Mouse]::CtrlShiftL()
 Start-Sleep 6
 Save-Screen 5-paroles-flottantes
 $prefs = "$env:APPDATA/com.atamsphrow/Musync/shared_preferences.json"
-function Test-FloatingLyrics { (Get-Content $prefs -Raw) -match 'desktop_floating_lyrics":true' }
+function Test-FloatingLyrics {
+  (Test-Path $prefs) -and (Get-Content $prefs -Raw) -match 'desktop_floating_lyrics":true'
+}
 $shortcut = Test-FloatingLyrics
 Write-Host "Ctrl+Maj+L ouvre les paroles flottantes : $shortcut"
 if (-not $shortcut) {
   # Le bouton du panneau des paroles.
-  [Mouse]::Click($frame.Right - 112, $frame.Top + 62)
+  [Mouse]::Click($frame.Right - 118, $frame.Top + 62)
   Start-Sleep 6
   Save-Screen 5-paroles-flottantes-bouton
-  Write-Host "Le bouton les ouvre : $(Test-FloatingLyrics)"
+  if (-not (Test-FloatingLyrics)) { throw 'Paroles flottantes jamais ouvertes' }
 }
 
 # La croix réduit Musync près de l'horloge ; ouvrir un morceau le ramène, sans
@@ -101,6 +112,7 @@ if ($app.HasExited) { throw "Musync s'est fermé tout seul (code $($app.ExitCode
 Stop-Process -Id $app.Id
 
 $library = Get-Content "$smoke/desktop_library.json" -Raw -Encoding utf8
+if (-not (Test-Path "$smoke/playback_state.json")) { throw "Le morceau n’a pas été lancé" }
 if ($library -notmatch 'été 100% #1\.wav') { throw 'Morceau non trouvé par le scan' }
 if (Test-Path "$smoke/debug_log.json") {
   $log = Get-Content "$smoke/debug_log.json" -Raw -Encoding utf8
