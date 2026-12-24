@@ -161,9 +161,8 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   /// mpv is about to open a file, and waits for this: from its first note,
   /// its sound comes from the right place.
   Future<void> _nameSound() async {
-    final path =
-        await _native.getProperty('path', waitForInitialization: false);
-    final sound = _sound = JustAudioMediaKit.soundOf?.call(_plainPath(path));
+    final sound =
+        _sound = JustAudioMediaKit.soundOf?.call(_plainPath(_get('path')));
     _command(['change-list', 'audio-files', 'clr', '']);
     if (sound != null) {
       _command(['change-list', 'audio-files', 'append', mpvPath(sound)]);
@@ -176,9 +175,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   /// The file being listened to when it is not the song itself, else ''.
   @visibleForTesting
-  Future<String> soundFile() => _native.getProperty(
-      'current-tracks/audio/external-filename',
-      waitForInitialization: false);
+  String get soundFile => _get('current-tracks/audio/external-filename');
 
   /// See [JustAudioMediaKit.soundChanged].
   void soundChanged() {
@@ -188,11 +185,22 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     if (sound == _sound) return;
     _sound = sound;
     unawaited(_setCache());
-    _command(sound == null
-        // The file's own sound comes first.
-        ? ['set', 'aid', '1']
-        : ['audio-add', mpvPath(sound), 'cached']);
+    if (sound != null) {
+      _command(['audio-add', mpvPath(sound), 'select']);
+      _command(_seekInPlace);
+      return;
+    }
+    final borrowed = _get('current-tracks/audio/id');
+    // The file's own sound comes first.
+    _command(['set', 'aid', '1']);
+    _command(_seekInPlace);
+    // Closed as soon as it is of no use.
+    _command(['audio-remove', borrowed]);
   }
+
+  /// Without it, mpv takes a sound up again where it left it: seconds of
+  /// silence, or a step back.
+  static const _seekInPlace = ['seek', '0', 'relative+exact'];
 
   /// mpv is on another entry of its playlist.
   void _onSlot(int slot) {
@@ -602,6 +610,19 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       if (code < 0) _logger.warning('${command.first}: error $code');
     });
   }
+
+  /// The value of [property] right now, '' when it has none.
+  String _get(String property) => using((arena) {
+        final name = property.toNativeUtf8(allocator: arena);
+        final value =
+            _native.mpv.mpv_get_property_string(_native.ctx, name.cast());
+        if (value == nullptr) return '';
+        try {
+          return value.cast<Utf8>().toDartString();
+        } finally {
+          _native.mpv.mpv_free(value.cast());
+        }
+      });
 
   /// Adds files at the end of mpv's playlist, in one go however many.
   void _append(List<Media> medias) {

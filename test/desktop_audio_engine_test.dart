@@ -144,7 +144,7 @@ void main() {
       JustAudioMediaKit.ensureInitialized(libmpv: _library);
       folder = Directory.systemTemp.createTempSync('musync été ');
       // été 0 lasts 1.0 s, été 1 1.1 s, and so on.
-      for (var i = 0; i < 6; i++) {
+      for (final i in [0, 1, 2, 3, 4, 5, 20, 21]) {
         File(
           '${folder.path}/été $i.wav',
         ).writeAsBytesSync(_wav(1000 + i * 100));
@@ -281,11 +281,8 @@ void main() {
     group('le son d’un autre fichier', () {
       Future<void> hears(String name) async {
         final bridge = JustAudioPlatform.instance as JustAudioMediaKit;
-        var heard = '';
         await until(() {
-          unawaited(
-            bridge.players.single.soundFile().then((file) => heard = file),
-          );
+          final heard = bridge.players.single.soundFile;
           return name.isEmpty ? heard.isEmpty : heard.endsWith(name);
         }, 'le son « $name »');
       }
@@ -318,21 +315,27 @@ void main() {
       test('mis puis enlevé en pleine lecture, sans reprise', () async {
         unawaited(player.play());
         await player.setAudioSource(
-          ConcatenatingAudioSource(children: songs([4])),
+          ConcatenatingAudioSource(children: songs([20])),
         );
-        await plays(0, 4);
+        await plays(0, 20);
         await hears('');
-        final before = position();
-        JustAudioMediaKit.soundOf = (_) =>
-            '${folder.path}${Platform.pathSeparator}été 5.wav';
-        JustAudioMediaKit.soundChanged();
-        await hears('été 5.wav');
-        expect(position(), greaterThanOrEqualTo(before));
-        expect(player.duration, lengthOf(4));
-        JustAudioMediaKit.soundOf = null;
-        JustAudioMediaKit.soundChanged();
-        await hears('');
-        expect(position(), greaterThanOrEqualTo(before));
+        // Taking a sound up again used to go back to where it had been left.
+        for (var turn = 0; turn < 3; turn++) {
+          for (final name in ['été 21.wav', '']) {
+            final (before, watch) = (position(), Stopwatch()..start());
+            JustAudioMediaKit.soundOf = name.isEmpty
+                ? null
+                : (_) => '${folder.path}${Platform.pathSeparator}$name';
+            JustAudioMediaKit.soundChanged();
+            await hears(name);
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+            expect(
+              position(),
+              closeTo(before + watch.elapsedMilliseconds, 120),
+            );
+          }
+        }
+        expect(player.duration, lengthOf(20));
         await until(
           () => player.processingState == ProcessingState.completed,
           'la fin du morceau',

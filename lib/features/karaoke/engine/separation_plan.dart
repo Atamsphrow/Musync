@@ -32,14 +32,24 @@ class SeparationPlan {
 
   int endOf(int index) => math.min(startOf(index) + segment, length);
 
-  bool isDone(int index) => _done.contains(index);
-
   void markDone(int index) => _done.add(index);
 
   bool get isFinished => _done.length == count;
 
   /// From 0 to 1.
   double get progress => _done.length / count;
+
+  SeparationPlan copy() =>
+      SeparationPlan(length: length, segment: segment).._done.addAll(_done);
+
+  /// How many segments are left to do to listen from [sample] to the end.
+  int leftFrom(int sample) {
+    var left = 0;
+    for (var index = _segmentAt(sample); index < count; index++) {
+      if (!_done.contains(index)) left++;
+    }
+    return left;
+  }
 
   int _segmentAt(int sample) => (sample ~/ _stride).clamp(0, count - 1);
 
