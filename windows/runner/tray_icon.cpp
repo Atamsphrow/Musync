@@ -30,7 +30,10 @@ void TrayIcon::Add() { ::Shell_NotifyIconW(NIM_ADD, &data_); }
 void TrayIcon::SetTooltip(const std::wstring& tooltip) {
   // Cut to what the icon can hold.
   ::StringCchCopyW(data_.szTip, ARRAYSIZE(data_.szTip), tooltip.c_str());
-  ::Shell_NotifyIconW(NIM_MODIFY, &data_);
+  // Explorer may have been too busy to take the icon when it was offered.
+  if (!::Shell_NotifyIconW(NIM_MODIFY, &data_)) {
+    Add();
+  }
 }
 
 void TrayIcon::Notify(const std::wstring& title, const std::wstring& text) {

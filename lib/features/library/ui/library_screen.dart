@@ -683,8 +683,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
     if (outcome == PermissionOutcome.granted) {
       // The provider may have already built and failed against a denied
-      // permission; rescanning now is what fills the list.
-      ref.invalidate(songListProvider);
+      // permission; rescanning now is what fills the list. A PC asks for no
+      // permission: unless it failed, its scan is under way, and a second one
+      // would read every folder twice.
+      if (!isDesktop || ref.read(songListProvider).hasError) {
+        ref.invalidate(songListProvider);
+      }
       // The startup restore ran against an unreadable library and gave up;
       // now that the permission is granted, try again.
       _restoreAttempted = false;
@@ -1366,10 +1370,11 @@ class _TabSongListState extends ConsumerState<_TabSongList>
               },
               // Keeps the last song reachable above the mini player — and,
               // on the tabs that carry it, above the floating batch button.
+              // Nothing on an empty PC list, or it would scroll for that alone.
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: isDesktop
-                      ? 16
+                      ? ((songsAsync.valueOrNull?.isEmpty ?? true) ? 0 : 16)
                       : status != LyricsStatus.synced
                       ? 88
                       : hasCurrentSong

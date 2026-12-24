@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/services/media_store.dart';
+import 'package:musync/core/utils/swap_file.dart';
 import 'package:musync/core/utils/text_search.dart';
 import 'package:musync/features/ai_assistant/data/ai_tool.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -453,7 +454,7 @@ class DeleteDuplicatesTool extends AiTool {
           if (index >= 0) await service.removeFromQueue(index);
           final file = File(song.filePath);
           final existed = await file.exists();
-          if (existed) await file.delete();
+          if (existed) await patiently(file.delete);
           removed = existed;
         } catch (_) {
           failed++;

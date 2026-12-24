@@ -19,6 +19,7 @@ import 'package:musync/core/id3/tag_metadata.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/services/media_store.dart';
 import 'package:musync/core/services/permission_service.dart';
+import 'package:musync/core/utils/swap_file.dart';
 import 'package:musync/features/ai_assistant/data/ai_tool.dart';
 import 'package:musync/features/ai_assistant/data/tools/library_path_guard.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -384,7 +385,7 @@ class DeleteFileTool extends AiTool {
       if (index >= 0) await service.removeFromQueue(index);
 
       final file = File(target.filePath);
-      if (await file.exists()) await file.delete();
+      if (await file.exists()) await patiently(file.delete);
       await MediaStore.rescan(target.filePath);
     } catch (_) {
       return AiToolResult.fail(
@@ -590,7 +591,7 @@ String _validatedPattern(Map<String, Object?> args) {
 /// nettoyée, et la source n'est jamais supprimée sans copie réussie.
 Future<bool> _moveFile(File source, String target) async {
   try {
-    await source.rename(target);
+    await patiently(() => source.rename(target));
     return true;
   } on FileSystemException {
     // rename ne traverse pas les volumes : copie puis suppression.
@@ -599,7 +600,7 @@ Future<bool> _moveFile(File source, String target) async {
       if (!await sameFileBytes(source, copy)) {
         throw const FileSystemException('Copie incomplète : source conservée');
       }
-      await source.delete();
+      await patiently(source.delete);
       return true;
     } catch (e) {
       DebugLog.instance.warning(

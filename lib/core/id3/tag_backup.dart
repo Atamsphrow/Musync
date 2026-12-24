@@ -596,7 +596,7 @@ class TagBackupStore {
   Future<String?> deleteSidecar(String filePath) async {
     final sidecar = await _sidecarFile(filePath);
     if (sidecar == null) return null;
-    await sidecar.delete();
+    await patiently(sidecar.delete);
     return sidecar.path;
   }
 

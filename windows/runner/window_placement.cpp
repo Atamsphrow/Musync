@@ -43,6 +43,8 @@ int RestoreWindowPlacement(HWND window) {
                           (placement.flags & WPF_RESTORETOMAXIMIZED) != 0);
   placement.flags = 0;
   placement.showCmd = SW_HIDE;
+  // Twice: on its way to a screen of another scale, Windows resizes it.
+  ::SetWindowPlacement(window, &placement);
   ::SetWindowPlacement(window, &placement);
   return maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
 }

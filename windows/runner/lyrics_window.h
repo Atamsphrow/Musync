@@ -25,9 +25,10 @@ class LyricsWindow : public Win32Window {
   ~LyricsWindow() override;
 
   // Shows the window at |frame|, in physical pixels, or at the bottom of the
-  // main screen when it is not given or no longer on any screen. Creates it
-  // the first time; returns false if that fails.
-  bool Open(const std::optional<RECT>& frame);
+  // main screen, clear of |musync|'s player bar, when it is not given or no
+  // longer on any screen. Creates it the first time; returns false if that
+  // fails.
+  bool Open(const std::optional<RECT>& frame, HWND musync);
 
   // Out of sight, ready to come back at once.
   void Hide();

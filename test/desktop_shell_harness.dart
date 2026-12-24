@@ -124,11 +124,18 @@ class FakePlayer extends AudioPlayerService {
   Future<bool> restoreLastPlayed(List<Song> library) async => false;
 }
 
-class _DemoSongs extends SongListNotifier {
-  _DemoSongs(this.songs);
+class DemoSongs extends SongListNotifier {
+  DemoSongs(this.songs);
   final List<Song> songs;
+
+  /// How many times the folders were read.
+  static int reads = 0;
+
   @override
-  Future<List<Song>> build() async => songs;
+  Future<List<Song>> build() async {
+    reads++;
+    return songs;
+  }
 }
 
 class _QuietQueues extends NamedQueuesController {
@@ -179,7 +186,7 @@ Future<FakePlayer> pumpDesktop(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        songListProvider.overrideWith(() => _DemoSongs(songs)),
+        songListProvider.overrideWith(() => DemoSongs(songs)),
         libraryWatcherProvider.overrideWithValue(null),
         lyricsStatusProvider.overrideWith(
           (ref) async => {for (final s in songs) s.filePath: status},

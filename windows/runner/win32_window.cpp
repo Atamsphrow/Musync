@@ -199,15 +199,15 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
-    case WM_SIZE: {
-      RECT rect = GetClientArea();
-      if (child_content_ != nullptr) {
-        // Size and position the child window.
-        MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
-                   rect.bottom - rect.top, TRUE);
-      }
+    case WM_SIZE:
+      SizeChildContent(/*visible=*/true);
       return 0;
-    }
+
+    case WM_SHOWWINDOW:
+      // Flutter takes its view for visible as long as it has a size: in a
+      // hidden window it would go on drawing, for nobody.
+      SizeChildContent(/*visible=*/wparam != FALSE);
+      break;
 
     case WM_GETMINMAXINFO: {
       const Size minimum = MinimumSize();
@@ -260,6 +260,15 @@ void Win32Window::SetChildContent(HWND content, bool take_focus) {
   if (take_focus) {
     SetFocus(child_content_);
   }
+}
+
+void Win32Window::SizeChildContent(bool visible) {
+  if (child_content_ == nullptr) {
+    return;
+  }
+  const RECT area = visible ? GetClientArea() : RECT{};
+  MoveWindow(child_content_, area.left, area.top, area.right - area.left,
+             area.bottom - area.top, TRUE);
 }
 
 RECT Win32Window::GetClientArea() {

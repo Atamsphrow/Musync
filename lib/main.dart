@@ -12,6 +12,7 @@ import 'package:workmanager/workmanager.dart';
 
 import 'core/platform/desktop.dart';
 import 'core/platform/desktop_backends.dart';
+import 'core/platform/desktop_binding.dart';
 import 'core/router/app_router.dart';
 import 'features/lyrics/ui/batch_screen.dart';
 import 'core/services/audio_backend_check.dart';
@@ -66,6 +67,7 @@ Future<void> _openBatchReview() async {
 }
 
 Future<void> _start() async {
+  if (isDesktop) DesktopBinding();
   WidgetsFlutterBinding.ensureInitialized();
 
   // Headless lyrics sweep (WorkManager): the OS can wake the dispatcher with

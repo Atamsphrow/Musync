@@ -21,6 +21,7 @@ library;
 
 import 'dart:io';
 
+import 'package:musync/core/utils/swap_file.dart';
 import 'package:synchronized/synchronized.dart';
 
 abstract final class AtomicFile {
@@ -62,7 +63,7 @@ abstract final class AtomicFile {
         if (!await parent.exists()) await parent.create(recursive: true);
 
         await fill(temp);
-        await temp.rename(file.path);
+        await patiently(() => temp.rename(file.path));
       } catch (_) {
         if (await temp.exists()) {
           try {
@@ -105,7 +106,7 @@ abstract final class AtomicFile {
               '${file.path}.${DateTime.now().millisecondsSinceEpoch}.corrupt',
             );
           }
-          return await file.rename(target.path);
+          return await patiently(() => file.rename(target.path));
         } on FileSystemException {
           _quarantined.add(file.path);
           rethrow;

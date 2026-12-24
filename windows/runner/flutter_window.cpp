@@ -129,7 +129,8 @@ void FlutterWindow::OnMethodCall(
             Tell(event, value);
           });
     }
-    result->Success(EncodableValue(lyrics_window_->Open(FrameArgument(call))));
+    result->Success(EncodableValue(
+        lyrics_window_->Open(FrameArgument(call), GetHandle())));
     return;
   } else if (name == "closeLyrics") {
     if (lyrics_window_) {

@@ -54,6 +54,32 @@ void main() {
     if (await tempDir.exists()) await tempDir.delete(recursive: true);
   });
 
+  testWidgets('the previous song is no longer polled', (tester) async {
+    final looks = <String, int>{};
+    await IOOverrides.runZoned(() async {
+      final songState = StateProvider<Song?>((_) => songA);
+      final container = ProviderContainer(
+        overrides: [
+          currentSongProvider.overrideWith(() => _WatchedSong(songState)),
+        ],
+      );
+      container.listen(currentLyricsProvider, (_, _) {});
+      await tester.pump(const Duration(seconds: 10));
+      expect(looks[songA.filePath], greaterThan(3));
+
+      container.read(songState.notifier).state = songB;
+      await tester.pump(const Duration(seconds: 2));
+      final last = looks[songA.filePath];
+      await tester.pump(const Duration(seconds: 10));
+      expect(looks[songB.filePath], greaterThan(3));
+      expect(looks[songA.filePath], last);
+
+      // Nor is the last one, once the app is closed: no timer is left.
+      container.dispose();
+      await tester.pump(const Duration(seconds: 2));
+    }, createFile: (path) => _CountedFile(path, looks));
+  });
+
   test('tags the lyrics with the song they were read for', () async {
     final container = ProviderContainer(
       overrides: [currentSongProvider.overrideWith(() => _FixedSong(songA))],
@@ -115,6 +141,24 @@ class _FixedSong extends CurrentSongNotifier {
 
   @override
   Song? build() => song;
+}
+
+/// A file that is not there, counting how often it is looked at.
+class _CountedFile extends Fake implements File {
+  _CountedFile(this.path, this.looks);
+
+  @override
+  final String path;
+  final Map<String, int> looks;
+
+  @override
+  Future<FileStat> stat() async {
+    looks.update(path, (count) => count + 1, ifAbsent: () => 1);
+    return FileStat.statSync('nowhere');
+  }
+
+  @override
+  Future<bool> exists() async => false;
 }
 
 class _WatchedSong extends CurrentSongNotifier {

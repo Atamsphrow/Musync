@@ -369,7 +369,15 @@ void main() {
     });
 
     testWidgets('hors de Windows, rien ne la propose', (tester) async {
-      await pumpDesktop(tester);
+      // Said rather than guessed: these tests also run on Windows.
+      await pumpDesktop(
+        tester,
+        overrides: [
+          desktopWindowProvider.overrideWithValue(
+            DesktopWindow(isAvailable: false),
+          ),
+        ],
+      );
       expect(find.byTooltip('Paroles flottantes (Ctrl+Maj+L)'), findsNothing);
       await tester.tap(
         find.descendant(

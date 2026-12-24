@@ -60,7 +60,7 @@ class _FileOpener {
   static const Duration _gathering = Duration(milliseconds: 400);
 
   final Ref _ref;
-  final List<String> _paths = [];
+  final Set<String> _paths = {};
   Timer? _timer;
 
   void add(Iterable<String> paths) {

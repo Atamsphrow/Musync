@@ -3,9 +3,12 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/platform/desktop.dart';
+import 'package:musync/features/bubble/providers/bubble_provider.dart';
 import 'package:musync/features/desktop/ui/desktop_navigation.dart';
+import 'package:musync/features/desktop/ui/desktop_shell.dart';
 import 'package:musync/features/desktop/ui/desktop_song_row.dart';
 import 'package:musync/features/desktop/ui/now_playing_view.dart';
 import 'package:musync/features/desktop/ui/side_panel.dart';
@@ -215,6 +218,42 @@ void main() {
     await pumpDesktop(tester, status: LyricsStatus.none);
     expect(find.text('Chercher les paroles'), findsOneWidget);
     expect(find.byType(FloatingActionButton), findsNothing);
+    await finish(tester);
+  });
+
+  testWidgets('au démarrage, les dossiers ne sont lus qu’une fois', (
+    tester,
+  ) async {
+    DemoSongs.reads = 0;
+    await pumpDesktop(tester);
+    expect(DemoSongs.reads, 1);
+    await finish(tester);
+  });
+
+  testWidgets('une liste vide ne défile pas', (tester) async {
+    await pumpDesktop(tester);
+    await tester.tap(find.text('Sans paroles'));
+    await settle(tester);
+    final empty = tester.element(find.text('Tout est déjà couvert'));
+    expect(Scrollable.of(empty).position.maxScrollExtent, 0);
+    await finish(tester);
+  });
+
+  testWidgets('la bulle d’Android n’est jamais interrogée', (tester) async {
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('x-slayer/overlay_channel'),
+      (call) async {
+        calls.add(call.method);
+        return false;
+      },
+    );
+    await pumpDesktop(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(DesktopShell)),
+    );
+    await container.read(lyricsBubbleProvider.notifier).reconcile();
+    expect(calls, isEmpty);
     await finish(tester);
   });
 

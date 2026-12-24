@@ -1,6 +1,8 @@
 # Lance Musync sur la machine de GitHub avec un morceau dans « Musique »,
 # le joue, et garde des captures d'écran dans smoke/.
 $ErrorActionPreference = 'Stop'
+# PowerShell lit « ’ » comme une apostrophe droite : les textes qui en ont
+# sont entre guillemets doubles.
 $smoke = New-Item -ItemType Directory -Force smoke
 $music = New-Item -ItemType Directory -Force "$env:USERPROFILE/Music/Été"
 
@@ -13,7 +15,7 @@ with wave.open(sys.argv[1], 'wb') as out:
         for i in range(22050 * 40)))
 '@ | Set-Content smoke_wave.py
 python smoke_wave.py "$music/été 100% #1.wav"
-if ($LASTEXITCODE -ne 0) { throw 'Morceau d’essai non créé' }
+if ($LASTEXITCODE -ne 0) { throw "Morceau d’essai non créé" }
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -70,12 +72,12 @@ $WM_CLOSE = 0x10
 [void][Mouse]::PostMessage($window, $WM_CLOSE, 0, 0)
 Start-Sleep 3
 if ($app.HasExited) { throw 'La croix a quitté Musync au lieu de le réduire' }
-if ([Mouse]::IsWindowVisible($window)) { throw 'La croix n’a pas fermé la fenêtre' }
+if ([Mouse]::IsWindowVisible($window)) { throw "La croix n’a pas fermé la fenêtre" }
 Save-Screen 6-pres-de-l-horloge
 $second = Start-Process $exe -ArgumentList "`"$music/été 100% #1.wav`"" -PassThru
 if (-not $second.WaitForExit(15000)) { throw 'Un second Musync est resté ouvert' }
 Start-Sleep 4
-if (-not [Mouse]::IsWindowVisible($window)) { throw 'La fenêtre n’est pas revenue' }
+if (-not [Mouse]::IsWindowVisible($window)) { throw "La fenêtre n’est pas revenue" }
 Save-Screen 7-fichier-ouvert
 
 $data = Get-ChildItem "$env:APPDATA/com.atamsphrow" -Recurse -File
@@ -89,5 +91,5 @@ if ($library -notmatch 'été 100% #1\.wav') { throw 'Morceau non trouvé par le
 if (Test-Path "$smoke/debug_log.json") {
   $log = Get-Content "$smoke/debug_log.json" -Raw -Encoding utf8
   Write-Host $log
-  if ($log -match 'moteur audio n’a pas démarré') { throw 'Moteur audio en panne' }
+  if ($log -match "moteur audio n’a pas démarré") { throw 'Moteur audio en panne' }
 }

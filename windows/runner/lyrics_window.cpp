@@ -16,6 +16,8 @@ constexpr int kDefaultHeight = 136;
 constexpr int kMinWidth = 320;
 constexpr int kMinHeight = 96;
 constexpr int kBottomMargin = 48;
+// PlayerBar.height in Dart, the window's border and a little air.
+constexpr int kPlayerBarHeight = 108;
 
 // Windows 11's rounded corners; older versions ignore them.
 constexpr DWORD kCornerPreference = 33;  // DWMWA_WINDOW_CORNER_PREFERENCE
@@ -26,13 +28,23 @@ LONG Scaled(int logical, HWND window) {
                            96.0);
 }
 
-RECT DefaultFrame(HWND window) {
+RECT DefaultFrame(HWND window, HWND musync) {
   RECT area{};
   ::SystemParametersInfo(SPI_GETWORKAREA, 0, &area, 0);
   const LONG width = Scaled(kDefaultWidth, window);
   const LONG left = area.left + (area.right - area.left - width) / 2;
   const LONG bottom = area.bottom - Scaled(kBottomMargin, window);
-  return {left, bottom - Scaled(kDefaultHeight, window), left + width, bottom};
+  RECT frame{left, bottom - Scaled(kDefaultHeight, window), left + width,
+             bottom};
+  // Not over the playback buttons.
+  RECT bar{};
+  RECT covered{};
+  ::GetWindowRect(musync, &bar);
+  bar.top = bar.bottom - Scaled(kPlayerBarHeight, musync);
+  if (::IntersectRect(&covered, &frame, &bar)) {
+    ::OffsetRect(&frame, 0, bar.top - frame.bottom);
+  }
+  return frame;
 }
 
 flutter::EncodableValue FrameValue(HWND window) {
@@ -54,16 +66,16 @@ LyricsWindow::LyricsWindow(EventHandler on_event)
 // Here rather than in ~Win32Window, which no longer reaches OnDestroy below.
 LyricsWindow::~LyricsWindow() { Destroy(); }
 
-bool LyricsWindow::Open(const std::optional<RECT>& frame) {
+bool LyricsWindow::Open(const std::optional<RECT>& frame, HWND musync) {
   if (!GetHandle() &&
       !Create(L"Musync - paroles", Point(0, 0),
               Size(kDefaultWidth, kDefaultHeight), WS_POPUP,
               WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) {
     return false;
   }
-  RECT place = frame.value_or(DefaultFrame(GetHandle()));
+  RECT place = frame.value_or(DefaultFrame(GetHandle(), musync));
   if (!::MonitorFromRect(&place, MONITOR_DEFAULTTONULL)) {
-    place = DefaultFrame(GetHandle());
+    place = DefaultFrame(GetHandle(), musync);
   }
   ::SetWindowPos(GetHandle(), HWND_TOPMOST, place.left, place.top,
                  place.right - place.left, place.bottom - place.top,

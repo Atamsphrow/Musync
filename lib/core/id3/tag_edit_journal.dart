@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/core/utils/swap_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -158,7 +159,7 @@ class TagEditJournal {
           if (!paths.contains(edit.filePath)) edit,
       ];
       if (rest.isEmpty) {
-        await file.delete();
+        await patiently(file.delete);
         return;
       }
       await AtomicFile.writeString(
@@ -203,7 +204,7 @@ class TagEditJournal {
 
   Future<void> clear() async {
     for (final file in await _files()) {
-      await file.delete();
+      await patiently(file.delete);
     }
   }
 

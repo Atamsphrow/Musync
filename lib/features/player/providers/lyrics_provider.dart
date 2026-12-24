@@ -28,8 +28,7 @@ import 'package:musync/features/settings/providers/playback_settings_provider.da
 /// Deliberately NOT autoDispose: an autoDispose stream watched from a
 /// FutureProvider can dispose and recreate itself across the FutureProvider's
 /// rebuild, re-yielding and rebuilding in a loop. One stat every two seconds
-/// for the app's lifetime is negligible; the container's disposal still stops
-/// it in tests.
+/// for the app's lifetime is negligible.
 ///
 /// The stat is the file's mtime + size in one call. The lyrics frames are
 /// only re-read when that stat moves (see [lyricsContentHash]): walking the
@@ -38,6 +37,10 @@ import 'package:musync/features/settings/providers/playback_settings_provider.da
 final _currentSongMtimeProvider = StreamProvider<int>((ref) async* {
   final song = ref.watch(currentSongProvider);
   if (song == null) return;
+  // Cancelling an async* stream only stops it at its next yield, which may
+  // never come: every song played would leave its poll running behind it.
+  var isCurrent = true;
+  ref.onDispose(() => isCurrent = false);
 
   /// (mtime, size) of the file, (-1, -1) when it cannot be stat'ed.
   Future<(int, int)> fileStat() async {
@@ -85,6 +88,7 @@ final _currentSongMtimeProvider = StreamProvider<int>((ref) async* {
   var lastHash = await lyricsHash();
   var lastSidecar = await sidecarMtime();
   await for (final _ in Stream.periodic(const Duration(seconds: 2))) {
+    if (!isCurrent) return;
     // Foreground only: in the background this poll (a file stat, a
     // lyrics-frame read, two sidecar checks every 2 s) buys nothing —
     // refreshLyricsOnForeground re-reads everything on resume anyway.

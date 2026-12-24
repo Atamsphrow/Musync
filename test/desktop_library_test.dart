@@ -1,5 +1,6 @@
 // La version PC : dossiers de musique, tags lus dans les fichiers, et
 // remplacement d'un fichier que le lecteur tient ouvert.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -7,11 +8,13 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/audio/mp3_gapless.dart';
 import 'package:musync/core/audio/vorbis_tags.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/utils/swap_file.dart';
 import 'package:musync/features/library/data/desktop/desktop_audio_query.dart';
 import 'package:musync/features/library/data/desktop/music_folders_store.dart';
 import 'package:musync/features/library/data/excluded_dirs_store.dart';
+import 'package:musync/features/library/data/lyrics_status.dart';
 import 'package:on_audio_query_platform_interface/on_audio_query_platform_interface.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -307,6 +310,51 @@ void main() {
       await swapInto(ready, target.path);
       expect(target.readAsBytesSync(), [2]);
     });
+
+    test('lu au même moment : la fin de la lecture est attendue', () async {
+      final target = await write('a.mp3', [1]);
+      final reader = await target.open();
+      Timer(const Duration(milliseconds: 60), () => unawaited(reader.close()));
+
+      await swapInto(await write('a.tmp', [2]), target.path);
+
+      expect(target.readAsBytesSync(), [2]);
+      expect(music.listSync(), hasLength(1));
+    });
+
+    test('occupé : réessayé ; une autre erreur : dite aussitôt', () async {
+      var tries = 0;
+      Future<void> refuse({required int code, required int times}) async {
+        if (tries++ < times) {
+          throw FileSystemException('refusé', 'a.mp3', OSError('', code));
+        }
+      }
+
+      await patiently(() => refuse(code: 32, times: 3), onWindows: true);
+      expect(tries, 4);
+
+      tries = 0;
+      await expectLater(
+        patiently(() => refuse(code: 2, times: 3), onWindows: true),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(tries, 1);
+    });
+  });
+
+  test('un .lrc posé à côté d’un morceau compte aussitôt', () async {
+    debugIsDesktopOverride = true;
+    addTearDown(() => debugIsDesktopOverride = null);
+    final song = await write('a.flac', _flac(seconds: 30));
+    final lyrics = File(p.setExtension(song.path, '.lrc'));
+    final scanner = LyricsStatusScanner();
+    expect(await scanner.statusOf(song.path), LyricsStatus.none);
+
+    await lyrics.writeAsString('[00:01.00]Une ligne');
+    expect(await scanner.statusOf(song.path), LyricsStatus.synced);
+
+    await lyrics.delete();
+    expect(await scanner.statusOf(song.path), LyricsStatus.none);
   });
 
   test('un dossier exclu couvre ses fichiers', () {

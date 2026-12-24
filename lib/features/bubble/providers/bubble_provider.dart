@@ -279,6 +279,7 @@ class LyricsBubbleController extends Notifier<BubbleState> {
   /// (backgrounded engine, lost message), which would leave the Lecture en
   /// cours toggle on for a bubble that is gone.
   Future<void> reconcile() async {
+    if (isDesktop) return; // No overlay window there.
     // An in-flight open/close is not yet reflected by the native query.
     final since = _overlayUpSince;
     if (since != null &&

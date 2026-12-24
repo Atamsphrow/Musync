@@ -105,6 +105,21 @@ void main() {
     expect(changes, 1);
   });
 
+  test('des paroles .lrc posées, retouchées ou retirées sont vues', () async {
+    known = [await write('a.mp3')];
+    start();
+    final lyrics = await write('a.lrc');
+    for (final (i, event) in [
+      FileSystemCreateEvent(lyrics, false),
+      FileSystemModifyEvent(lyrics, false, true),
+      FileSystemDeleteEvent(lyrics, false),
+    ].indexed) {
+      disk.add(event);
+      await settle();
+      expect(changes, i + 1);
+    }
+  });
+
   test('un disque rebranché est surveillé et relu', () async {
     final usb = p.join(folder.path, 'usb');
     start(folders: [usb]);
@@ -136,7 +151,8 @@ void main() {
     for (var i = 0; i < 40 && changes == 0; i++) {
       await settle();
     }
-    expect(changes, 1);
+    // Windows announces it twice: created, then written.
+    expect(changes, greaterThan(0));
   });
 
   test('fichiers ouverts : dossiers déroulés, le reste écarté', () async {

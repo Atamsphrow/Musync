@@ -97,7 +97,10 @@ class LibraryWatcher {
     // separately.
     final relevant = [
       for (final path in paths)
-        if (event is! FileSystemModifyEvent || _isAudio(path)) path,
+        if (event is! FileSystemModifyEvent ||
+            _isAudio(path) ||
+            _isLyrics(path))
+          path,
     ];
     if (relevant.isEmpty) return;
     if (event is FileSystemModifyEvent) _rewritten.addAll(relevant);
@@ -134,6 +137,8 @@ class LibraryWatcher {
 
   /// Whether the disk and the library disagree about [path].
   static Future<bool> _differs(String path, Set<String> known) async {
+    // Beside which song, and saying what: the scan will tell.
+    if (_isLyrics(path)) return true;
     final here = p.canonicalize(path);
     try {
       switch (await FileSystemEntity.type(path)) {
@@ -163,6 +168,9 @@ class LibraryWatcher {
   static bool _isAudio(String path) =>
       !p.basename(path).startsWith('.') &&
       DesktopAudioQuery.extensions.contains(p.extension(path).toLowerCase());
+
+  static bool _isLyrics(String path) =>
+      p.extension(path).toLowerCase() == '.lrc';
 
   void dispose() {
     _closed = true;

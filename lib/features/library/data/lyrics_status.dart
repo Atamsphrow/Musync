@@ -6,7 +6,9 @@ import 'dart:io';
 
 import 'package:musync/core/utils/atomic_file.dart';
 import 'package:musync/core/id3/id3_reader.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 /// The three states a track can be in, and the three tabs of the catalogue.
@@ -167,7 +169,7 @@ class LyricsStatusScanner {
   Future<LyricsStatus> statusOf(String filePath) async {
     final int mtime;
     try {
-      mtime = (await File(filePath).lastModified()).millisecondsSinceEpoch;
+      mtime = await _changedAt(filePath);
     } on FileSystemException {
       // Gone, or unreadable. Report it as having nothing rather than failing
       // the whole catalogue over one file.
@@ -190,6 +192,19 @@ class LyricsStatusScanner {
     _cache[filePath] = _Entry(mtime, status);
     _dirty = true;
     return status;
+  }
+
+  /// Tells that the lyrics of [filePath] may have changed: when it was written
+  /// and, on a PC, when the .lrc beside it was — put there from Explorer long
+  /// after the song was first read. A phone is spared that second look at the
+  /// disk for every song of the library.
+  static Future<int> _changedAt(String filePath) async {
+    final song = await File(filePath).lastModified();
+    if (!isDesktop) return song.millisecondsSinceEpoch;
+    final lrc = await File(p.setExtension(filePath, '.lrc')).stat();
+    return lrc.type == FileSystemEntityType.notFound
+        ? song.millisecondsSinceEpoch
+        : song.millisecondsSinceEpoch + lrc.modified.millisecondsSinceEpoch;
   }
 
   /// Resolves every path, in bounded batches, and returns them keyed by path.

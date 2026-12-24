@@ -35,11 +35,11 @@ Future<void> swapInto(
   final aside = File(
     '$targetPath.${DateTime.now().microsecondsSinceEpoch}$kSetAsideSuffix',
   );
-  await rename(File(targetPath), aside.path);
+  await patiently(() => rename(File(targetPath), aside.path));
   try {
-    await rename(ready, targetPath);
+    await patiently(() => rename(ready, targetPath));
   } catch (_) {
-    await rename(aside, targetPath);
+    await patiently(() => rename(aside, targetPath));
     rethrow;
   }
   try {
@@ -51,3 +51,24 @@ Future<void> swapInto(
 }
 
 Future<void> _rename(File from, String to) async => from.rename(to);
+
+/// Runs [action] — a rename, a delete — again for a moment while Windows
+/// refuses it. It does for as long as anyone reads the file: Musync's own scan
+/// after a change, the antivirus. A few milliseconds, every time.
+Future<T> patiently<T>(
+  Future<T> Function() action, {
+  @visibleForTesting bool? onWindows,
+}) async {
+  for (var wait = 10; ; wait *= 2) {
+    try {
+      return await action();
+    } on FileSystemException catch (error) {
+      final busy = _busyCodes.contains(error.osError?.errorCode);
+      if (!(onWindows ?? Platform.isWindows) || !busy || wait > 320) rethrow;
+    }
+    await Future<void>.delayed(Duration(milliseconds: wait));
+  }
+}
+
+/// Access denied, sharing violation, lock violation.
+const Set<int> _busyCodes = {5, 32, 33};

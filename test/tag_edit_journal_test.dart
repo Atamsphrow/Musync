@@ -1,5 +1,6 @@
 // L'annulation durable du nettoyage et des pochettes : enregistrée avant
 // l'écriture, relue après un redémarrage, prudente avec ce qui a changé.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -80,6 +81,17 @@ void main() {
     expect(batches.first.id, '1052_titles');
     await journal.remove('1052_titles', {'/a'});
     expect((await journal.list()).first.id, '1051_titles');
+  });
+
+  test('un lot relu au même moment disparaît quand même', () async {
+    final journal = TagEditJournal(root: root);
+    await journal.add('1_titles', _title(1, '/a', 'x', 'y'));
+    final reader = await File('${root.path}/tag_edits/1_titles.jsonl').open();
+    Timer(const Duration(milliseconds: 60), () => unawaited(reader.close()));
+
+    await journal.remove('1_titles', {'/a'});
+
+    expect(await journal.list(), isEmpty);
   });
 
   test('titres : rétabli, modifié depuis, introuvable, déplacé', () async {
