@@ -56,7 +56,7 @@ class _QuarterVoice implements VoiceModel {
 void main() {
   final random = math.Random(7);
   late Directory folder;
-  setUp(() => folder = Directory.systemTemp.createTempSync('karaoke'));
+  setUp(() => folder = Directory.systemTemp.createTempSync('karaoké '));
   tearDown(() => folder.deleteSync(recursive: true));
 
   Float64List noise(int count) => Float64List.fromList([
@@ -368,8 +368,10 @@ void main() {
       final mono = PcmFile.create(song, channels: 1, rate: 8000, length: 8000)
         ..write(0, Int16List.fromList(List.filled(8000, 1000)));
       mono.close();
-      final wav = File('${folder.path}/décodé.wav');
-      decodeAudio(libmpv: _libmpv!, song: song.path, wav: wav.path);
+      final wav = File('${folder.path}/decode.wav');
+      final before = Directory.current.path;
+      decodeAudio(libmpv: _libmpv!, song: song.path, wav: wav);
+      expect(Directory.current.path, before);
       final sound = PcmFile.open(wav);
       expect((sound.channels, sound.rate), (2, 44100));
       expect(sound.length, closeTo(44100, 500));
@@ -385,7 +387,7 @@ void main() {
         () => decodeAudio(
           libmpv: _libmpv!,
           song: song.path,
-          wav: '${folder.path}/rien.wav',
+          wav: File('${folder.path}/rien.wav'),
         ),
         throwsA(isA<UnreadableSong>()),
       );

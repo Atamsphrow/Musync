@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
+import 'package:just_audio_media_kit/mediakit_player.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/karaoke/data/instrumental_cache.dart';
 import 'package:musync/features/karaoke/data/karaoke_models.dart';
@@ -250,7 +251,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
           onnxRuntime: libraries.onnxRuntime,
           model: models.pathOf(model, model.files.single),
           libmpv: libraries.libmpv,
-          song: song.filePath,
+          song: MediaKitPlayer.mpvPath(song.filePath),
           folder: files.folder,
           name: files.name,
         ),

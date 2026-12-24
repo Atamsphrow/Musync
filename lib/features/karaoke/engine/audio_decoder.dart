@@ -2,6 +2,7 @@
 library;
 
 import 'dart:ffi';
+import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:media_kit/generated/libmpv/bindings.dart';
@@ -21,11 +22,25 @@ class UnreadableSong implements Exception {
 /// With the engine that plays the song, so that the two never drift apart:
 /// both skip the same silence at the start of an MP3. Blocks its isolate;
 /// throws [UnreadableSong].
+///
+/// The process works in the folder of [wav] meanwhile. libmpv for Windows
+/// loses the accents of the file it writes, and the user's name may have some:
+/// it is given a plain name, without the folder.
 void decodeAudio({
   required String libmpv,
   required String song,
-  required String wav,
+  required File wav,
 }) {
+  final folder = Directory.current;
+  Directory.current = wav.parent;
+  try {
+    _decode(libmpv, song, wav.uri.pathSegments.last);
+  } finally {
+    Directory.current = folder;
+  }
+}
+
+void _decode(String libmpv, String song, String wav) {
   final mpv = MPV(DynamicLibrary.open(libmpv));
   final player = mpv.mpv_create();
   if (player == nullptr) throw StateError('libmpv did not start');

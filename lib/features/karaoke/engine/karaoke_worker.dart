@@ -79,7 +79,7 @@ Future<void> _removeVoice(
   orders.listen((line) => listening = ListeningPosition.decode(line));
 
   final files = InstrumentalFiles(job.folder, job.name);
-  final (libmpv, song, wav) = (job.libmpv, job.song, files.original.path);
+  final (libmpv, song, wav) = (job.libmpv, job.song, files.original);
   // Together: one mostly waits for the disk, the other for the processor.
   final decoded = Isolate.run(
     () => decodeAudio(libmpv: libmpv, song: song, wav: wav),
