@@ -153,9 +153,9 @@ void main() {
       'seekBy -5',
       'next',
       'previous',
-      'volume 0.95',
+      'volume 0.86', // le curseur à 95 %, au cube
       'volume 0.00',
-      'volume 0.95',
+      'volume 0.86', // le curseur à 95 %, au cube
     ]);
     await finish(tester);
   });
