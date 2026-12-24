@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/platform/desktop.dart';
@@ -21,6 +22,7 @@ import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/data/music_scanner.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/player/ui/widgets/synced_lyrics_view.dart';
+import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'desktop_shell_harness.dart';
@@ -409,6 +411,43 @@ void main() {
       await windows.say('trayAction', 'lyrics');
       expect(windows.argumentsOf('openLyrics'), hasLength(1));
       expect((windows.argumentsOf('tray').last! as List).last, isTrue);
+      await finish(tester);
+    });
+
+    // L'icône lisait l'état des paroles flottantes pendant qu'elles se
+    // mettaient à jour : l'écran entier cédait la place à une erreur.
+    testWidgets('morceaux et pauses s’enchaînent, paroles flottantes ouvertes', (
+      tester,
+    ) async {
+      final windows = _Windows(tester);
+      final player = await pumpWindows(tester);
+      await press(
+        tester,
+        LogicalKeyboardKey.keyL,
+        holding: [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.shiftLeft],
+      );
+      await settle(tester);
+      for (var i = 0; i < 12; i++) {
+        final song = player.songs[i % player.songs.length];
+        // Les paroles flottantes ont déjà du nouveau quand la lecture change.
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(Scaffold).first),
+        );
+        final appearance = container.read(lyricsAppearanceProvider);
+        unawaited(
+          container
+              .read(lyricsAppearanceProvider.notifier)
+              .update(appearance.copyWith(italic: !appearance.italic)),
+        );
+        player.change(song, playing: i.isOdd);
+        await settle(tester);
+        expect(tester.takeException(), isNull, reason: 'changement $i');
+        final [_, tooltip, playing, lyrics] =
+            windows.argumentsOf('tray').last! as List;
+        expect(tooltip, startsWith(song.title));
+        expect(playing, i.isOdd);
+        expect(lyrics, isTrue);
+      }
       await finish(tester);
     });
 

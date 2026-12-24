@@ -117,6 +117,6 @@ if ($library -notmatch 'été 100% #1\.wav') { throw 'Morceau non trouvé par le
 if (Test-Path "$smoke/debug_log.json") {
   $log = Get-Content "$smoke/debug_log.json" -Raw -Encoding utf8
   Write-Host $log
-  if ($log -match 'Erreur non capturée') { throw 'Erreur interne au journal' }
+  if ($log -match 'Erreur non capturée|"s":"Flutter"') { throw 'Erreur interne au journal' }
   if ($log -match "moteur audio n’a pas démarré") { throw 'Moteur audio en panne' }
 }

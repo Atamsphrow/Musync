@@ -61,7 +61,16 @@ final trayProvider = Provider<void>((ref) {
   });
   ref.onDispose(() => unawaited(events.cancel()));
 
-  void update() {
+  // Once everything has changed, and once for it all. Read from inside a
+  // change, a provider that is itself being refreshed is rebuilt twice, and
+  // Riverpod throws: the whole window gave way to an error screen.
+  var scheduled = false;
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
+
+  void show() {
+    scheduled = false;
+    if (disposed) return;
     final enabled = ref.read(closeToTrayProvider);
     if (enabled == null) return;
     final song = ref.read(currentSongProvider);
@@ -73,6 +82,12 @@ final trayProvider = Provider<void>((ref) {
         lyricsShown: ref.read(floatingLyricsProvider),
       ),
     );
+  }
+
+  void update() {
+    if (scheduled) return;
+    scheduled = true;
+    scheduleMicrotask(show);
   }
 
   ref

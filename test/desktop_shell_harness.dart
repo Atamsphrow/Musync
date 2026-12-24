@@ -1,4 +1,6 @@
 // La fenêtre PC avec de faux morceaux et un faux lecteur, pour les tests.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -81,7 +83,7 @@ class FakePlayer extends AudioPlayerService {
   @override
   Duration get position => const Duration(seconds: 83);
   @override
-  Stream<Song?> get currentSongStream => const Stream.empty();
+  Stream<Song?> get currentSongStream => _songs.stream;
   @override
   Stream<int?> get currentIndexStream => Stream.value(currentIndex);
   @override
@@ -90,8 +92,22 @@ class FakePlayer extends AudioPlayerService {
   Stream<Duration?> get durationStream =>
       Stream.value(const Duration(seconds: 260));
   @override
-  Stream<PlayerState> get playerStateStream =>
-      Stream.value(PlayerState(playing, ProcessingState.ready));
+  Stream<PlayerState> get playerStateStream async* {
+    yield PlayerState(playing, ProcessingState.ready);
+    yield* _states.stream;
+  }
+
+  final _songs = StreamController<Song?>.broadcast();
+  final _states = StreamController<PlayerState>.broadcast();
+
+  /// The song and the play state change together, as when a file is opened.
+  void change(Song next, {required bool playing}) {
+    song = next;
+    this.playing = playing;
+    _songs.add(next);
+    _states.add(PlayerState(playing, ProcessingState.ready));
+  }
+
   @override
   Stream<bool> get shuffleModeEnabledStream => Stream.value(false);
   @override
