@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
@@ -74,6 +75,9 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   /// What mpv still says is of no interest: released, or its load failed.
   bool _deaf = false;
+
+  /// The file the sound comes from when it is not the current file's own.
+  String? _sound;
 
   NativePlayer get _native => _player.platform! as NativePlayer;
 
@@ -151,6 +155,43 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     // cannot read it and reports an error for every such song.
     await setProperty(_player, 'sub-auto', 'no');
     await setProperty(_player, 'audio-file-auto', 'no');
+    _native.onLoadHooks.add(_nameSound);
+  }
+
+  /// mpv is about to open a file, and waits for this: from its first note,
+  /// its sound comes from the right place.
+  Future<void> _nameSound() async {
+    final path =
+        await _native.getProperty('path', waitForInitialization: false);
+    final sound = _sound = JustAudioMediaKit.soundOf?.call(_plainPath(path));
+    _command(['change-list', 'audio-files', 'clr', '']);
+    if (sound != null) {
+      _command(['change-list', 'audio-files', 'append', mpvPath(sound)]);
+    }
+    await _setCache();
+  }
+
+  /// mpv reads a file well in advance: too early for one still being written.
+  Future<void> _setCache() => _set('cache', _sound == null ? 'yes' : 'no');
+
+  /// The file being listened to when it is not the song itself, else ''.
+  @visibleForTesting
+  Future<String> soundFile() => _native.getProperty(
+      'current-tracks/audio/external-filename',
+      waitForInitialization: false);
+
+  /// See [JustAudioMediaKit.soundChanged].
+  void soundChanged() {
+    final media = _currentMedia;
+    if (_deaf || !_fileLoaded || media == null) return;
+    final sound = JustAudioMediaKit.soundOf?.call(_filePath(media.uri));
+    if (sound == _sound) return;
+    _sound = sound;
+    unawaited(_setCache());
+    _command(sound == null
+        // The file's own sound comes first.
+        ? ['set', 'aid', '1']
+        : ['audio-add', mpvPath(sound), 'cached']);
   }
 
   /// mpv is on another entry of its playlist.
@@ -183,6 +224,8 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     final target = _setPosition;
     _setPosition = null;
     if (target != null && target > Duration.zero) _seekNow(target);
+    // It may have changed while mpv was opening the file.
+    soundChanged();
     if (_processingState != ProcessingStateMessage.completed) {
       _processingState = ProcessingStateMessage.ready;
     }
@@ -281,13 +324,24 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   /// The path mpv is given for [uri]: on Windows, with the prefix without
   /// which it takes no long one.
   static String mpvPath(String uri) {
-    final parsed = Uri.tryParse(uri);
-    final path =
-        parsed != null && parsed.isScheme('file') ? parsed.toFilePath() : uri;
+    final path = _filePath(uri);
     return RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path)
-        ? '\\\\?\\${path.replaceAll('/', r'\')}'
+        ? '$_longPath${path.replaceAll('/', r'\')}'
         : path;
   }
+
+  static const _longPath = r'\\?\';
+
+  static String _filePath(String uri) {
+    final parsed = Uri.tryParse(uri);
+    return parsed != null && parsed.isScheme('file')
+        ? parsed.toFilePath()
+        : uri;
+  }
+
+  /// The way back from [mpvPath].
+  static String _plainPath(String path) =>
+      path.startsWith(_longPath) ? path.substring(_longPath.length) : path;
 
   void _updateDuration(Duration duration) {
     final start = _currentMedia?.start;

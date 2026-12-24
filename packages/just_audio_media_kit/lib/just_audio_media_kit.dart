@@ -3,6 +3,7 @@ library;
 
 import 'dart:collection';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:just_audio_media_kit/mediakit_player.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
@@ -48,8 +49,28 @@ class JustAudioMediaKit extends JustAudioPlatform {
   /// [the related issue](https://github.com/Pato05/just_audio_media_kit/issues/11) for more information
   static bool prefetchPlaylist = false;
 
+  /// Which file to take the sound of a file from (both by their paths), or
+  /// null for its own: the title, the position and the queue stay the
+  /// song's. The other file may still be being written, a few seconds ahead
+  /// of the ear.
+  ///
+  /// Asked when a file is opened, and again at each [soundChanged].
+  static String? Function(String path)? soundOf;
+
+  /// Has every player ask [soundOf] again for the file it is playing.
+  static void soundChanged() {
+    final platform = JustAudioPlatform.instance;
+    if (platform is! JustAudioMediaKit) return;
+    for (final player in platform._players.values) {
+      player.soundChanged();
+    }
+  }
+
   static final _logger = Logger('JustAudioMediaKit');
   final _players = HashMap<String, MediaKitPlayer>();
+
+  @visibleForTesting
+  Iterable<MediaKitPlayer> get players => _players.values;
 
   /// Players that are disposing (player id -> future that completes when the player is disposed)
   final _disposingPlayers = HashMap<String, Future<void>>();

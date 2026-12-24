@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:just_audio_media_kit/mediakit_player.dart';
+import 'package:just_audio_platform_interface/just_audio_platform_interface.dart'
+    show JustAudioPlatform;
 import 'package:media_kit/media_kit.dart' show NativePlayer;
 import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -275,6 +277,80 @@ void main() {
         await plays(0, 2);
       });
     }
+
+    group('le son d’un autre fichier', () {
+      Future<void> hears(String name) async {
+        final bridge = JustAudioPlatform.instance as JustAudioMediaKit;
+        var heard = '';
+        await until(() {
+          unawaited(
+            bridge.players.single.soundFile().then((file) => heard = file),
+          );
+          return name.isEmpty ? heard.isEmpty : heard.endsWith(name);
+        }, 'le son « $name »');
+      }
+
+      tearDown(() => JustAudioMediaKit.soundOf = null);
+
+      test('dès la première note, et pour ce morceau seulement', () async {
+        final asked = <String>[];
+        JustAudioMediaKit.soundOf = (path) {
+          asked.add(path);
+          return path.endsWith('été 4.wav')
+              ? '${folder.path}${Platform.pathSeparator}été 5.wav'
+              : null;
+        };
+        unawaited(player.play());
+        await player.setAudioSource(
+          ConcatenatingAudioSource(children: songs([4, 1])),
+        );
+        await plays(0, 4);
+        expect(asked.first, '${folder.path}${Platform.pathSeparator}été 4.wav');
+        await hears('été 5.wav');
+        await plays(1, 1);
+        await hears('');
+        await player.seekToPrevious();
+        await plays(0, 4);
+        await hears('été 5.wav');
+        expect(errors, isEmpty);
+      });
+
+      test('mis puis enlevé en pleine lecture, sans reprise', () async {
+        unawaited(player.play());
+        await player.setAudioSource(
+          ConcatenatingAudioSource(children: songs([4])),
+        );
+        await plays(0, 4);
+        await hears('');
+        final before = position();
+        JustAudioMediaKit.soundOf = (_) =>
+            '${folder.path}${Platform.pathSeparator}été 5.wav';
+        JustAudioMediaKit.soundChanged();
+        await hears('été 5.wav');
+        expect(position(), greaterThanOrEqualTo(before));
+        expect(player.duration, lengthOf(4));
+        JustAudioMediaKit.soundOf = null;
+        JustAudioMediaKit.soundChanged();
+        await hears('');
+        expect(position(), greaterThanOrEqualTo(before));
+        await until(
+          () => player.processingState == ProcessingState.completed,
+          'la fin du morceau',
+        );
+        expect(errors, isEmpty);
+      });
+
+      test('demandé pendant que le morceau s’ouvre', () async {
+        final loading = player.setAudioSource(
+          ConcatenatingAudioSource(children: songs([4])),
+        );
+        JustAudioMediaKit.soundOf = (_) =>
+            '${folder.path}${Platform.pathSeparator}été 5.wav';
+        JustAudioMediaKit.soundChanged();
+        await loading;
+        await hears('été 5.wav');
+      });
+    });
 
     test('en pause : prêt à la place demandée, et y reste', () async {
       final duration = await player

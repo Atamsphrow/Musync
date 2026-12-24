@@ -1,0 +1,83 @@
+/// PC : Demucs, qui sépare la voix du reste d'un morceau.
+library;
+
+import 'dart:typed_data';
+
+import 'package:musync/features/karaoke/engine/demucs_spectrogram.dart';
+import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
+
+/// Finds the voice in a few seconds of stereo sound.
+abstract interface class VoiceModel {
+  /// How many samples it takes at once, per channel.
+  int get segment;
+
+  /// Writes to [voice] the voice in [sound]. Both hold [segment] samples of
+  /// the left channel, then as many of the right one.
+  void findVoice(Float32List sound, Float32List voice);
+
+  void dispose();
+}
+
+/// Demucs v4 « ft »: the network Meta trained for the voice alone, exported
+/// to ONNX. It listens to the sound both as it is and as a spectrogram, and
+/// answers both ways; the two answers are added up.
+class DemucsVoiceModel implements VoiceModel {
+  DemucsVoiceModel(OnnxRuntime runtime, String path)
+    // A tenth slower than keeping its memory from one segment to the next,
+    // but half a gigabyte less.
+    : _session = runtime.openModel(path, leanMemory: true),
+      _sound = runtime.floats(const [1, 2, DemucsSpectrogram.segment]),
+      _spectrum = runtime.floats(const [
+        1,
+        4,
+        DemucsSpectrogram.bins,
+        DemucsSpectrogram.frames,
+      ]);
+
+  /// Where the voice comes among « drums, bass, other, vocals ».
+  static const int _voice = 3;
+
+  final OnnxSession _session;
+  final OnnxTensor _sound;
+  final OnnxTensor _spectrum;
+  final DemucsSpectrogram _spectrogram = DemucsSpectrogram();
+
+  @override
+  int get segment => DemucsSpectrogram.segment;
+
+  @override
+  void findVoice(Float32List sound, Float32List voice) {
+    _sound.floats.setAll(0, sound);
+    _spectrogram.forward(sound, _spectrum.floats);
+    final [spectrum, wave] = _session.run(
+      {'mix': _sound, 'mag': _spectrum},
+      const ['spec', 'wav'],
+    );
+    try {
+      _spectrogram.backward(_voiceOf(spectrum), voice);
+      final direct = _voiceOf(wave);
+      for (var i = 0; i < voice.length; i++) {
+        voice[i] += direct[i];
+      }
+    } finally {
+      spectrum.dispose();
+      wave.dispose();
+    }
+  }
+
+  static Float32List _voiceOf(OnnxTensor stems) {
+    final size = stems.floats.length ~/ stems.shape[1];
+    return Float32List.sublistView(
+      stems.floats,
+      _voice * size,
+      (_voice + 1) * size,
+    );
+  }
+
+  @override
+  void dispose() {
+    _sound.dispose();
+    _spectrum.dispose();
+    _session.dispose();
+  }
+}

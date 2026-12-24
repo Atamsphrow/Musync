@@ -93,13 +93,16 @@ dependencies:
   just_audio_media_kit:
     path: packages/just_audio_media_kit
   media_kit_libs_windows_audio: ^1.0.9
+  # The PC's karaoke calls ONNX Runtime and libmpv, and checks what it
+  # downloads. All three were already in the lock as transitive dependencies.
+  ffi: ^2.2.0
+  crypto: ^3.0.7
+  media_kit: ^1.2.6
   on_audio_query_platform_interface: ^1.7.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
 
-  # test/desktop_audio_engine_test.dart plays with it, without a sound card.
-  media_kit: ^1.2.6
   flutter_lints: ^6.0.0
 
 flutter:

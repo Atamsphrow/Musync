@@ -1,0 +1,114 @@
+/// PC : enlève la voix d'un morceau entier, segment après segment.
+library;
+
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:musync/features/karaoke/engine/pcm_file.dart';
+import 'package:musync/features/karaoke/engine/separation_plan.dart';
+import 'package:musync/features/karaoke/engine/voice_model.dart';
+
+/// Writes over [target], a copy of [source], what is left of it without the
+/// voice. Segments can be done in any order: the outcome is the same.
+class VoiceRemover {
+  VoiceRemover({
+    required this._model,
+    required this._source,
+    required this._target,
+  }) : plan = SeparationPlan(length: _source.length, segment: _model.segment),
+       _sound = Float32List(2 * _model.segment),
+       _voice = Float32List(2 * _model.segment) {
+    _measure();
+  }
+
+  static const int _blockSize = 1 << 16;
+
+  final VoiceModel _model;
+  final PcmFile _source;
+  final PcmFile _target;
+  final SeparationPlan plan;
+  final Float32List _sound;
+  final Float32List _voice;
+
+  /// The voice where two segments overlap, as found by the first one done:
+  /// waiting for the other one. By the index of the later segment.
+  final Map<int, Float32List> _shared = {};
+
+  /// The level Demucs expects: the whole track's, both channels together.
+  late final double _mean;
+  late final double _deviation;
+
+  void _measure() {
+    var (sum, squares) = (0.0, 0.0);
+    for (var at = 0; at < _source.length; at += _blockSize) {
+      final count = math.min(_blockSize, _source.length - at);
+      final block = _source.read(at, count);
+      for (var i = 0; i < count; i++) {
+        final value = (block[2 * i] + block[2 * i + 1]) / 2;
+        sum += value;
+        squares += value * value;
+      }
+    }
+    final count = math.max(1, _source.length);
+    _mean = sum / count;
+    _deviation = math.sqrt(math.max(0, squares / count - _mean * _mean));
+  }
+
+  /// Removes the voice from the segment [index] of [plan].
+  void removeFrom(int index) {
+    final segment = plan.segment;
+    final start = plan.startOf(index);
+    final length = plan.endOf(index) - start;
+    // The end of a track is shorter: it goes in the middle, with the real
+    // sound around it, as in Demucs.
+    final before = (segment - length) ~/ 2;
+    final original = _source.read(start - before, segment);
+    if (_deviation > 0) {
+      for (var i = 0; i < segment; i++) {
+        _sound[i] = (original[2 * i] - _mean) / _deviation;
+        _sound[segment + i] = (original[2 * i + 1] - _mean) / _deviation;
+      }
+      _model.findVoice(_sound, _voice);
+    }
+    final voice = Float32List(2 * length);
+    for (var i = 0; i < length; i++) {
+      voice[2 * i] = _voice[before + i] * _deviation;
+      voice[2 * i + 1] = _voice[segment + before + i] * _deviation;
+    }
+    if (index > 0) _blend(index, voice, 0, isLater: true);
+    if (index + 1 < plan.count) {
+      final next = plan.startOf(index + 1) - start;
+      _blend(index + 1, voice, next, isLater: false);
+    }
+    final rest = Int16List(2 * length);
+    for (var i = 0; i < rest.length; i++) {
+      rest[i] = (original[2 * before + i] - voice[i]).round().clamp(
+        -0x8000,
+        0x7FFF,
+      );
+    }
+    _target.write(start, rest);
+    plan.markDone(index);
+  }
+
+  /// Passes from the segment before [later] to [later] over what they share,
+  /// which starts at [at] in [voice]. When the other one is still to be done,
+  /// keeps this one's share for it instead.
+  void _blend(int later, Float32List voice, int at, {required bool isLater}) {
+    final mine = Float32List.sublistView(
+      voice,
+      2 * at,
+      2 * (at + plan.overlap),
+    );
+    final other = _shared.remove(later);
+    if (other == null) {
+      _shared[later] = Float32List.fromList(mine);
+      return;
+    }
+    for (var i = 0; i < mine.length; i++) {
+      final passed = (i ~/ 2 + 1) / (plan.overlap + 1);
+      final weight = isLater ? passed : 1 - passed;
+      mine[i] = weight * mine[i] + (1 - weight) * other[i];
+    }
+  }
+}
