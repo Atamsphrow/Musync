@@ -46,9 +46,13 @@ class LyricsWriter {
   /// Below this, Whisper only guesses the language.
   static const double _sureOfLanguage = 0.5;
 
-  /// Below this, it does not know the language: 0.17 for Malagasy, 0.46 at
-  /// least for the songs it can write down.
+  /// Below this, it does not know the language: 0.21 at most for Malagasy,
+  /// 0.67 at least for the songs it can write down.
   static const double _knowsLanguage = 0.3;
+
+  /// Even a language that a passage does not sound like at all may be the one
+  /// of the song.
+  static const double _smallestShare = 1e-6;
 
   /// The lyrics sung by [voice], a 16 kHz recording: the [known] ones, line
   /// after line, or whatever is heard when there are none, or when they are
@@ -68,7 +72,7 @@ class LyricsWriter {
         heard.add(_listener.listen(_soundOf(voice, part)));
         step();
       }
-      final languages = _languagesOf(heard);
+      final languages = _languagesOf(singing, heard);
       final spoken =
           language ??
           languages.entries.reduce((a, b) => b.value > a.value ? b : a).key;
@@ -109,15 +113,22 @@ class LyricsWriter {
     return Float32List.fromList([for (final value in sound) value / 32768]);
   }
 
-  /// How much the whole song sounds like each language: they add up to 1.
-  Map<String, double> _languagesOf(List<OnnxTensor> heard) {
-    final shares = <String, double>{};
-    for (final passage in heard) {
+  /// How much the whole song sounds like each language: they add up to 1. It
+  /// has to be likely all along, not only here and there; each passage counts
+  /// for as long as somebody sings in it.
+  Map<String, double> _languagesOf(Singing singing, List<OnnxTensor> heard) {
+    final odds = <String, double>{};
+    var sung = 0.0;
+    for (final (i, passage) in heard.indexed) {
+      final seconds = singing.timeSungIn(singing.parts[i]);
+      sung += seconds;
       _listener.languagesOf(passage).forEach((code, share) {
-        shares[code] = (shares[code] ?? 0) + share / heard.length;
+        odds[code] =
+            (odds[code] ?? 0) +
+            seconds * math.log(math.max(share, _smallestShare));
       });
     }
-    return shares;
+    return sharesOf(odds.map((code, odds) => MapEntry(code, odds / sung)));
   }
 
   /// Whisper believes less than this in what it makes up.
@@ -148,7 +159,7 @@ class LyricsWriter {
       }
       onRead();
     }
-    return tightened(lines, singing.loudness);
+    return withoutOverlap(tightened(lines, singing.loudness));
   }
 
   List<SungLine> _asKnown(

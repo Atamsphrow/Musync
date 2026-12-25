@@ -50,15 +50,9 @@ class WhisperListener {
     final reading = WhisperReading(_model, heard);
     try {
       final odds = reading.read([vocabulary.start]).single;
-      final languages = vocabulary.languages.map(
-        (code, token) => MapEntry(code, odds[token]),
+      return sharesOf(
+        vocabulary.languages.map((code, token) => MapEntry(code, odds[token])),
       );
-      final best = languages.values.reduce(math.max);
-      final shares = languages.map(
-        (code, odds) => MapEntry(code, math.exp(odds - best)),
-      );
-      final total = shares.values.reduce((a, b) => a + b);
-      return shares.map((code, share) => MapEntry(code, share / total));
     } finally {
       reading.dispose();
     }
@@ -187,6 +181,16 @@ class WhisperListener {
       reading.dispose();
     }
   }
+}
+
+/// [odds], given as logarithms, brought back to shares that add up to 1.
+Map<String, double> sharesOf(Map<String, double> odds) {
+  final best = odds.values.reduce(math.max);
+  final shares = odds.map(
+    (code, odds) => MapEntry(code, math.exp(odds - best)),
+  );
+  final total = shares.values.reduce((a, b) => a + b);
+  return shares.map((code, share) => MapEntry(code, share / total));
 }
 
 double _logOfSum(List<double> odds, [int from = 0]) {

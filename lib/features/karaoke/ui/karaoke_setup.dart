@@ -213,7 +213,6 @@ class _Choice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -233,7 +232,6 @@ class _Choice extends StatelessWidget {
           '${needsVoice ? 'Le modèle qui sépare la voix pèse '
                     '${roomOf(KaraokeModel.voice.size)}, à télécharger une '
                     'seule fois.' : ''}',
-          style: textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
         ),
         if (offersLyrics) ...[
           const SizedBox(height: 20),

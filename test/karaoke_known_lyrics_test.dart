@@ -57,6 +57,17 @@ class _Passage implements OnnxTensor {
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// How much a passage sounds like each of 30 languages: this [share] for
+/// [code], and the rest for all the others.
+Map<String, double> _mostly(String code, double share) {
+  const known = ['en', 'es', 'mg', 'is', 'el', 'bo'];
+  final all = [...known, for (var i = known.length; i < 30; i++) 'x$i'];
+  return {
+    for (final other in all)
+      other: other == code ? share : (1 - share) / (all.length - 1),
+  };
+}
+
 /// Whisper, for a song with the given passages.
 class _Whisper implements WhisperListener {
   _Whisper(
@@ -64,7 +75,9 @@ class _Whisper implements WhisperListener {
     List<List<String>> song, {
     this.written = const {},
     this.languages = const {'en': 0.9, 'mg': 0.1},
+    this.heardAs = const {},
     this.oddsOfLetter = -0.02,
+    this.shared = 0,
   }) : passages = [for (final lines in song) _Sung(lines)];
 
   @override
@@ -74,31 +87,56 @@ class _Whisper implements WhisperListener {
   /// What it writes for some of the passages, instead of what is sung.
   final Map<int, String> written;
   final Map<String, double> languages;
+
+  /// What some of the passages sound like, instead of [languages].
+  final Map<int, Map<String, double>> heardAs;
   final double oddsOfLetter;
+
+  /// How many words at the end of a passage are also the first ones of the
+  /// next, when nobody stops singing in between.
+  final int shared;
 
   final List<String> asked = [];
   int _next = 0;
 
+  /// How many words come before those of the next passage.
+  int _ownWordsOf(int passage) =>
+      passages[passage].words.length -
+      (passage == passages.length - 1 ? 0 : shared);
+
   /// When each word of the song starts.
   List<double> get truth => [
     for (final (i, passage) in passages.indexed)
-      for (var word = 0; word < passage.words.length; word++)
+      for (var word = 0; word < _ownWordsOf(i); word++)
         startOf(i) + passage.starts[word],
+  ];
+
+  /// When somebody sings, out of breath at the end of each passage.
+  List<(double, double)> get sung => [
+    for (final (i, passage) in passages.indexed)
+      (
+        startOf(i) + passage.starts.first,
+        startOf(i) + passage.starts[_ownWordsOf(i)] - (shared == 0 ? 0 : 0.1),
+      ),
   ];
 
   static const double _silence = 5;
 
-  double startOf(int passage) =>
-      _silence +
-      passages
-          .take(passage)
-          .fold(0, (sum, passage) => sum + passage.seconds + _silence);
+  double startOf(int passage) {
+    if (passage == 0) return _silence;
+    final before = passages[passage - 1];
+    return startOf(passage - 1) +
+        (shared == 0 || passage == passages.length
+            ? before.seconds + _silence
+            : before.starts[_ownWordsOf(passage - 1)] - before.starts.first);
+  }
 
   @override
   OnnxTensor listen(Float32List sound) => _Passage(passages[_next++]);
 
   @override
-  Map<String, double> languagesOf(OnnxTensor heard) => languages;
+  Map<String, double> languagesOf(OnnxTensor heard) =>
+      heardAs[passages.indexOf((heard as _Passage).sung)] ?? languages;
 
   @override
   HeardText write(
@@ -191,15 +229,11 @@ void main() {
     final progress = <double>[];
 
     WrittenLyrics write(_Whisper whisper, {List<String>? known, String? as}) {
-      final count = whisper.passages.length;
-      final voice =
-          toneIn(File('${folder.path}/voix.wav'), whisper.startOf(count), [
-            for (final (i, passage) in whisper.passages.indexed)
-              (
-                whisper.startOf(i) + passage.starts.first,
-                whisper.startOf(i) + passage.starts.last,
-              ),
-          ]);
+      final voice = toneIn(
+        File('${folder.path}/voix.wav'),
+        whisper.startOf(whisper.passages.length),
+        whisper.sung,
+      );
       progress.clear();
       try {
         return LyricsWriter(
@@ -284,7 +318,7 @@ void main() {
         vocabulary,
         song,
         written: {for (var i = 0; i < song.length; i++) i: 'zzz xq zzz'},
-        languages: {'en': 0.2, 'mg': 0.1},
+        languages: _mostly('en', 0.2),
         oddsOfLetter: -2,
       );
       final lyrics = write(whisper, known: lines);
@@ -339,7 +373,7 @@ void main() {
       );
       expectTimes(wordsOf(lyrics), whisper.truth);
       // In a language it hardly knows, it cannot tell.
-      final unsure = _Whisper(vocabulary, song, languages: const {'mg': 0.2});
+      final unsure = _Whisper(vocabulary, song, languages: _mostly('mg', 0.2));
       expect(write(unsure, known: others).isKnown, isTrue);
     });
 
@@ -384,10 +418,83 @@ void main() {
 
     test('demande la langue plutôt que d’inventer', () {
       _Whisper whisper() =>
-          _Whisper(vocabulary, song, languages: const {'en': 0.17, 'mg': 0.11});
+          _Whisper(vocabulary, song, languages: _mostly('en', 0.17));
       expect(() => write(whisper()), throwsA(isA<UnknownLanguage>()));
       expect(write(whisper(), as: 'mg').language, 'mg');
       expect(write(whisper(), known: lines).isKnown, isTrue);
+    });
+
+    test('reconnaît la langue d’après ce qui est chanté longtemps', () {
+      final whisper = _Whisper(
+        vocabulary,
+        const [
+          [_verse],
+          [_second, _chorus, _second],
+          [_bridge],
+        ],
+        heardAs: {
+          0: _mostly('en', 0.6),
+          1: _mostly('es', 0.9),
+          2: _mostly('en', 0.5),
+        },
+      );
+      expect(write(whisper).language, 'es');
+      expect(whisper.asked.toSet(), {'es'});
+    });
+
+    test('ne croit pas une langue reconnue par endroits seulement', () {
+      // What the precise model made of somebody speaking Malagasy.
+      const heard = [
+        ('is', 0.6),
+        ('el', 0.28),
+        ('is', 0.77),
+        ('en', 0.31),
+        ('is', 0.73),
+        ('bo', 0.48),
+        ('en', 0.19),
+        ('is', 0.37),
+        ('bo', 0.48),
+        ('is', 0.84),
+      ];
+      final whisper = _Whisper(
+        vocabulary,
+        List.filled(heard.length, const [_verse]),
+        heardAs: {
+          for (final (i, (code, share)) in heard.indexed)
+            i: _mostly(code, share),
+        },
+      );
+      expect(() => write(whisper), throwsA(isA<UnknownLanguage>()));
+    });
+
+    test('n’écrit qu’une fois ce que deux passages entendent', () {
+      // Nobody stops singing: the song is cut between two lines, and the
+      // first part still hears how the next one begins.
+      const first = [
+        _verse,
+        _chorus,
+        _second,
+        _chorus,
+        _bridge,
+        _verse,
+        _second,
+      ];
+      const next = [_chorus, _second, _chorus, _bridge];
+      final whisper = _Whisper(
+        vocabulary,
+        const [
+          [...first, 'get a'],
+          next,
+        ],
+        written: {0: '${first.join(' ')} get a feeling that you never left'},
+        shared: 2,
+      );
+      final lyrics = write(whisper);
+      expect(
+        lyrics.lines.map((line) => line.text).join(' '),
+        [...first, ...next].join(' '),
+      );
+      expectTimes(wordsOf(lyrics), whisper.truth);
     });
   });
 
@@ -467,6 +574,69 @@ void main() {
         of(words),
         times([0, 0.2, 0.2, 0.5, 0.5, 0.9, 0.9, 1.1, 1.1, 1.4]),
       );
+    });
+  });
+
+  group('ce que deux passages entendent est laissé au second', () {
+    SungLine line(
+      String text,
+      List<(double, double)> times, [
+      String by = ' ',
+    ]) {
+      final words = text.split(by);
+      expect(words, hasLength(times.length));
+      return SungLine(text, [
+        for (final (i, (start, end)) in times.indexed)
+          SungWord(words[i], start, end),
+      ]);
+    }
+
+    List<String> kept(List<SungLine> lines) => [
+      for (final line in withoutOverlap(lines)) ...[
+        line.text,
+        for (final word in line.words) word.text,
+      ],
+    ];
+
+    test('la suite inventée d’une ligne disparaît', () {
+      final before = line('rien à dire,', [
+        (157.18, 157.48),
+        (157.48, 157.66),
+        (157.66, 158.04),
+      ]);
+      final invented = line('En tout cas, une fois', [
+        (158.32, 158.42),
+        (158.42, 158.58),
+        (158.8, 159.04),
+        (159.04, 159.1),
+        (159.1, 159.1),
+      ]);
+      final whole = line('En tout cas, il faut', [
+        (158.32, 158.42),
+        (158.42, 158.6),
+        (158.8, 159.2),
+        (159.2, 159.28),
+        (159.28, 159.5),
+      ]);
+      expect(kept([before, invented, whole]), kept([before, whole]));
+      expect(kept([before, whole]), hasLength(2 + 3 + 5));
+      expect(kept([]), isEmpty);
+    });
+
+    test('une ligne coupée garde son début', () {
+      const times = [(74.7, 74.9), (74.9, 75.5), (75.5, 75.7), (75.7, 75.8)];
+      final next = line('Qui me tienne', [
+        (75.6, 75.68),
+        (75.68, 75.9),
+        (75.9, 76.3),
+      ]);
+      expect(kept([line('ces dunes qui me', times), next]).take(3), [
+        'ces dunes',
+        'ces',
+        'dunes',
+      ]);
+      // Written without spaces, and with a word found twice.
+      expect(kept([line('夜が夜が', times, ''), next]).take(3), ['夜が', '夜', 'が']);
     });
   });
 

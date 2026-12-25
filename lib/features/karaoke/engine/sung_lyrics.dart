@@ -120,6 +120,27 @@ List<SungLine> tightened(List<SungLine> lines, Float64List loudness) {
   ];
 }
 
+/// [lines] without what is there twice: a song may be cut while somebody
+/// sings, then Whisper makes up the end of a line that the next passage has as
+/// it is sung.
+List<SungLine> withoutOverlap(List<SungLine> lines) {
+  final kept = <SungLine>[];
+  var next = double.infinity;
+  for (final line in lines.reversed) {
+    final words = line.words
+        .takeWhile((word) => (word.start + word.end) / 2 < next)
+        .toList();
+    if (words.isEmpty) continue;
+    final end = words.fold(
+      0,
+      (end, word) => line.text.indexOf(word.text, end) + word.text.length,
+    );
+    kept.add(SungLine(line.text.substring(0, end), words));
+    next = words.first.start;
+  }
+  return kept.reversed.toList();
+}
+
 /// [words] with the same time for each « oh » of a long series: Whisper loses
 /// count of them, gives some no time at all, and may be done with them all
 /// while the singer goes on.
