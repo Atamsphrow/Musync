@@ -41,6 +41,11 @@ sealed class LyricsStage {
   const LyricsStage();
 }
 
+/// The models it takes are still being downloaded.
+class AwaitingModel extends LyricsStage {
+  const AwaitingModel();
+}
+
 /// The voice has to be apart first: [share] of it is, from 0 to 1.
 class SeparatingVoice extends LyricsStage {
   const SeparatingVoice(this.share);

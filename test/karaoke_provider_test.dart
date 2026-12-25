@@ -31,6 +31,7 @@ void main() {
 
   setUp(() {
     folder = Directory.systemTemp.createTempSync('karaoke');
+    installModel(folder, KaraokeModel.voice);
     player = QueuePlayer(demoSongs(3));
     workers = [];
     canStart = true;
@@ -207,7 +208,6 @@ void main() {
     final models = container.read(karaokeModelsProvider.notifier);
     await container.read(karaokeModelsProvider.future);
     final store = await container.read(modelStoreProvider.future);
-    installModel(store, KaraokeModel.voice);
     expect(store.has(KaraokeModel.voice), isTrue);
     karaoke().toggle();
     await settle();
@@ -217,6 +217,7 @@ void main() {
     }
     await settle();
     expect(state().failure, contains('abîmé'));
+    expect(state().isOn, isFalse);
     expect(models.state.requireValue[KaraokeModel.voice], isA<ModelMissing>());
   });
 }

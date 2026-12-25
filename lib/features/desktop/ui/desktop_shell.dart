@@ -18,6 +18,7 @@ import 'package:musync/features/desktop/ui/karaoke_view.dart';
 import 'package:musync/features/desktop/ui/now_playing_view.dart';
 import 'package:musync/features/desktop/ui/player_bar.dart';
 import 'package:musync/features/desktop/ui/side_panel.dart';
+import 'package:musync/features/karaoke/ui/karaoke_messages.dart';
 import 'package:musync/features/library/providers/music_folders_provider.dart';
 
 class DesktopShell extends ConsumerStatefulWidget {
@@ -70,6 +71,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       ..watch(trayProvider)
       ..watch(openedFilesProvider)
       ..watch(libraryWatcherProvider);
+    announceKaraoke(context, ref);
     final fullScreen = ref.watch(fullScreenProvider);
 
     return DesktopShortcuts(

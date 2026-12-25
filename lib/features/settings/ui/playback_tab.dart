@@ -11,6 +11,7 @@ import 'package:musync/features/bubble/providers/bubble_provider.dart';
 import 'package:musync/features/bubble/providers/lyrics_everywhere.dart';
 import 'package:musync/core/platform/desktop_window.dart';
 import 'package:musync/features/desktop/providers/tray_provider.dart';
+import 'package:musync/features/karaoke/ui/karaoke_settings.dart';
 import 'package:musync/features/settings/data/playback_settings.dart';
 import 'package:musync/features/settings/providers/playback_settings_provider.dart';
 
@@ -22,9 +23,10 @@ class PlaybackTab extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
     children: [
       const _TrackFadeSetting(),
-      if (isDesktop)
-        const _CloseToTraySetting()
-      else ...const [
+      if (isDesktop) ...const [
+        _CloseToTraySetting(),
+        KaraokeSettings(),
+      ] else ...const [
         _NotificationLineSetting(),
         _LockLyricsSettings(),
       ],

@@ -14,6 +14,9 @@ import 'package:musync/features/desktop/providers/tray_provider.dart';
 import 'package:musync/features/desktop/ui/action_menu.dart';
 import 'package:musync/features/desktop/ui/desktop_navigation.dart';
 import 'package:musync/features/desktop/ui/framed_cover.dart';
+import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
+import 'package:musync/features/karaoke/ui/karaoke_actions.dart';
+import 'package:musync/features/karaoke/ui/voice_button.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
@@ -163,8 +166,10 @@ class _Tools extends ConsumerWidget {
     required this.onTogglePanel,
   });
 
-  /// Under this width the volume gives its slider up, not its button.
-  static const double _sliderFrom = 280;
+  static const double _margin = 12;
+
+  /// With less room than this the volume gives its slider up, not its button.
+  static const double _minSlider = 76;
 
   final Song? song;
   final SidePanel? shownPanel;
@@ -191,6 +196,11 @@ class _Tools extends ConsumerWidget {
           ),
           null,
         ],
+        MenuAction(
+          Icons.voice_over_off_outlined,
+          ref.read(karaokeProvider).isOn ? 'Remettre la voix' : 'Sans la voix',
+          () => unawaited(toggleVoice(context, ref)),
+        ),
         MenuAction(
           Icons.fullscreen,
           'Karaoké plein écran',
@@ -248,33 +258,40 @@ class _Tools extends ConsumerWidget {
       onPressed: () => onTogglePanel(value),
     );
 
+    // Smaller with a mouse than with a finger.
+    final button = 48 + Theme.of(context).visualDensity.baseSizeAdjustment.dx;
+
     return LayoutBuilder(
-      builder: (context, constraints) => Padding(
-        padding: const EdgeInsets.only(right: 12),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            if (timerActive) const SleepTimerButton(),
-            toggle(SidePanel.lyrics, Icons.lyrics_outlined, 'Paroles (Ctrl+L)'),
-            toggle(SidePanel.queue, Icons.queue_music, 'File d’attente'),
-            Flexible(
-              child: _Volume(
-                withSlider:
-                    constraints.maxWidth - (timerActive ? 48 : 0) >=
-                    _sliderFrom,
+      builder: (context, constraints) {
+        final room =
+            constraints.maxWidth - _margin - button * (timerActive ? 5 : 4);
+        return Padding(
+          padding: const EdgeInsets.only(right: _margin),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (timerActive) const SleepTimerButton(),
+              // The menu has it too.
+              if (room >= button) const VoiceButton(),
+              toggle(
+                SidePanel.lyrics,
+                Icons.lyrics_outlined,
+                'Paroles (Ctrl+L)',
               ),
-            ),
-            Builder(
-              builder: (context) => IconButton(
-                iconSize: 20,
-                icon: const Icon(Icons.more_horiz),
-                tooltip: 'Plus d’actions',
-                onPressed: () => _openMenu(context, ref),
+              toggle(SidePanel.queue, Icons.queue_music, 'File d’attente'),
+              Flexible(child: _Volume(withSlider: room - button >= _minSlider)),
+              Builder(
+                builder: (context) => IconButton(
+                  iconSize: 20,
+                  icon: const Icon(Icons.more_horiz),
+                  tooltip: 'Plus d’actions',
+                  onPressed: () => _openMenu(context, ref),
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

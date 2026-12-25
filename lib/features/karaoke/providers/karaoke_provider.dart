@@ -28,6 +28,10 @@ final karaokeProvider = NotifierProvider<KaraokeNotifier, KaraokeState>(
   KaraokeNotifier.new,
 );
 
+/// How many models are there, and which can be counted on: those that are
+/// there or on their way.
+typedef _Supply = ({int ready, bool hasVoice, bool hasLyrics});
+
 class KaraokeNotifier extends Notifier<KaraokeState> {
   late AudioPlayerService _player;
 
@@ -67,8 +71,8 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
         _isClear = false;
         scheduleMicrotask(_onSongChanged);
       })
-      ..listen(karaokeModelsProvider.select(_countReady), (before, count) {
-        scheduleMicrotask(() => _onModelsChanged(isNew: count > (before ?? 0)));
+      ..listen(karaokeModelsProvider.select(_supplyOf), (before, supply) {
+        scheduleMicrotask(() => _onSupplied(before, supply));
       });
     final subscriptions = [
       _player.playerStateStream.listen((_) => _onMoved()),
@@ -86,11 +90,19 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     return const KaraokeState();
   }
 
-  static int _countReady(AsyncValue<Map<KaraokeModel, ModelStatus>> models) =>
-      models.valueOrNull?.values.whereType<ModelReady>().length ?? 0;
+  static _Supply _supplyOf(AsyncValue<Map<KaraokeModel, ModelStatus>> models) {
+    final statuses = models.valueOrNull ?? const {};
+    bool isComing(KaraokeModel model) =>
+        statuses[model] is ModelReady || statuses[model] is ModelDownloading;
+    return (
+      ready: statuses.values.whereType<ModelReady>().length,
+      hasVoice: isComing(.voice),
+      hasLyrics: isComing(.lightLyrics) || isComing(.preciseLyrics),
+    );
+  }
 
   /// Takes the voice away, or gives it back at once. The model has to be
-  /// there.
+  /// there, or on its way.
   void toggle() {
     _failures.clear();
     _declined.clear();
@@ -102,11 +114,17 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     unawaited(_schedule());
   }
 
-  /// Has the lyrics of the song being played written, even if it has some
-  /// already. One of the models that write them has to be there.
-  void writeLyrics({String? language}) {
+  /// Tries again what went wrong for the song being played.
+  void retry() {
     final song = _player.currentSong;
-    if (song == null) return;
+    _failures.removeWhere((need, _) => need.$1 == song);
+    _refresh();
+    unawaited(_schedule());
+  }
+
+  /// Has the lyrics of [song] written, even if it has some already. One of
+  /// the models that write them has to be there, or on its way.
+  void writeLyrics(Song song, {String? language}) {
     _failures.removeWhere((need, _) => need.$1 == song);
     _declined.remove(song);
     _asked[song] = language;
@@ -114,11 +132,8 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     unawaited(_schedule());
   }
 
-  /// Stops writing the lyrics of the song being played, or leaves it at what
-  /// went wrong.
-  void cancelLyrics() {
-    final song = _player.currentSong;
-    if (song == null) return;
+  /// Stops writing the lyrics of [song], or leaves it at what went wrong.
+  void cancelLyrics(Song song) {
     _failures.remove((song, KaraokeTask.lyrics));
     _asked.remove(song);
     _declined.add(song);
@@ -126,14 +141,27 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     unawaited(_schedule());
   }
 
-  /// Deletes the lyrics Musync wrote for the song being played, for good.
-  Future<void> removeLyrics() async {
-    final song = _player.currentSong;
-    if (song == null) return;
-    cancelLyrics();
+  /// Deletes the lyrics Musync wrote for [song], for good.
+  Future<void> removeLyrics(Song song) async {
+    cancelLyrics(song);
     final workshop = await ref.read(karaokeWorkshopProvider.future);
     await workshop.dropLyrics(song);
     if (!_isDisposed) ref.invalidate(currentLyricsProvider);
+  }
+
+  /// Deletes the instrumentals made so far, but those being listened to or
+  /// worked on.
+  Future<void> clearInstrumentals() async {
+    final workshop = await ref.read(karaokeWorkshopProvider.future);
+    await _lock.synchronized(() async {
+      workshop.instrumentals.clear(
+        kept: [
+          ?_work?.song,
+          if (state.isOn) ...[?_player.currentSong, ?_player.nextSong],
+        ],
+      );
+    });
+    _refresh();
   }
 
   /// What the player hears [path] through.
@@ -162,10 +190,13 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     _scheduleIfUseful();
   }
 
-  void _onModelsChanged({required bool isNew}) {
+  /// A model has come, or will not after all.
+  void _onSupplied(_Supply? before, _Supply supply) {
     if (_isDisposed) return;
-    if (isNew) _failures.clear();
-    if (_workshop?.lyricsModel == null) _asked.clear();
+    if (supply.ready > (before?.ready ?? 0)) _failures.clear();
+    if (!supply.hasVoice || !supply.hasLyrics) _asked.clear();
+    if (!supply.hasVoice && state.isOn) state = const KaraokeState();
+    _refresh();
     _scheduleIfUseful();
   }
 
@@ -233,6 +264,12 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
       (need) => need.song == song && need.task == .lyrics,
     );
     if (!isAsked && !isNeeded) return null;
+    final workshop = _workshop;
+    final isShort =
+        workshop != null &&
+        (workshop.lyricsModel == null ||
+            !workshop.canRemoveVoice && !workshop.instrumentals.has(song));
+    if (isShort) return const AwaitingModel();
     return SeparatingVoice(_removalOf(song)?.done ?? 0);
   }
 
@@ -295,7 +332,11 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
                 !_declined.contains(song) &&
                 await workshop.lacksLyrics(song));
     final isApart = workshop.instrumentals.has(song);
-    if (!isApart && _failures.containsKey((song, KaraokeTask.voice))) return [];
+    if (!isApart &&
+        (!workshop.canRemoveVoice ||
+            _failures.containsKey((song, KaraokeTask.voice)))) {
+      return [];
+    }
     return [
       if (!isApart && (isHeard || needsLyrics))
         (song: song, task: .voice, language: null),

@@ -17,7 +17,6 @@ import 'package:musync/features/karaoke/data/karaoke_models.dart';
 import 'package:musync/features/karaoke/data/karaoke_process.dart';
 import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
 import 'package:musync/features/karaoke/engine/worker_messages.dart';
-import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/song_path_moves.dart';
@@ -101,6 +100,7 @@ void main() {
     for (final song in songs) {
       File(song.filePath).writeAsBytesSync(List.filled(4096, 7));
     }
+    installModel(folder, KaraokeModel.voice);
     start();
   });
   tearDown(() {
@@ -114,8 +114,6 @@ void main() {
       Future<void>.delayed(const Duration(milliseconds: 80));
   KaraokeState state() => container.read(karaokeProvider);
   KaraokeNotifier karaoke() => container.read(karaokeProvider.notifier);
-  Future<void> install(KaraokeModel model) async =>
-      installModel(await container.read(modelStoreProvider.future), model);
   Future<SyncedLyrics?> shown() async =>
       (await container.read(currentLyricsProvider.future)).synced;
   Future<void> writeText(Song song, String text) =>
@@ -136,7 +134,7 @@ void main() {
   }
 
   test('manquantes, elles s’écrivent dès que la voix est à part', () async {
-    await install(KaraokeModel.lightLyrics);
+    installModel(folder, KaraokeModel.lightLyrics);
     await writeText(songs[0], _text);
     karaoke().toggle();
     await settle();
@@ -214,7 +212,7 @@ void main() {
     expect(state().lyrics, isNull);
     expect(workers.last.voiceJob.song, songs[1].filePath);
 
-    await install(KaraokeModel.lightLyrics);
+    installModel(folder, KaraokeModel.lightLyrics);
     await Id3Writer.writeLyrics(
       songs[1].filePath,
       synced: SyncedLyrics(const [
@@ -229,8 +227,8 @@ void main() {
   });
 
   test('demandées, la voix reste, et le morceau suivant attend', () async {
-    await install(KaraokeModel.lightLyrics);
-    karaoke().writeLyrics();
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().writeLyrics(player.currentSong!);
     expect(state().lyrics, isA<SeparatingVoice>());
     await settle();
     expect(workers.single.voiceJob.song, songs[0].filePath);
@@ -253,8 +251,8 @@ void main() {
   });
 
   test('le morceau en cours passe avant celles d’un autre', () async {
-    await install(KaraokeModel.lightLyrics);
-    karaoke().writeLyrics();
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().writeLyrics(player.currentSong!);
     await settle();
     player.change(songs[2], playing: true);
     await settle();
@@ -270,26 +268,26 @@ void main() {
   });
 
   test('avec le meilleur modèle, dans la langue demandée', () async {
-    await install(KaraokeModel.lightLyrics);
-    await install(KaraokeModel.preciseLyrics);
-    karaoke().writeLyrics();
+    installModel(folder, KaraokeModel.lightLyrics);
+    installModel(folder, KaraokeModel.preciseLyrics);
+    karaoke().writeLyrics(player.currentSong!);
     await settle();
     await removeVoice();
     expect(workers.last.lyricsJob.isPrecise, isTrue);
     expect(workers.last.lyricsJob.encoder, contains('paroles-precis'));
-    karaoke().writeLyrics(language: 'es');
+    karaoke().writeLyrics(player.currentSong!, language: 'es');
     await settle();
     expect(workers, hasLength(3));
     expect(workers[1].isRunning, isFalse);
     expect(workers.last.lyricsJob.language, 'es');
     // Asked for once more in the same one, it is already on it.
-    karaoke().writeLyrics(language: 'es');
+    karaoke().writeLyrics(player.currentSong!, language: 'es');
     await settle();
     expect(workers, hasLength(3));
   });
 
   test('écrites une fois, jusqu’à ce que le texte change', () async {
-    await install(KaraokeModel.lightLyrics);
+    installModel(folder, KaraokeModel.lightLyrics);
     await writeText(songs[2], _text);
     player.change(songs[2], playing: true);
     karaoke().toggle();
@@ -317,14 +315,14 @@ void main() {
   });
 
   test('supprimées, elles ne reviennent que si on les demande', () async {
-    await install(KaraokeModel.lightLyrics);
+    installModel(folder, KaraokeModel.lightLyrics);
     player.change(songs[2], playing: true);
     karaoke().toggle();
     await settle();
     await removeVoice();
     await writeLyrics();
     expect(await shown(), isA<GeneratedLyrics>());
-    await karaoke().removeLyrics();
+    await karaoke().removeLyrics(player.currentSong!);
     expect(await shown(), isNull);
     container.dispose();
     start();
@@ -333,17 +331,17 @@ void main() {
     await settle();
     expect(workers, isEmpty);
     expect(state().lyrics, isNull);
-    karaoke().writeLyrics();
+    karaoke().writeLyrics(player.currentSong!);
     await settle();
     expect(workers.single.lyricsJob.known, isNull);
   });
 
   test('annulées, la voix part quand même', () async {
-    await install(KaraokeModel.lightLyrics);
+    installModel(folder, KaraokeModel.lightLyrics);
     karaoke().toggle();
     await settle();
     expect(state().lyrics, isA<SeparatingVoice>());
-    karaoke().cancelLyrics();
+    karaoke().cancelLyrics(player.currentSong!);
     await settle();
     expect(state().lyrics, isNull);
     expect(workers.single.isRunning, isTrue);
@@ -353,17 +351,17 @@ void main() {
     karaoke().toggle();
     await settle();
     expect(workers.last.isRunning, isFalse);
-    karaoke().writeLyrics();
+    karaoke().writeLyrics(player.currentSong!);
     await settle();
     expect(workers.last.lyricsJob.known, isNull);
-    karaoke().cancelLyrics();
+    karaoke().cancelLyrics(player.currentSong!);
     await settle();
     expect(workers.last.isRunning, isFalse);
     expect(state().lyrics, isNull);
   });
 
   test('commencées, elles se finissent même si la voix revient', () async {
-    await install(KaraokeModel.lightLyrics);
+    installModel(folder, KaraokeModel.lightLyrics);
     karaoke().toggle();
     await settle();
     await removeVoice();
@@ -372,15 +370,15 @@ void main() {
     expect(workers.last.lyricsJob.known, isNull);
     expect(workers.last.isRunning, isTrue);
     expect(state().lyrics, isA<ListeningToVoice>());
-    karaoke().cancelLyrics();
+    karaoke().cancelLyrics(player.currentSong!);
     await settle();
     expect(workers.last.isRunning, isFalse);
     expect(state().lyrics, isNull);
   });
 
   test('une panne est dite, sans être retentée', () async {
-    await install(KaraokeModel.lightLyrics);
-    karaoke().writeLyrics();
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().writeLyrics(player.currentSong!);
     await settle();
     await removeVoice();
     workers.last.say(const WorkFailed(.language, 'mg: 0.17'));
@@ -389,20 +387,20 @@ void main() {
     expect(failed.cause, WorkFailure.language);
     expect(failed.reason, contains('langue'));
     expect(workers, hasLength(2));
-    karaoke().writeLyrics(language: 'fr');
+    karaoke().writeLyrics(player.currentSong!, language: 'fr');
     await settle();
     expect(workers, hasLength(3));
     workers.last.say(const WorkFailed(.silence, 'NoLyricsHeard'));
     await settle();
     expect((state().lyrics! as LyricsFailed).cause, WorkFailure.silence);
-    karaoke().cancelLyrics();
+    karaoke().cancelLyrics(player.currentSong!);
     await settle();
     expect(state().lyrics, isNull);
 
     // The voice could not be set apart: there will be no lyrics either.
     player.change(songs[1], playing: true);
     await settle();
-    karaoke().writeLyrics();
+    karaoke().writeLyrics(player.currentSong!);
     await settle();
     workers.last.say(const WorkFailed(.song, 'cannot be read'));
     await settle();
@@ -410,8 +408,8 @@ void main() {
   });
 
   test('suivent un fichier renommé, et ne se voient pas ailleurs', () async {
-    await install(KaraokeModel.lightLyrics);
-    karaoke().writeLyrics();
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().writeLyrics(player.currentSong!);
     await settle();
     await removeVoice();
     await writeLyrics();

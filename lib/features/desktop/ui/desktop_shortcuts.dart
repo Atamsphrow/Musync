@@ -10,6 +10,7 @@ import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
 import 'package:musync/features/desktop/providers/media_controls_provider.dart';
 import 'package:musync/features/desktop/ui/desktop_navigation.dart';
+import 'package:musync/features/karaoke/ui/karaoke_actions.dart';
 import 'package:musync/features/library/providers/library_selection_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/widgets/player_controls.dart';
@@ -17,8 +18,8 @@ import 'package:musync/features/player/ui/widgets/player_controls.dart';
 /// Listens to every key nothing inside [child] has used.
 ///
 /// Ctrl combinations and the multimedia keys work everywhere. The bare keys —
-/// Space, the arrows, M — only where the library or the large view shows, and
-/// never while typing: an editor has its own use for them.
+/// Space, the arrows, M, V — only where the library or the large view shows,
+/// and never while typing: an editor has its own use for them.
 class DesktopShortcuts extends ConsumerWidget {
   const DesktopShortcuts({
     super.key,
@@ -49,7 +50,7 @@ class DesktopShortcuts extends ConsumerWidget {
     skipTraversal: true,
     onKeyEvent: (_, event) {
       if (event is KeyUpEvent) return KeyEventResult.ignored;
-      final action = _actionFor(ref, event);
+      final action = _actionFor(context, ref, event);
       if (action == null) return KeyEventResult.ignored;
       action();
       return KeyEventResult.handled;
@@ -57,7 +58,11 @@ class DesktopShortcuts extends ConsumerWidget {
     child: child,
   );
 
-  VoidCallback? _actionFor(WidgetRef ref, KeyEvent event) {
+  VoidCallback? _actionFor(
+    BuildContext context,
+    WidgetRef ref,
+    KeyEvent event,
+  ) {
     final key = event.logicalKey;
     final player = ref.read(audioPlayerServiceProvider);
     void run(Future<void> Function() action) =>
@@ -132,6 +137,9 @@ class DesktopShortcuts extends ConsumerWidget {
     if (first && key == LogicalKeyboardKey.keyM) {
       return () =>
           unawaited(ref.read(desktopVolumeProvider.notifier).toggleMute());
+    }
+    if (first && key == LogicalKeyboardKey.keyV) {
+      return () => unawaited(toggleVoice(context, ref));
     }
     return null;
   }

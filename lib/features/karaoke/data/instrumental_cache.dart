@@ -29,7 +29,7 @@ final instrumentalCacheProvider = FutureProvider<InstrumentalCache>((
 });
 
 class InstrumentalCache {
-  const InstrumentalCache(this.folder, {this.limit = 2 << 30});
+  const InstrumentalCache(this.folder, {this.limit = 2000000000});
 
   final Directory folder;
 
@@ -65,7 +65,13 @@ class InstrumentalCache {
     }
   }
 
-  void clear() => _files().forEach(_delete);
+  /// Deletes everything but what was made of [kept].
+  void clear({Iterable<Song> kept = const []}) {
+    final names = {for (final song in kept) filesOf(song).name};
+    for (final file in _files()) {
+      if (!names.contains(_songOf(file))) _delete(file);
+    }
+  }
 
   /// Makes room for one more, the songs not listened to for the longest going
   /// first — but [kept], which is being listened to.

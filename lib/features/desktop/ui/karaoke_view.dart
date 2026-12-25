@@ -9,7 +9,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/ui/framed_cover.dart';
 import 'package:musync/features/desktop/ui/side_panel.dart';
+import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
+import 'package:musync/features/karaoke/ui/lyrics_strip.dart';
+import 'package:musync/features/karaoke/ui/voice_button.dart';
 import 'package:musync/features/library/data/models/song.dart';
+import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/player_screen.dart';
 import 'package:musync/features/player/ui/widgets/player_controls.dart';
@@ -71,6 +75,16 @@ class _KaraokeViewState extends ConsumerState<KaraokeView> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final song = ref.watch(currentSongProvider);
+    final isWriting = ref.watch(
+      karaokeProvider.select((karaoke) => karaoke.lyrics != null),
+    );
+    final hasLyrics = ref.watch(
+      currentLyricsProvider.select((lyrics) {
+        final shown = lyrics.valueOrNull;
+        return (shown?.synced?.isNotEmpty ?? false) ||
+            (shown?.unsynced?.isNotEmpty ?? false);
+      }),
+    );
     return Listener(
       onPointerHover: (event) => _wake(event.position),
       onPointerDown: (event) => _wake(event.position),
@@ -99,6 +113,20 @@ class _KaraokeViewState extends ConsumerState<KaraokeView> {
                   child: PlayingPanelBody(
                     panel: SidePanel.lyrics,
                     fontSize: karaokeLyricsSize(constraints.maxWidth),
+                    withStrip: false,
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: _Controls.height,
+                  child: Center(
+                    child: _Fade(
+                      // With nothing to sing yet, the wait stays in sight.
+                      shown: _controls || isWriting && !hasLyrics,
+                      onHover: _holdControls,
+                      child: const LyricsStrip(withOrigin: false),
+                    ),
                   ),
                 ),
                 _Fading(
@@ -150,37 +178,57 @@ class _Fading extends StatelessWidget {
     final surface = Theme.of(context).colorScheme.surface;
     return Align(
       alignment: alignment,
-      child: IgnorePointer(
-        ignoring: !shown,
-        child: ExcludeFocus(
-          excluding: !shown,
-          child: AnimatedOpacity(
-            opacity: shown ? 1 : 0,
-            duration: Duration(milliseconds: shown ? 150 : 400),
-            child: MouseRegion(
-              onEnter: (_) => onHover(true),
-              onExit: (_) => onHover(false),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: alignment,
-                    end: -alignment,
-                    colors: [
-                      surface,
-                      surface.withValues(alpha: 0.92),
-                      surface.withValues(alpha: 0),
-                    ],
-                    stops: const [0, 0.65, 1],
-                  ),
-                ),
-                child: child,
-              ),
+      child: _Fade(
+        shown: shown,
+        onHover: onHover,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: alignment,
+              end: -alignment,
+              colors: [
+                surface,
+                surface.withValues(alpha: 0.92),
+                surface.withValues(alpha: 0),
+              ],
+              stops: const [0, 0.65, 1],
             ),
           ),
+          child: child,
         ),
       ),
     );
   }
+}
+
+/// Fades [child] in and out; it answers to nothing while it is out.
+class _Fade extends StatelessWidget {
+  const _Fade({
+    required this.shown,
+    required this.onHover,
+    required this.child,
+  });
+
+  final bool shown;
+  final ValueChanged<bool> onHover;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    ignoring: !shown,
+    child: ExcludeFocus(
+      excluding: !shown,
+      child: AnimatedOpacity(
+        opacity: shown ? 1 : 0,
+        duration: Duration(milliseconds: shown ? 150 : 400),
+        child: MouseRegion(
+          onEnter: (_) => onHover(true),
+          onExit: (_) => onHover(false),
+          child: child,
+        ),
+      ),
+    ),
+  );
 }
 
 class _Header extends ConsumerWidget {
@@ -225,6 +273,11 @@ class _Header extends ConsumerWidget {
             ),
           ] else
             const Spacer(),
+          const SizedBox(width: 16),
+          const VoiceCountdown(),
+          const SizedBox(width: 12),
+          const VoiceButton(iconSize: 28),
+          const SizedBox(width: 4),
           IconButton(
             iconSize: 28,
             icon: const Icon(Icons.fullscreen_exit),
@@ -239,6 +292,9 @@ class _Header extends ConsumerWidget {
 
 class _Controls extends StatelessWidget {
   const _Controls({required this.song});
+
+  /// About what it takes, with its margins.
+  static const double height = 168;
 
   final Song? song;
 

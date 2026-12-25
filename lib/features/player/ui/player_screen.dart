@@ -21,6 +21,7 @@ import 'package:musync/core/router/app_router.dart';
 import 'package:musync/core/theme/app_theme.dart';
 import 'package:musync/core/theme/artwork_scheme_provider.dart';
 import 'package:musync/core/utils/duration_format.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/ui/widgets/song_artwork.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
@@ -1166,7 +1167,8 @@ class LyricsPane extends ConsumerWidget {
           return SyncedLyricsView(
             lyrics: synced,
             onSearchOnline: searchOnline,
-            song: song,
+            // A line is moved in the file, which does not have these.
+            song: synced is GeneratedLyrics ? null : song,
             unsynced: pair.unsynced,
             fontSize: fontSize,
           );

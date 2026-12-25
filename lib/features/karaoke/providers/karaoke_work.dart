@@ -122,6 +122,8 @@ class KaraokeWorkshop {
   final ({String onnxRuntime, String libmpv}) _libraries;
   final Future<Process> Function() _startProcess;
 
+  bool get canRemoveVoice => _models.has(KaraokeModel.voice);
+
   /// The best of the models that are there to write lyrics.
   KaraokeModel? get lyricsModel => const [
     KaraokeModel.preciseLyrics,

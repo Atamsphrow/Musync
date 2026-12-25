@@ -1,0 +1,110 @@
+/// PC : le bouton « Sans la voix », et où en est le morceau.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/karaoke/data/karaoke_models.dart';
+import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
+import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
+import 'package:musync/features/karaoke/ui/karaoke_actions.dart';
+import 'package:musync/features/karaoke/ui/karaoke_texts.dart';
+import 'package:musync/features/player/providers/player_provider.dart';
+
+/// What becomes of the voice, in words.
+///
+/// [isBusy] until it is gone; [share] of the work is done, from 0 to 1, once
+/// that is known.
+typedef VoiceStatus = ({String text, bool isBusy, double? share});
+
+final voiceStatusProvider = Provider<VoiceStatus>((ref) {
+  final karaoke = ref.watch(karaokeProvider);
+  final model = ref.watch(
+    karaokeModelsProvider.select((it) => it.valueOrNull?[KaraokeModel.voice]),
+  );
+  final isPlaying = ref.watch(currentSongProvider.select((it) => it != null));
+  VoiceStatus idle(String text) => (text: text, isBusy: false, share: null);
+  if (!karaoke.isOn) return idle('Sans la voix (V)');
+  if (model case ModelDownloading(:final received)) {
+    final share = received / KaraokeModel.voice.size;
+    return (
+      text: 'Téléchargement : ${percentOf(share)}',
+      isBusy: true,
+      share: received == 0 ? null : share,
+    );
+  }
+  if (karaoke.isVoiceGone) return idle('Remettre la voix (V)');
+  if (karaoke.failure case final failure?) return idle(failure);
+  if (!isPlaying) return idle('Les morceaux seront joués sans la voix');
+  final wait = karaoke.wait;
+  return (
+    text: wait == null
+        ? 'La voix va partir'
+        : 'La voix part dans ${delayOf(wait)}',
+    isBusy: true,
+    share: karaoke.progress,
+  );
+});
+
+class VoiceButton extends ConsumerWidget {
+  const VoiceButton({super.key, this.iconSize = 20});
+
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final isOn = ref.watch(karaokeProvider.select((it) => it.isOn));
+    final hasFailed = ref.watch(
+      karaokeProvider.select((it) => it.isOn && it.failure != null),
+    );
+    final (:text, :isBusy, :share) = ref.watch(voiceStatusProvider);
+    final color = hasFailed ? scheme.error : scheme.primary;
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        IconButton(
+          iconSize: iconSize,
+          isSelected: isOn,
+          style: isOn
+              ? IconButton.styleFrom(
+                  backgroundColor: color.withValues(alpha: 0.16),
+                  foregroundColor: color,
+                )
+              : null,
+          icon: const Icon(Icons.voice_over_off_outlined),
+          selectedIcon: const Icon(Icons.voice_over_off),
+          tooltip: text,
+          onPressed: () => unawaited(toggleVoice(context, ref)),
+        ),
+        if (isBusy)
+          IgnorePointer(
+            child: SizedBox.square(
+              dimension: iconSize + 18,
+              child: CircularProgressIndicator(value: share, strokeWidth: 2),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// How long before the voice goes, for the full screen: nothing else tells
+/// there.
+class VoiceCountdown extends ConsumerWidget {
+  const VoiceCountdown({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (:text, :isBusy, share: _) = ref.watch(voiceStatusProvider);
+    if (!isBusy) return const SizedBox.shrink();
+    return Text(
+      text,
+      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+  }
+}

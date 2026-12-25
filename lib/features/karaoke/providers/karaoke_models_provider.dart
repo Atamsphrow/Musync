@@ -12,6 +12,7 @@ import 'package:musync/features/karaoke/data/instrumental_cache.dart';
 import 'package:musync/features/karaoke/data/karaoke_models.dart';
 import 'package:musync/features/karaoke/data/model_store.dart';
 import 'package:path/path.dart' as p;
+import 'package:synchronized/synchronized.dart';
 
 sealed class ModelStatus {
   const ModelStatus();
@@ -55,11 +56,20 @@ final karaokeModelsProvider =
 
 class KaraokeModelsNotifier
     extends AsyncNotifier<Map<KaraokeModel, ModelStatus>> {
+  /// Of the downloads under way, and of those that wait for their turn.
   final Map<KaraokeModel, Completer<void>> _cancels = {};
+
+  /// Held by the one under way.
+  final Lock _turn = Lock();
 
   @override
   Future<Map<KaraokeModel, ModelStatus>> build() async {
-    ref.onDispose(() => KaraokeModel.values.forEach(cancel));
+    ref.onDispose(() {
+      for (final cancel in _cancels.values) {
+        cancel.complete();
+      }
+      _cancels.clear();
+    });
     final store = await ref.watch(modelStoreProvider.future);
     return {
       for (final model in KaraokeModel.values) model: _statusOf(store, model),
@@ -72,29 +82,36 @@ class KaraokeModelsNotifier
   void _set(KaraokeModel model, ModelStatus status) =>
       state = AsyncData({...?state.valueOrNull, model: status});
 
-  /// Downloads [model], from where it was left; its status says the rest.
+  /// Downloads [model], from where it was left, once those asked for before
+  /// it are there; its status says the rest.
   Future<void> download(KaraokeModel model) async {
     await future;
     if (_cancels.containsKey(model)) return;
     final cancel = _cancels[model] = Completer<void>();
+    _set(model, const ModelDownloading(0));
+    await _turn.synchronized(() => _download(model, cancel));
+  }
+
+  Future<void> _download(KaraokeModel model, Completer<void> cancel) async {
+    if (cancel.isCompleted) return;
     final store = await ref.read(modelStoreProvider.future);
     // Shown to the tenth of a percent: thousands of pieces come in.
     final step = model.size ~/ 1000;
     var shown = 0;
-    _set(model, const ModelDownloading(0));
+    ModelStatus end = const ModelReady();
     try {
       await store.download(
         model,
         cancelled: cancel.future,
         onProgress: (received) {
+          if (cancel.isCompleted) return;
           if (received - shown < step && received >= shown) return;
           shown = received;
           _set(model, ModelDownloading(received));
         },
       );
-      _set(model, const ModelReady());
     } on http.RequestAbortedException {
-      _set(model, const ModelMissing());
+      return;
     } on Exception catch (error, stack) {
       DebugLog.instance.error(
         'Karaoké',
@@ -102,10 +119,12 @@ class KaraokeModelsNotifier
         error: error,
         stackTrace: stack,
       );
-      _set(model, ModelFailed(_messageOf(error)));
-    } finally {
-      _cancels.remove(model);
+      end = ModelFailed(_messageOf(error));
     }
+    // Cancelled while its last file was being checked.
+    if (cancel.isCompleted) return;
+    _cancels.remove(model);
+    _set(model, end);
   }
 
   static String _messageOf(Exception error) => switch (error) {
@@ -120,7 +139,12 @@ class KaraokeModelsNotifier
   };
 
   /// Stops the download; what is there is kept for the next one.
-  void cancel(KaraokeModel model) => _cancels.remove(model)?.complete();
+  void cancel(KaraokeModel model) {
+    final cancel = _cancels.remove(model);
+    if (cancel == null) return;
+    cancel.complete();
+    _set(model, const ModelMissing());
+  }
 
   Future<void> delete(KaraokeModel model) async {
     final store = await ref.read(modelStoreProvider.future);
