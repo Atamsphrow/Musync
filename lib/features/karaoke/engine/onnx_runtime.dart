@@ -125,14 +125,12 @@ class _Api {
   late final releaseTypeAndShape = _release(99);
   late final releaseSessionOptions = _release(100);
   late final addConfigEntry =
-      _at<_Handle Function(_Handle, Pointer<Utf8>, Pointer<Utf8>)>(130)
-          .asFunction<
-            _Handle Function(_Handle, Pointer<Utf8>, Pointer<Utf8>)
-          >();
+      _at<_Handle Function(_Handle, Pointer<Utf8>, Pointer<Utf8>)>(
+        130,
+      ).asFunction<_Handle Function(_Handle, Pointer<Utf8>, Pointer<Utf8>)>();
 
-  void Function(_Handle) _release(int place) => _at<Void Function(_Handle)>(
-    place,
-  ).asFunction<void Function(_Handle)>();
+  void Function(_Handle) _release(int place) =>
+      _at<Void Function(_Handle)>(place).asFunction<void Function(_Handle)>();
 }
 
 final class _ApiBase extends Struct {
@@ -166,11 +164,7 @@ class OnnxRuntime {
       final env = arena<_Handle>();
       _check(
         api,
-        api.createEnv(
-          _logErrors,
-          'musync'.toNativeUtf8(allocator: arena),
-          env,
-        ),
+        api.createEnv(_logErrors, 'musync'.toNativeUtf8(allocator: arena), env),
       );
       // On by default in Microsoft's builds for Windows.
       _check(api, api.disableTelemetry(env.value));

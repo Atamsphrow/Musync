@@ -66,16 +66,15 @@ class PcmFile {
       return ByteData.sublistView(bytes);
     }
 
-    String tag(ByteData data, int from) => String.fromCharCodes(
-      Uint8List.sublistView(data, from, from + 4),
-    );
+    String tag(ByteData data, int from) =>
+        String.fromCharCodes(Uint8List.sublistView(data, from, from + 4));
 
     final riff = at(0, 12);
     if (tag(riff, 0) != 'RIFF' || tag(riff, 8) != 'WAVE') {
       throw FileSystemException('Not a WAV file', opened.path);
     }
     var (channels, rate) = (0, 0);
-    for (var position = 12; ; ) {
+    for (var position = 12; ;) {
       final chunk = at(position, 8);
       final length = chunk.getUint32(4, Endian.little);
       position += 8;

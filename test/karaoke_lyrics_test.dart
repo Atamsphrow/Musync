@@ -1,7 +1,6 @@
 /// PC : les paroles du karaoké, sans le vrai réseau Whisper (225 Mo).
 library;
 
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -13,36 +12,8 @@ import 'package:musync/features/karaoke/engine/singer_following.dart';
 import 'package:musync/features/karaoke/engine/singing.dart';
 import 'package:musync/features/karaoke/engine/whisper_vocabulary.dart';
 
-/// Every byte on its own, then a few words, as Whisper's file has them:
-/// « Ġ » stands for a space, « Ã© » for the two bytes of « é ».
-String _tokenizer() {
-  final letters = [
-    for (var c = 0x21; c < 0x7F; c++) String.fromCharCode(c),
-    'Ġ', 'Ã', '©', //
-  ];
-  const merges = ['l a', 'Ġ v', 'i e', 'Ġv ie', 'Ġ la'];
-  final words = [...letters, for (final pair in merges) pair.split(' ').join()];
-  const special = [
-    '<|endoftext|>',
-    '<|startoftranscript|>',
-    '<|en|>',
-    '<|mg|>',
-    '<|translate|>',
-    '<|transcribe|>',
-    '<|nocaptions|>',
-    '<|notimestamps|>',
-  ];
-  return jsonEncode({
-    'model': {
-      'vocab': {for (final (id, word) in words.indexed) word: id},
-      'merges': merges,
-    },
-    'added_tokens': [
-      for (final (i, name) in special.indexed)
-        {'id': words.length + i, 'content': name},
-    ],
-  });
-}
+import 'helpers/tiny_tokenizer.dart';
+import 'helpers/tone.dart';
 
 void main() {
   late Directory folder;
@@ -53,7 +24,7 @@ void main() {
     late WhisperVocabulary words;
     setUp(() {
       final file = File('${folder.path}/mots.json')
-        ..writeAsStringSync(_tokenizer());
+        ..writeAsStringSync(tinyTokenizer());
       words = WhisperVocabulary.read(file);
     });
 
@@ -108,27 +79,8 @@ void main() {
   });
 
   group('où l’on chante', () {
-    /// A voice of 200 Hz during the given seconds, silent otherwise.
-    PcmFile voice(double length, List<(double, double)> sung) {
-      const rate = MelSpectrogram.rate;
-      final file = PcmFile.create(
-        File('${folder.path}/voix.wav'),
-        channels: 1,
-        rate: rate,
-        length: (length * rate).round(),
-      );
-      for (final (from, to) in sung) {
-        final first = (from * rate).round();
-        file.write(
-          first,
-          Int16List.fromList([
-            for (var i = first; i < to * rate; i++)
-              (8000 * math.sin(2 * math.pi * 200 * i / rate)).round(),
-          ]),
-        );
-      }
-      return file;
-    }
+    PcmFile voice(double length, List<(double, double)> sung) =>
+        toneIn(File('${folder.path}/voix.wav'), length, sung);
 
     /// Where each passage begins and ends, one after the other.
     List<double> parts(PcmFile voice) {

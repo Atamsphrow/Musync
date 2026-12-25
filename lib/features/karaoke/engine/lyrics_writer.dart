@@ -2,10 +2,14 @@
 /// Whisper quand on ne les a pas, calées sur la voix quand on les a.
 library;
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:musync/features/karaoke/engine/known_lyrics.dart';
+import 'package:musync/features/karaoke/engine/letter_matching.dart';
+import 'package:musync/features/karaoke/engine/missing_words.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
+import 'package:musync/features/karaoke/engine/passage_reader.dart';
 import 'package:musync/features/karaoke/engine/pcm_file.dart';
 import 'package:musync/features/karaoke/engine/singing.dart';
 import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
@@ -16,6 +20,23 @@ class NoLyricsHeard implements Exception {
   const NoLyricsHeard();
 }
 
+/// The lyrics of a song, with their times.
+class WrittenLyrics {
+  const WrittenLyrics(
+    this.lines, {
+    required this.language,
+    required this.isKnown,
+  });
+
+  final List<SungLine> lines;
+
+  /// The code of the language they are sung in.
+  final String language;
+
+  /// Whether they are the lyrics that were given, rather than what was heard.
+  final bool isKnown;
+}
+
 class LyricsWriter {
   LyricsWriter(this._listener, {required this.onProgress});
 
@@ -24,40 +45,50 @@ class LyricsWriter {
   /// Told how much is done, from 0 to 1.
   final void Function(double share) onProgress;
 
-  /// The lyrics sung by [voice], a 16 kHz recording: [known] ones, line after
-  /// line, or whatever is heard. In [language], or the one it sounds like.
-  ({String language, List<SungLine> lines}) write(
-    PcmFile voice, {
-    List<String>? known,
-    String? language,
-  }) {
+  /// Below this, Whisper only guesses the language.
+  static const double _sureOfLanguage = 0.5;
+
+  /// The lyrics sung by [voice], a 16 kHz recording: the [known] ones, line
+  /// after line, or whatever is heard when there are none, or when they are
+  /// those of another song. In [language], or the one it sounds like.
+  WrittenLyrics write(PcmFile voice, {List<String>? known, String? language}) {
     final singing = Singing.findIn(voice);
     final parts = singing.parts;
     if (parts.isEmpty) throw const NoLyricsHeard();
     final heard = <OnnxTensor>[];
+    // A third of the work is to listen, a third to write, a third to read.
     var done = 0;
-    // Listening to a passage, writing it down, then finding its words.
     void step() => onProgress(++done / (3 * parts.length));
     try {
       for (final part in parts) {
         heard.add(_listener.listen(_soundOf(voice, part)));
         step();
       }
-      final spoken = language ?? _languageOf(heard);
+      final languages = _languagesOf(heard);
+      final spoken =
+          language ??
+          languages.entries.reduce((a, b) => b.value > a.value ? b : a).key;
       final passages = [
         for (final (i, part) in parts.indexed)
-          _Passage(_listener, heard[i], part, spoken),
+          PassageReader(_listener, heard[i], part, spoken),
       ];
       final written = <HeardText>[];
       for (final passage in passages) {
         written.add(passage.write());
         step();
       }
-      final lines = known == null
-          ? _asHeard(passages, written, step)
-          : _asKnown(passages, written, known, step);
+      final lyrics = known == null ? null : _KnownLyrics(known);
+      final placement = lyrics == null || lyrics.words.isEmpty
+          ? null
+          : _placementOf(lyrics, singing, passages, written);
+      final isKnown =
+          placement != null &&
+          !(languages[spoken]! > _sureOfLanguage && placement.isAnotherSong);
+      final lines = isKnown
+          ? _asKnown(lyrics!, placement, singing, passages)
+          : _asHeard(singing, passages, written, onRead: step);
       if (lines.isEmpty) throw const NoLyricsHeard();
-      return (language: spoken, lines: tightened(lines, singing.loudness));
+      return WrittenLyrics(lines, language: spoken, isKnown: isKnown);
     } finally {
       for (final tensor in heard) {
         tensor.dispose();
@@ -70,15 +101,15 @@ class LyricsWriter {
     return Float32List.fromList([for (final value in sound) value / 32768]);
   }
 
-  /// The language most of the passages sound like.
-  String _languageOf(List<OnnxTensor> heard) {
-    final votes = <String, double>{};
+  /// How much the whole song sounds like each language: they add up to 1.
+  Map<String, double> _languagesOf(List<OnnxTensor> heard) {
+    final shares = <String, double>{};
     for (final passage in heard) {
       _listener.languagesOf(passage).forEach((code, share) {
-        votes.update(code, (sum) => sum + share, ifAbsent: () => share);
+        shares[code] = (shares[code] ?? 0) + share / heard.length;
       });
     }
-    return votes.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+    return shares;
   }
 
   /// Whisper believes less than this in what it makes up.
@@ -93,10 +124,11 @@ class LyricsWriter {
   );
 
   List<SungLine> _asHeard(
-    List<_Passage> passages,
-    List<HeardText> written,
-    void Function() step,
-  ) {
+    Singing singing,
+    List<PassageReader> passages,
+    List<HeardText> written, {
+    required void Function() onRead,
+  }) {
     final lines = <SungLine>[];
     for (final (i, passage) in passages.indexed) {
       if (written[i].certainty >= _leastCertain) {
@@ -106,46 +138,101 @@ class LyricsWriter {
               .where((line) => !_madeUp.hasMatch(line.text)),
         );
       }
-      step();
+      onRead();
     }
-    return lines;
+    return tightened(lines, singing.loudness);
   }
 
   List<SungLine> _asKnown(
-    List<_Passage> passages,
-    List<HeardText> written,
-    List<String> known,
-    void Function() step,
+    _KnownLyrics lyrics,
+    LyricsPlacement placement,
+    Singing singing,
+    List<PassageReader> passages,
   ) {
-    final words = <String>[];
-    final ends = <int>[];
-    for (final line in known) {
-      words.addAll(_wordsOf(line));
-      ends.add(words.length);
+    final words = lyrics.words;
+    final found = List<SungWord?>.filled(words.length, null);
+    for (final (i, (from, to)) in placement.find().indexed) {
+      if (from == to) continue;
+      found.setAll(from, passages[i].timeWords(words.sublist(from, to)));
     }
-    final shares = shareOut(
-      words: words,
-      heard: [
-        for (final text in written) _listener.vocabulary.decode(text.tokens),
-      ],
-      fit: (part, from, to) => passages[part].fit(words.sublist(from, to)),
+    onProgress(1);
+    if (found.nonNulls.isEmpty) return const [];
+    final sung = completed(
+      words,
+      _tightened(found, lyrics.lineEnds, singing),
+      lineEnds: lyrics.lineEnds,
+      length: singing.loudness.length / Singing.framesPerSecond,
     );
-    final timed = List<SungWord?>.filled(words.length, null);
-    for (final (i, passage) in passages.indexed) {
-      final (from, to) = shares[i];
-      if (from < to) {
-        timed.setAll(from, passage.timeWords(words.sublist(from, to)));
-      }
-      step();
-    }
     var from = 0;
     return [
-      for (final (i, line) in known.indexed)
-        SungLine(line, [
-          for (final word in timed.sublist(from, from = ends[i])) ?word,
-        ]),
+      for (final (i, line) in lyrics.lines.indexed)
+        SungLine(line, sung.sublist(from, from = lyrics.lineEnds[i])),
     ];
   }
+
+  LyricsPlacement _placementOf(
+    _KnownLyrics lyrics,
+    Singing singing,
+    List<PassageReader> passages,
+    List<HeardText> written,
+  ) {
+    final vocabulary = _listener.vocabulary;
+    final words = lyrics.words;
+    // Every passage is read once, then some of them again.
+    final expected = 3 * passages.length;
+    var readings = 0;
+    return LyricsPlacement(
+      words: words,
+      lineEnds: lyrics.lineEnds,
+      sizes: [for (final word in words) vocabulary.encode(' $word').length],
+      passages: [
+        for (final (i, text) in written.indexed)
+          HeardPassage(
+            vocabulary.decode(text.tokens),
+            sungFor: singing.timeSungIn(singing.parts[i]),
+          ),
+      ],
+      fit: (passage, from, to) {
+        final fits = passages[passage].fit(words.sublist(from, to));
+        onProgress((2 + math.min(1, ++readings / expected)) / 3);
+        return fits;
+      },
+    );
+  }
+
+  /// The words [found] where the voice says they are, the others still
+  /// missing.
+  static List<SungWord?> _tightened(
+    List<SungWord?> found,
+    List<int> lineEnds,
+    Singing singing,
+  ) {
+    var from = 0;
+    final next = tightened([
+      for (final end in lineEnds)
+        SungLine('', found.sublist(from, from = end).nonNulls.toList()),
+    ], singing.loudness).expand((line) => line.words).iterator;
+    return [
+      for (final word in found)
+        word == null ? null : (next..moveNext()).current,
+    ];
+  }
+}
+
+/// Lyrics cut into words.
+class _KnownLyrics {
+  _KnownLyrics(this.lines) {
+    for (final line in lines) {
+      words.addAll(_wordsOf(line));
+      lineEnds.add(words.length);
+    }
+  }
+
+  final List<String> lines;
+  final List<String> words = [];
+
+  /// After how many words each line ends.
+  final List<int> lineEnds = [];
 
   /// The words of [line]. A sign on its own goes with the word before it, or
   /// after when it comes first.
@@ -163,151 +250,5 @@ class LyricsWriter {
       }
     }
     return words;
-  }
-}
-
-/// A passage Whisper has listened to.
-class _Passage {
-  _Passage(this._listener, this._heard, this._part, this._language);
-
-  final WhisperListener _listener;
-  final OnnxTensor _heard;
-  final SungPart _part;
-  final String _language;
-
-  HeardText write() =>
-      _listener.write(_heard, language: _language, seconds: _part.seconds);
-
-  ReadText _read(List<int> tokens) => _listener.read(
-    _heard,
-    tokens,
-    language: _language,
-    seconds: _part.seconds,
-  );
-
-  List<List<int>> _tokensOf(List<String> words) => [
-    for (final word in words) _listener.vocabulary.encode(' $word'),
-  ];
-
-  /// How likely each of [words] is here, for as many as Whisper can keep in
-  /// mind.
-  List<double> fit(List<String> words) {
-    final tokens = <List<int>>[];
-    var count = 0;
-    for (final word in _tokensOf(words)) {
-      count += word.length;
-      if (count > WhisperListener.longestText) break;
-      tokens.add(word);
-    }
-    final odds = _read([for (final word in tokens) ...word]).odds;
-    var next = 0;
-    return [
-      for (final word in tokens)
-        odds.sublist(next, next += word.length).reduce((a, b) => a + b),
-    ];
-  }
-
-  List<SungWord> timeWords(List<String> words) {
-    final tokens = _tokensOf(words);
-    final starts = _read([for (final word in tokens) ...word]).starts;
-    var next = 0;
-    return [
-      for (final (i, word) in words.indexed)
-        SungWord(
-          word,
-          _part.start + starts[next],
-          _part.start + starts[next += tokens[i].length],
-        ),
-    ];
-  }
-
-  /// The lines of a text with its times: one per time.
-  List<SungLine> timeLines(List<int> tokens) {
-    final words = _listener.vocabulary;
-    final lines = <List<int>>[[]];
-    for (final token in tokens) {
-      if (token < words.end) {
-        lines.last.add(token);
-      } else if (lines.last.isNotEmpty) {
-        lines.add([]);
-      }
-    }
-    lines.removeWhere((line) => words.decode(line).trim().isEmpty);
-    if (lines.isEmpty) return const [];
-    final starts = _read([for (final line in lines) ...line]).starts;
-    var first = 0;
-    return [
-      for (final line in lines)
-        for (final sung in _shortened(
-          _wordsIn(line, starts.sublist(first, (first += line.length) + 1)),
-        ))
-          SungLine(
-            sung.map((word) => word.text).join(_isUnspaced ? '' : ' '),
-            sung,
-          ),
-    ];
-  }
-
-  /// Written without spaces: every character is taken for a word.
-  bool get _isUnspaced =>
-      const {'zh', 'yue', 'ja', 'th', 'lo', 'my', 'km'}.contains(_language);
-
-  /// The words [tokens] make, which are sung from [starts] on.
-  List<SungWord> _wordsIn(List<int> tokens, List<double> starts) {
-    final vocabulary = _listener.vocabulary;
-    final words = <(int, int)>[];
-    for (var from = 0; from < tokens.length;) {
-      var to = from + 1;
-      while (to < tokens.length &&
-          !(_isUnspaced
-              ? vocabulary.isWhole(tokens.sublist(from, to))
-              : vocabulary.beginsWord(tokens[to]))) {
-        to++;
-      }
-      bool isSign((int, int) word) => lettersOf(
-        vocabulary.decode(tokens.sublist(word.$1, word.$2)),
-      ).isEmpty;
-      // A sign on its own goes with its neighbour.
-      if (words.isNotEmpty && (isSign((from, to)) || isSign(words.last))) {
-        words.last = (words.last.$1, to);
-      } else {
-        words.add((from, to));
-      }
-      from = to;
-    }
-    return [
-      for (final (from, to) in words)
-        SungWord(
-          vocabulary.decode(tokens.sublist(from, to)).trim(),
-          _part.start + starts[from],
-          _part.start + starts[to],
-        ),
-    ];
-  }
-
-  static const int _longestLine = 60;
-  static final RegExp _pause = RegExp(r'[,.;:!?…]$');
-
-  /// [words] cut where the singer breathes, until each part fits on a line.
-  static List<List<SungWord>> _shortened(List<SungWord> words) {
-    int lengthOf(Iterable<SungWord> words) =>
-        words.fold(0, (sum, word) => sum + word.text.length + 1);
-    final length = lengthOf(words);
-    if (length <= _longestLine || words.length < 4) return [words];
-    var (best, cut) = (double.negativeInfinity, words.length ~/ 2);
-    for (var i = 1; i < words.length; i++) {
-      final before = lengthOf(words.take(i)) / length;
-      if (before < 0.25 || before > 0.75) continue;
-      final score =
-          words[i].start -
-          words[i - 1].start +
-          (_pause.hasMatch(words[i - 1].text) ? 1 : 0) -
-          2 * (before - 0.5).abs();
-      if (score > best) (best, cut) = (score, i);
-    }
-    return [
-      ..._shortened(words.sublist(0, cut)),
-      ..._shortened(words.sublist(cut)),
-    ];
   }
 }

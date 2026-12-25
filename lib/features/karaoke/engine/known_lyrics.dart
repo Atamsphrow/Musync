@@ -1,195 +1,357 @@
 /// PC : retrouver où sont chantées des paroles que l'on connaît déjà.
 ///
-/// Whisper a d'abord écrit ce qu'il entendait, fautes comprises. Les suites
-/// de lettres communes donnent des repères sûrs ; entre eux, c'est lui qui
-/// dit dans quel passage chaque mot se lit le mieux.
+/// Whisper lit les paroles en écoutant un passage du morceau : les mots qui y
+/// sont chantés prennent leur temps, les autres s'écrasent au même instant.
+/// Il s'y perd quand on lui en donne trop : on part donc de repères sûrs, ce
+/// qu'il a entendu de lui-même, puis on resserre à chaque lecture.
 library;
 
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:musync/core/utils/text_search.dart';
+import 'package:musync/features/karaoke/engine/letter_matching.dart';
 
-final RegExp _notLetters = RegExp(r'[^\p{L}\p{N}]', unicode: true);
+/// How a word fits in a passage it was read along with.
+class WordFit {
+  const WordFit({required this.odds, required this.seconds});
 
-/// What is left of [text] to compare: neither accents, capitals nor signs.
-String lettersOf(String text) =>
-    foldForSearch(text).replaceAll(_notLetters, '');
+  /// How likely it is there after the words before it, as a logarithm.
+  final double odds;
 
-/// Pairs the letters of two texts, in order, as (place in [known], place in
-/// [heard]): those that read the same on the best way through both.
-List<(int, int)> matchLetters(String known, String heard) {
-  const wrong = -1.0;
-  const missing = -0.6;
-  final width = heard.length + 1;
-  final came = Uint8List((known.length + 1) * width)
-    ..fillRange(1, width, _left);
-  var above = Float64List.fromList([
-    for (var j = 0; j < width; j++) j * missing,
-  ]);
-  var row = Float64List(width);
-  for (var i = 1; i <= known.length; i++) {
-    row[0] = i * missing;
-    came[i * width] = _above;
-    final letter = known.codeUnitAt(i - 1);
-    for (var j = 1; j < width; j++) {
-      final both =
-          above[j - 1] + (heard.codeUnitAt(j - 1) == letter ? 1 : wrong);
-      final skipKnown = above[j] + missing;
-      final skipHeard = row[j - 1] + missing;
-      final best = math.max(both, skipKnown);
-      if (skipHeard > best) {
-        row[j] = skipHeard;
-        came[i * width + j] = _left;
-      } else {
-        row[j] = best;
-        came[i * width + j] = both >= skipKnown ? _both : _above;
+  /// How long it is sung for.
+  final double seconds;
+}
+
+/// A passage of the song, and what Whisper wrote down for it by itself.
+class HeardPassage {
+  const HeardPassage(this.text, {required this.sungFor});
+
+  final String text;
+
+  /// How long somebody sings, in seconds.
+  final double sungFor;
+}
+
+/// Shares the words of known lyrics out between the passages of a song.
+class LyricsPlacement {
+  /// [sizes] tells how many tokens each word takes, and [lineEnds] after how
+  /// many words each line ends. [fit] reads the words from one place to
+  /// another along with a passage: as many of them as it can.
+  LyricsPlacement({
+    required List<String> words,
+    required List<int> lineEnds,
+    required List<int> sizes,
+    required this.passages,
+    required this.fit,
+  }) : _words = [for (final word in words) lettersOf(word)],
+       _lineStarts = {0, ...lineEnds} {
+    _lettersBefore = _sumsOf([for (final word in _words) _lengthOf(word)]);
+    _tokensBefore = _sumsOf(sizes);
+  }
+
+  final List<HeardPassage> passages;
+  final List<WordFit> Function(int passage, int from, int to) fit;
+
+  final List<String> _words;
+  final Set<int> _lineStarts;
+  late final List<int> _lettersBefore;
+  late final List<int> _tokensBefore;
+
+  static int _lengthOf(String word) => math.max(1, word.length);
+
+  static List<int> _sumsOf(List<int> values) {
+    var sum = 0;
+    return [0, for (final value in values) sum += value];
+  }
+
+  /// The readings already made: the same words are often asked for again.
+  final Map<(int, int, int), List<WordFit>> _readings = {};
+
+  late final String _known = _words.join();
+  late final List<String> _heard = [
+    for (final passage in passages) lettersOf(passage.text),
+  ];
+  late final List<List<(int, int)>> _phrases = phrasesHeard(
+    _known,
+    _heard.join(),
+  );
+
+  double get _sungFor =>
+      passages.fold(0, (sum, passage) => sum + passage.sungFor);
+
+  /// Any two songs have less than this share of their phrases in common.
+  static const double _chance = 0.05;
+  static const int _fewestLetters = 40;
+  static const double _sameLetters = 0.8;
+
+  /// Whether these seem to be the lyrics of another song: next to nothing of
+  /// them was heard. Nobody can tell when Whisper writes with other letters.
+  bool get isAnotherSong {
+    final heard = _heard.join();
+    final letters = {..._known.split('')};
+    final readable = heard.split('').where(letters.contains).length;
+    final least = math.min(_known.length, heard.length);
+    if (least < _fewestLetters || readable < _sameLetters * heard.length) {
+      return false;
+    }
+    final common = _phrases.fold(0, (sum, phrase) => sum + phrase.length);
+    return common < _chance * least;
+  }
+
+  static const int _mostReadings = 4;
+
+  /// How many words more to read, before and after those found last.
+  static const int _surroundings = 12;
+
+  /// For each passage, the first word sung there and the one after the last.
+  List<(int, int)> find() {
+    final widest = _ranges();
+    var shares = _shareOut(widest);
+    for (var reading = 1; reading < _mostReadings; reading++) {
+      final last = shares;
+      shares = _shareOut(_around(last, widest));
+      if (shares.indexed.every((share) => share.$2 == last[share.$1])) break;
+    }
+    return shares;
+  }
+
+  List<(int, int)> _around(List<(int, int)> shares, List<(int, int)> widest) {
+    final ranges = <(int, int)>[];
+    var last = 0;
+    for (final (i, (from, to)) in shares.indexed) {
+      // When nothing seems to be sung here, look after the words before.
+      final first = from == to ? math.min(from, last) : from;
+      final start = math.max(widest[i].$1, first - _surroundings);
+      final end = math.min(widest[i].$2, to + _surroundings);
+      ranges.add((start, math.max(start, end)));
+      last = to;
+    }
+    return ranges;
+  }
+
+  /// Read all at once, more tokens than this lead Whisper astray.
+  static const int _mostTokens = 200;
+
+  /// The words each passage may hold: from the last sure one of the passages
+  /// before to the first sure one of those after.
+  List<(int, int)> _ranges() {
+    final sure = _sureWords();
+    final count = passages.length;
+    final from = List.filled(count, 0);
+    final to = List.filled(count, _words.length);
+    for (var i = 1; i < count; i++) {
+      from[i] = sure[i - 1]?.$2 ?? from[i - 1];
+    }
+    for (var i = count - 2; i >= 0; i--) {
+      to[i] = sure[i + 1]?.$1 ?? to[i + 1];
+    }
+    final expected = _expectedLetters(sure);
+    return [
+      for (var i = 0; i < count; i++)
+        _narrowed(from[i], math.max(from[i], to[i]), expected[i]),
+    ];
+  }
+
+  /// What can be read of the words [from] to [to], around the letters
+  /// [expected].
+  (int, int) _narrowed(int from, int to, (double, double) expected) {
+    int tokens(int from, int to) => _tokensBefore[to] - _tokensBefore[from];
+    if (tokens(from, to) <= _mostTokens) return (from, to);
+    int wordAt(double letter) {
+      final next = _lettersBefore.indexWhere((before) => before > letter);
+      return (next < 0 ? _words.length : next - 1).clamp(from, to);
+    }
+
+    var first = wordAt(math.max(0, expected.$1));
+    var last = math.min(to, wordAt(expected.$2) + 1);
+    while (tokens(first, last) < _mostTokens) {
+      if (first > from) first--;
+      if (last < to) last++;
+    }
+    return (first, last);
+  }
+
+  /// The letters each passage should hold, were they sung at an even pace
+  /// between two sure passages. With as many again on each side.
+  List<(double, double)> _expectedLetters(Map<int, (int, int)> sure) {
+    final letters = _lettersBefore.last.toDouble();
+    final starts = <double>[];
+    var time = 0.0;
+    for (final passage in passages) {
+      starts.add(time);
+      time += passage.sungFor;
+    }
+    final known = [
+      (0.0, 0.0),
+      for (final (i, passage) in passages.indexed)
+        if (sure[i] case (final from, final to))
+          (
+            starts[i] + passage.sungFor / 2,
+            (_lettersBefore[from] + _lettersBefore[to]) / 2,
+          ),
+      (time, letters),
+    ];
+    double at(double time) {
+      final next = known.indexWhere((point) => point.$1 >= time, 1);
+      final (t1, l1) = next < 0 ? known.last : known[next];
+      final (t0, l0) = known[(next < 0 ? known.length - 1 : next) - 1];
+      return t1 <= t0 ? l1 : l0 + (l1 - l0) * (time - t0) / (t1 - t0);
+    }
+
+    return [
+      for (final (i, passage) in passages.indexed)
+        () {
+          final from = at(starts[i]);
+          final to = at(starts[i] + passage.sungFor);
+          final room = math.max(to - from, letters * passage.sungFor / time);
+          return (from - room, to + room);
+        }(),
+    ];
+  }
+
+  /// The words Whisper wrote down by itself, by passage: the first one, and
+  /// the one after the last. Of a chorus, nobody knows which one was heard:
+  /// only the phrases found once in the lyrics are sure.
+  Map<int, (int, int)> _sureWords() {
+    final wordOf = [
+      for (final (i, word) in _words.indexed) ...List.filled(word.length, i),
+    ];
+    final passageOf = [
+      for (final (i, text) in _heard.indexed) ...List.filled(text.length, i),
+    ];
+    final found = <int, List<int>>{};
+    for (final phrase in _phrases) {
+      final text = _known.substring(phrase.first.$1, phrase.last.$1 + 1);
+      if (_known.indexOf(text) != _known.lastIndexOf(text)) continue;
+      for (final (i, j) in phrase) {
+        (found[wordOf[i]] ??= []).add(passageOf[j]);
       }
     }
-    (above, row) = (row, above);
-  }
-  final pairs = <(int, int)>[];
-  for (var (i, j) = (known.length, heard.length); i > 0 || j > 0;) {
-    final way = came[i * width + j];
-    if (way != _left) i--;
-    if (way != _above) j--;
-    if (way == _both && known.codeUnitAt(i) == heard.codeUnitAt(j)) {
-      pairs.add((i, j));
+    final sure = <int, (int, int)>{};
+    for (final MapEntry(key: word, value: places) in found.entries) {
+      if (places.length < math.min(3, _words[word].length)) continue;
+      sure.update(
+        places[places.length ~/ 2],
+        (words) => (words.$1, word + 1),
+        ifAbsent: () => (word, word + 1),
+      );
     }
+    return sure;
   }
-  return pairs.reversed.toList();
-}
 
-const int _both = 0;
-const int _above = 1;
-const int _left = 2;
+  // What follows is in logarithms of odds.
 
-/// The runs of at least [least] neighbours in [pairs]: shorter ones are only
-/// chance.
-List<(int, int)> sureRuns(List<(int, int)> pairs, {int least = 8}) {
-  const nearby = 2;
-  final sure = <(int, int)>[];
-  var run = <(int, int)>[];
-  for (final pair in pairs) {
-    if (run.lastOrNull case (
-      final i,
-      final j,
-    ) when pair.$1 - i > nearby || pair.$2 - j > nearby) {
-      if (run.length >= least) sure.addAll(run);
-      run = [];
+  /// What leaving a word out costs, and each of its letters: one Whisper
+  /// finds hard to read costs more.
+  static const double _unsung = -3;
+  static const double _unsungLetter = -0.8;
+
+  /// What changing passages in the middle of a line costs.
+  static const double _cutLine = -1;
+
+  /// The best way to share the words out, each passage taking neighbours from
+  /// its range in [ranges].
+  List<(int, int)> _shareOut(List<(int, int)> ranges) {
+    final count = _words.length;
+    final fits = [
+      for (final (i, (from, to)) in ranges.indexed)
+        from < to
+            ? _readings[(i, from, to)] ??= fit(i, from, to)
+            : const <WordFit>[],
+    ];
+    final usual = _usualOdds(ranges, fits);
+    final unsung = [
+      for (final word in _words)
+        _unsung + (_unsungLetter + usual) * _lengthOf(word),
+    ];
+    double cut(int word) =>
+        word == count || _lineStarts.contains(word) ? 0 : _cutLine;
+
+    // The best total once the first words are placed, passage after passage.
+    var best = Float64List(count + 1);
+    for (var i = 0; i < count; i++) {
+      best[i + 1] = best[i] + unsung[i];
     }
-    run.add(pair);
-  }
-  return [...sure, if (run.length >= least) ...run];
-}
-
-/// Shares [words] out between the passages of a song: for each one, the first
-/// word sung there and the one after the last.
-///
-/// [heard] is what Whisper wrote down for each passage. [fit] says how likely
-/// each of the words from one place to another is in a passage, as
-/// logarithms, for as many of them as it can take.
-List<(int, int)> shareOut({
-  required List<String> words,
-  required List<String> heard,
-  required List<double> Function(int part, int from, int to) fit,
-}) {
-  final marks = _marks(words, heard);
-  final count = heard.length;
-  // Between the last sure word of the passages before and the first of those
-  // after, a word may belong here.
-  final from = List.filled(count, 0);
-  final to = List.filled(count, words.length);
-  for (var part = 1; part < count; part++) {
-    from[part] = marks[part - 1]?.$2 ?? from[part - 1];
-  }
-  for (var part = count - 2; part >= 0; part--) {
-    to[part] = marks[part + 1]?.$1 ?? to[part + 1];
-  }
-
-  // The best total once the first words are placed, passage after passage.
-  var best = Float64List.fromList([
-    for (var i = 0; i <= words.length; i++) i * _unsung,
-  ]);
-  final starts = <Int32List>[];
-  final skipped = <Uint8List>[];
-  for (var part = 0; part < count; part++) {
-    final first = from[part];
-    final odds = first < to[part]
-        ? fit(part, first, to[part])
-        : const <double>[];
-    final sums = Float64List(odds.length + 1);
-    for (final (i, value) in odds.indexed) {
-      sums[i + 1] = sums[i] + value;
-    }
-    // At first, nothing is sung here.
-    final next = Float64List.fromList(best);
-    final start = Int32List.fromList([
-      for (var i = 0; i <= words.length; i++) i,
-    ]);
-    for (var a = first; a < first + odds.length; a++) {
-      for (var b = a + 1; b <= first + odds.length; b++) {
-        final total = best[a] + sums[b - first] - sums[a - first];
-        if (total > next[b]) {
-          next[b] = total;
-          start[b] = a;
+    final starts = <List<int>>[];
+    final skipped = <Uint8List>[];
+    for (final (i, (first, _)) in ranges.indexed) {
+      final scores = _scoresOf(fits[i], first, usual);
+      final last = first + fits[i].length;
+      // At first, nothing is sung here.
+      final next = Float64List.fromList(best);
+      final start = [for (var word = 0; word <= count; word++) word];
+      for (var from = first; from < last; from++) {
+        final before = best[from] + cut(from) - scores[from - first];
+        for (var to = from + 1; to <= last; to++) {
+          final total = before + scores[to - first] + cut(to);
+          if (total > next[to]) {
+            next[to] = total;
+            start[to] = from;
+          }
         }
       }
+      final skip = Uint8List(count + 1);
+      for (var word = 1; word <= count; word++) {
+        final total = next[word - 1] + unsung[word - 1];
+        if (total > next[word]) {
+          next[word] = total;
+          skip[word] = 1;
+        }
+      }
+      best = next;
+      starts.add(start);
+      skipped.add(skip);
     }
-    final skip = Uint8List(words.length + 1);
-    for (var i = 1; i <= words.length; i++) {
-      if (next[i - 1] + _unsung > next[i]) {
-        next[i] = next[i - 1] + _unsung;
-        skip[i] = 1;
+
+    final shares = List.filled(ranges.length, (0, 0));
+    var end = count;
+    for (var i = ranges.length - 1; i >= 0; i--) {
+      while (skipped[i][end] == 1) {
+        end--;
+      }
+      shares[i] = (starts[i][end], end);
+      end = starts[i][end];
+    }
+    return shares;
+  }
+
+  /// What a word loses at most for being unlikely: Whisper does not know every
+  /// name.
+  static const double _mostUnlikely = -10;
+
+  /// What each letter of a word costs when there is no time to sing it, in
+  /// less than this share of the usual time.
+  static const double _squashed = -0.6;
+  static const double _shortest = 0.35;
+
+  /// How well the words from [first] on fit, added up.
+  Float64List _scoresOf(List<WordFit> fits, int first, double usual) {
+    final pace = _sungFor / _lettersBefore.last;
+    final scores = Float64List(fits.length + 1);
+    for (final (i, fit) in fits.indexed) {
+      final letters = _lengthOf(_words[first + i]);
+      final time = fit.seconds / (_shortest * pace * letters);
+      scores[i + 1] =
+          scores[i] +
+          math.max(fit.odds, _mostUnlikely + usual * letters) +
+          _squashed * letters * (1 - math.min(1, time));
+    }
+    return scores;
+  }
+
+  /// How likely a letter is where its word fits best: nearly 0 in a language
+  /// Whisper knows well, much less in one it hardly ever heard.
+  double _usualOdds(List<(int, int)> ranges, List<List<WordFit>> fits) {
+    final best = <int, double>{};
+    for (final (i, passage) in fits.indexed) {
+      for (final (j, fit) in passage.indexed) {
+        final word = ranges[i].$1 + j;
+        final odds = fit.odds / _lengthOf(_words[word]);
+        best[word] = math.max(best[word] ?? odds, odds);
       }
     }
-    best = next;
-    starts.add(start);
-    skipped.add(skip);
+    if (best.isEmpty) return 0;
+    final sorted = best.values.toList()..sort();
+    return sorted[sorted.length ~/ 2];
   }
-  final shares = List.filled(count, (0, 0));
-  var end = words.length;
-  for (var part = count - 1; part >= 0; part--) {
-    while (skipped[part][end] == 1) {
-      end--;
-    }
-    shares[part] = (starts[part][end], end);
-    end = starts[part][end];
-  }
-  return shares;
-}
-
-/// Leaving a word out costs as much as a very unlikely one.
-const double _unsung = -14;
-
-/// The sure words of each passage: the first one, and the one after the last.
-Map<int, (int, int)> _marks(List<String> words, List<String> heard) {
-  final known = <int>[];
-  final knownText = StringBuffer();
-  for (final (i, word) in words.indexed) {
-    final letters = lettersOf(word);
-    knownText.write(letters);
-    known.addAll(List.filled(letters.length, i));
-  }
-  final parts = <int>[];
-  final heardText = StringBuffer();
-  for (final (part, text) in heard.indexed) {
-    final letters = lettersOf(text);
-    heardText.write(letters);
-    parts.addAll(List.filled(letters.length, part));
-  }
-  final found = <int, List<int>>{};
-  for (final (i, j) in sureRuns(matchLetters('$knownText', '$heardText'))) {
-    (found[known[i]] ??= []).add(parts[j]);
-  }
-  final marks = <int, (int, int)>{};
-  for (final MapEntry(key: word, value: places) in found.entries) {
-    if (places.length < math.min(3, lettersOf(words[word]).length)) continue;
-    marks.update(
-      places[places.length ~/ 2],
-      (mark) => (mark.$1, word + 1),
-      ifAbsent: () => (word, word + 1),
-    );
-  }
-  return marks;
 }

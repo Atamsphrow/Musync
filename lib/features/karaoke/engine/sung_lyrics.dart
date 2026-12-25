@@ -4,6 +4,7 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:musync/features/karaoke/engine/letter_matching.dart';
 import 'package:musync/features/karaoke/engine/singing.dart';
 
 /// A word, and when it is sung, in seconds.
@@ -13,6 +14,8 @@ class SungWord {
   final String text;
   final double start;
   final double end;
+
+  double get seconds => end - start;
 }
 
 class SungLine {
@@ -24,24 +27,32 @@ class SungLine {
   final List<SungWord> words;
 }
 
-/// [lines] with their edges where the voice starts and stops: Whisper follows
-/// the words, and a silence before or after them goes to whichever is near.
-List<SungLine> tightened(List<SungLine> lines, Float64List loudness) {
+/// Nobody sings a letter faster than this.
+const double _shortestLetter = 0.02;
+
+/// How long a letter is usually sung for. There is at least one of [words].
+double paceOf(Iterable<SungWord> words) {
   final paces = [
-    for (final line in lines)
-      for (final word in line.words)
-        (word.end - word.start) / math.max(1, word.text.length),
+    for (final word in words) word.seconds / letterCount(word.text),
   ]..sort();
-  if (paces.isEmpty) return lines;
-  final pace = paces[paces.length ~/ 2];
+  return math.max(_shortestLetter, paces[paces.length ~/ 2]);
+}
+
+/// [lines] with their words where the voice says they are: Whisper follows
+/// the words, and a silence goes to whichever is next to it.
+List<SungLine> tightened(List<SungLine> lines, Float64List loudness) {
+  final words = [for (final line in lines) ...line.words];
+  if (words.isEmpty) return lines;
+  final pace = paceOf(words);
+  final next = _evened(words, pace).iterator;
   return [
     for (final line in lines)
       SungLine(line.text, [
-        for (final (i, word) in line.words.indexed)
+        for (var i = 0; i < line.words.length; i++)
           _tightened(
-            word,
+            (next..moveNext()).current,
             loudness,
-            longest: 2 * math.max(0.25, pace * word.text.length),
+            pace: pace,
             isFirst: i == 0,
             isLast: i == line.words.length - 1,
           ),
@@ -49,30 +60,76 @@ List<SungLine> tightened(List<SungLine> lines, Float64List loudness) {
   ];
 }
 
+/// [words] with the same time for each « oh » of a long series: Whisper loses
+/// count of them, and gives some no time at all.
+List<SungWord> _evened(List<SungWord> words, double pace) {
+  const least = 3;
+  const shortest = 0.35;
+  final even = <SungWord>[];
+  while (even.length < words.length) {
+    final first = even.length;
+    final letters = lettersOf(words[first].text);
+    final same = words
+        .skip(first)
+        .takeWhile((word) => lettersOf(word.text) == letters)
+        .toList();
+    final usual = pace * letterCount(words[first].text);
+    if (same.length < least ||
+        same.every((word) => word.seconds >= shortest * usual)) {
+      even.addAll(same);
+      continue;
+    }
+    final start = same.first.start;
+    final each = (same.last.end - start) / same.length;
+    even.addAll([
+      for (final (i, word) in same.indexed)
+        SungWord(word.text, start + i * each, start + (i + 1) * each),
+    ]);
+  }
+  return even;
+}
+
 /// How far behind the voice its words are found, on average.
 const double _late = 0.08;
+
+/// A word takes no less than this, however short.
+const double _shortestWord = 0.25;
 
 SungWord _tightened(
   SungWord word,
   Float64List loudness, {
-  required double longest,
+  required double pace,
   required bool isFirst,
   required bool isLast,
 }) {
+  final usual = math.max(_shortestWord, pace * letterCount(word.text));
   var (start, end) = (word.start, word.end);
   if (isFirst) {
-    start = _afterLastPause(loudness, start, end);
-    if (end - start > longest) start = end - longest;
+    start = _afterLastPause(loudness, start, end, _shortestPause);
+    // Whatever was sung before the line is not in the lyrics.
+    start = math.max(start, end - 2 * usual);
+  } else if (word.seconds > usual) {
+    start = _afterLastPause(loudness, start, end, _shortestBreath);
   }
   if (isLast) end = _beforeLongPause(loudness, start, end);
   return SungWord(word.text, start + _late, end + _late);
 }
 
 /// A pause is quieter than this next to the loudest moment of the word.
-const double _quietShare = 0.3;
+const double _quietShare = 0.4;
+
+// In frames.
 const int _shortestPause = 3;
 
-double _afterLastPause(Float64List loudness, double start, double end) {
+/// Within a line, less than this is only a consonant.
+const int _shortestBreath = 8;
+
+double _afterLastPause(
+  Float64List loudness,
+  double start,
+  double end,
+  int shortest,
+) {
   final (from, to) = _frames(loudness, start, end);
   final quiet = _quietShare * _loudest(loudness, from, to);
   var (pause, sung) = (0, start);
@@ -81,7 +138,7 @@ double _afterLastPause(Float64List loudness, double start, double end) {
       pause++;
       continue;
     }
-    if (pause >= _shortestPause) sung = i / Singing.framesPerSecond;
+    if (pause >= shortest) sung = i / Singing.framesPerSecond;
     pause = 0;
   }
   return sung;

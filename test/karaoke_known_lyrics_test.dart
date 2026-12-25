@@ -1,0 +1,518 @@
+/// PC : écrire des paroles ou caler celles que l'on a, avec un Whisper simulé
+/// qui se comporte comme le vrai : il donne leur temps aux mots chantés, et
+/// écrase les autres.
+library;
+
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:musync/features/karaoke/engine/known_lyrics.dart';
+import 'package:musync/features/karaoke/engine/letter_matching.dart';
+import 'package:musync/features/karaoke/engine/lyrics_writer.dart';
+import 'package:musync/features/karaoke/engine/missing_words.dart';
+import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
+import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
+import 'package:musync/features/karaoke/engine/whisper_listener.dart';
+import 'package:musync/features/karaoke/engine/whisper_vocabulary.dart';
+
+import 'helpers/tiny_tokenizer.dart';
+import 'helpers/tone.dart';
+
+const String _verse = 'the night is young and the city calls my name';
+const String _second = 'we run along the river under yellow lamps';
+const String _chorus = 'get a taste of my bad side come with me tonight';
+const String _bridge = 'nobody told us how the summer would be gone';
+
+/// The words of a passage and when each one starts, in seconds from its
+/// beginning; and when the last one ends.
+class _Sung {
+  _Sung(List<String> lines) {
+    // The passage begins a little before the voice.
+    var time = 0.4;
+    for (final word in lines.join(' ').split(' ')) {
+      words.add(word);
+      starts.add(time);
+      time += 0.1 + 0.05 * word.length;
+    }
+    starts.add(time);
+  }
+
+  final List<String> words = [];
+  final List<double> starts = [];
+
+  double get seconds => starts.last + 0.4;
+}
+
+class _Passage implements OnnxTensor {
+  _Passage(this.sung);
+
+  final _Sung sung;
+
+  @override
+  void dispose() {}
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Whisper, for a song with the given passages.
+class _Whisper implements WhisperListener {
+  _Whisper(
+    this.vocabulary,
+    List<List<String>> song, {
+    this.written = const {},
+    this.languages = const {'en': 0.9, 'mg': 0.1},
+    this.oddsOfLetter = -0.02,
+  }) : passages = [for (final lines in song) _Sung(lines)];
+
+  @override
+  final WhisperVocabulary vocabulary;
+  final List<_Sung> passages;
+
+  /// What it writes for some of the passages, instead of what is sung.
+  final Map<int, String> written;
+  final Map<String, double> languages;
+  final double oddsOfLetter;
+
+  final List<String> asked = [];
+  int _next = 0;
+
+  /// When each word of the song starts.
+  List<double> get truth => [
+    for (final (i, passage) in passages.indexed)
+      for (var word = 0; word < passage.words.length; word++)
+        startOf(i) + passage.starts[word],
+  ];
+
+  static const double _silence = 5;
+
+  double startOf(int passage) =>
+      _silence +
+      passages
+          .take(passage)
+          .fold(0, (sum, passage) => sum + passage.seconds + _silence);
+
+  @override
+  OnnxTensor listen(Float32List sound) => _Passage(passages[_next++]);
+
+  @override
+  Map<String, double> languagesOf(OnnxTensor heard) => languages;
+
+  @override
+  HeardText write(
+    OnnxTensor heard, {
+    required String language,
+    required double seconds,
+  }) {
+    asked.add(language);
+    final sung = (heard as _Passage).sung;
+    final text = written[passages.indexOf(sung)] ?? sung.words.join(' ');
+    return HeardText([
+      vocabulary.firstTime,
+      ...vocabulary.encode(' $text'),
+      vocabulary.firstTime + (sung.starts.last * 50).round(),
+    ], -0.3);
+  }
+
+  @override
+  ReadText read(
+    OnnxTensor heard,
+    List<int> tokens, {
+    required String language,
+    required double seconds,
+  }) {
+    final sung = (heard as _Passage).sung;
+    final words = <List<int>>[];
+    for (final token in tokens) {
+      if (words.isEmpty || vocabulary.beginsWord(token)) words.add([]);
+      words.last.add(token);
+    }
+    final texts = [for (final word in words) vocabulary.decode(word).trim()];
+    final places = _placesOf(texts, sung.words);
+    final odds = <double>[];
+    final starts = <double>[];
+    var time = sung.starts.first;
+    for (final (i, word) in words.indexed) {
+      final place = places[i];
+      final from = place == null ? time : sung.starts[place];
+      final to = place == null ? time : sung.starts[place + 1];
+      for (var k = 0; k < word.length; k++) {
+        // A word of the song seems likely wherever it is read.
+        odds.add(place == null && !sung.words.contains(texts[i]) ? -4 : 0);
+        odds.last += oddsOfLetter * texts[i].length / word.length;
+        starts.add(from + (to - from) * k / word.length);
+      }
+      time = to;
+    }
+    return ReadText(odds, [...starts, time]);
+  }
+
+  /// Which word of [sung] each of [read] is, following both in order.
+  static List<int?> _placesOf(List<String> read, List<String> sung) {
+    final best = [
+      for (var i = 0; i <= read.length; i++) List.filled(sung.length + 1, 0),
+    ];
+    for (var i = read.length - 1; i >= 0; i--) {
+      for (var j = sung.length - 1; j >= 0; j--) {
+        best[i][j] = read[i] == sung[j]
+            ? best[i + 1][j + 1] + 1
+            : math.max(best[i + 1][j], best[i][j + 1]);
+      }
+    }
+    final places = List<int?>.filled(read.length, null);
+    for (var (i, j) = (0, 0); i < read.length && j < sung.length;) {
+      if (read[i] == sung[j]) {
+        places[i++] = j++;
+      } else {
+        best[i + 1][j] >= best[i][j + 1] ? i++ : j++;
+      }
+    }
+    return places;
+  }
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  late Directory folder;
+  late WhisperVocabulary vocabulary;
+  setUp(() {
+    folder = Directory.systemTemp.createTempSync('paroles ');
+    final file = File('${folder.path}/mots.json')
+      ..writeAsStringSync(tinyTokenizer());
+    vocabulary = WhisperVocabulary.read(file);
+  });
+  tearDown(() => folder.deleteSync(recursive: true));
+
+  group('écrit les paroles', () {
+    final progress = <double>[];
+
+    WrittenLyrics write(_Whisper whisper, {List<String>? known, String? as}) {
+      final count = whisper.passages.length;
+      final voice =
+          toneIn(File('${folder.path}/voix.wav'), whisper.startOf(count), [
+            for (final (i, passage) in whisper.passages.indexed)
+              (
+                whisper.startOf(i) + passage.starts.first,
+                whisper.startOf(i) + passage.starts.last,
+              ),
+          ]);
+      progress.clear();
+      try {
+        return LyricsWriter(
+          whisper,
+          onProgress: progress.add,
+        ).write(voice, known: known, language: as);
+      } finally {
+        voice.close();
+      }
+    }
+
+    List<SungWord> wordsOf(WrittenLyrics lyrics) => [
+      for (final line in lyrics.lines) ...line.words,
+    ];
+
+    /// Every word of every line is there, one after the other.
+    void expectComplete(WrittenLyrics lyrics, List<String> known) {
+      expect(lyrics.isKnown, isTrue);
+      expect(lyrics.lines.map((line) => line.text), known);
+      for (final line in lyrics.lines) {
+        expect(line.words.map((word) => word.text).join(' '), line.text);
+      }
+      var last = 0.0;
+      for (final word in wordsOf(lyrics)) {
+        expect(word.start, greaterThanOrEqualTo(last), reason: word.text);
+        expect(word.end, greaterThanOrEqualTo(word.start), reason: word.text);
+        last = word.start;
+      }
+    }
+
+    void expectTimes(Iterable<SungWord> words, List<double> truth) {
+      expect(words, hasLength(truth.length));
+      for (final (i, word) in words.indexed) {
+        expect(word.start, closeTo(truth[i], 0.15), reason: '$i ${word.text}');
+      }
+    }
+
+    const song = [
+      [_verse, _chorus],
+      [_second, _chorus],
+      [_bridge],
+      [_chorus, _chorus],
+    ];
+    final lines = [for (final passage in song) ...passage];
+
+    test('cale celles que l’on a, mot par mot', () {
+      final whisper = _Whisper(vocabulary, song);
+      final lyrics = write(whisper, known: lines);
+      expectComplete(lyrics, lines);
+      expectTimes(wordsOf(lyrics), whisper.truth);
+      expect(lyrics.language, 'en');
+      expect(progress, isNot(contains(greaterThan(1))));
+      expect(progress, [...progress]..sort());
+      expect(progress.last, 1);
+    });
+
+    test('ne se trompe pas de refrain quand il en entend mal un', () {
+      // It only wrote the first one, which could as well be the second.
+      const song = [
+        [_verse],
+        [_chorus],
+        [_second, _chorus],
+        [_bridge],
+      ];
+      final lines = [for (final passage in song) ...passage];
+      final whisper = _Whisper(
+        vocabulary,
+        song,
+        written: {
+          0: 'the night is young and the sea is cold',
+          1: 'get a taste of my bad side',
+          2: 'oh oh oh',
+        },
+      );
+      final lyrics = write(whisper, known: lines);
+      expectComplete(lyrics, lines);
+      expectTimes(wordsOf(lyrics), whisper.truth);
+    });
+
+    test('y arrive même dans une langue qu’il ne connaît pas', () {
+      final whisper = _Whisper(
+        vocabulary,
+        song,
+        written: {for (var i = 0; i < song.length; i++) i: 'zzz xq zzz'},
+        languages: {'en': 0.2, 'mg': 0.1},
+        oddsOfLetter: -2,
+      );
+      final lyrics = write(whisper, known: lines);
+      expectComplete(lyrics, lines);
+      expectTimes(wordsOf(lyrics), whisper.truth);
+    });
+
+    test('laisse un moment aux lignes que personne ne chante', () {
+      const title = 'Lyrics by somebody else entirely';
+      const spoken = '(crowd cheering loudly everywhere)';
+      final known = [title, ...lines.take(2), spoken, ...lines.skip(2)];
+      final whisper = _Whisper(vocabulary, song);
+      final lyrics = write(whisper, known: known);
+      expectComplete(lyrics, known);
+      expectTimes([
+        for (final line in lyrics.lines)
+          if (line.text != title && line.text != spoken) ...line.words,
+      ], whisper.truth);
+      final [first, _, chorus, between, next, ...] = lyrics.lines;
+      expect(first.words.last.end, lessThan(whisper.truth.first + 0.15));
+      expect(between.words.first.start, greaterThan(chorus.words.last.end));
+      expect(between.words.last.end, lessThan(next.words.first.start));
+    });
+
+    test('un signe seul reste avec le mot d’à côté', () {
+      final known = ['« ${lines[0]} »', '- ${lines[1]} !', ...lines.skip(2)];
+      final whisper = _Whisper(vocabulary, song);
+      // The tiny vocabulary has no guillemets.
+      final plain = [
+        for (final line in known)
+          line.replaceAll('«', '<').replaceAll('»', '>'),
+      ];
+      final lyrics = write(whisper, known: plain);
+      expectComplete(lyrics, plain);
+      expect(lyrics.lines[0].words.first.text, '< the');
+      expect(lyrics.lines[1].words.first.text, '- get');
+      expect(lyrics.lines[1].words.last.text, 'tonight !');
+    });
+
+    test('préfère ce qu’il entend aux paroles d’une autre chanson', () {
+      const others = [
+        'I saw three ships come sailing in on Christmas day',
+        'And what was in those ships all three that morning',
+        'Pray whither sailed those ships so far from harbour',
+      ];
+      final whisper = _Whisper(vocabulary, song);
+      final lyrics = write(whisper, known: others);
+      expect(lyrics.isKnown, isFalse);
+      expect(
+        wordsOf(lyrics).map((word) => word.text).join(' '),
+        lines.join(' '),
+      );
+      expectTimes(wordsOf(lyrics), whisper.truth);
+      // In a language it hardly knows, it cannot tell.
+      final unsure = _Whisper(vocabulary, song, languages: const {'mg': 0.2});
+      expect(write(unsure, known: others).isKnown, isTrue);
+    });
+
+    test('écrit ce qu’il entend, en lignes qui tiennent à l’écran', () {
+      final whisper = _Whisper(vocabulary, song);
+      final lyrics = write(whisper, as: 'mg');
+      expect(lyrics.isKnown, isFalse);
+      expect(lyrics.language, 'mg');
+      expect(whisper.asked.toSet(), {'mg'});
+      expectTimes(wordsOf(lyrics), whisper.truth);
+      for (final line in lyrics.lines) {
+        expect(line.text.length, lessThanOrEqualTo(60));
+        expect(line.words.map((word) => word.text).join(' '), line.text);
+      }
+      expect(progress.last, 1);
+      // Known lyrics without a word are no lyrics.
+      expect(
+        write(_Whisper(vocabulary, song), known: ['', '♪']).isKnown,
+        isFalse,
+      );
+    });
+
+    test('dit quand il n’y a rien à écrire', () {
+      expect(
+        () => write(_Whisper(vocabulary, [])),
+        throwsA(isA<NoLyricsHeard>()),
+      );
+      const madeUp = 'Subtitles by the Amara.org community';
+      expect(
+        () => write(
+          _Whisper(
+            vocabulary,
+            const [
+              [_verse],
+            ],
+            written: {0: madeUp},
+          ),
+        ),
+        throwsA(isA<NoLyricsHeard>()),
+      );
+    });
+  });
+
+  test('retrouve les longues phrases malgré les fautes, pas les autres', () {
+    final known = lettersOf('Ça commence à l’aube, quand la ville s’éteint');
+    final heard = lettersOf('sa comence a lobe, le chat dort');
+    final phrases = phrasesHeard(known, heard);
+    expect(
+      [
+        for (final phrase in phrases)
+          known.substring(phrase.first.$1, phrase.last.$1 + 1),
+      ],
+      ['acommenceal'],
+    );
+  });
+
+  test('devine de quelle chanson il s’agit seulement s’il peut la lire', () {
+    LyricsPlacement placement(List<String> words, String heard) =>
+        LyricsPlacement(
+          words: words,
+          lineEnds: [words.length],
+          sizes: List.filled(words.length, 1),
+          passages: [HeardPassage(heard, sungFor: 10)],
+          fit: (_, _, _) => const [],
+        );
+    final words = '$_verse $_second'.split(' ');
+    expect(placement(words, '$_bridge $_chorus').isAnotherSong, isTrue);
+    expect(placement(words, '$_bridge $_second').isAnotherSong, isFalse);
+    // Too short, or written in Japanese: nobody can tell.
+    expect(placement(words, 'nobody told us').isAnotherSong, isFalse);
+    expect(placement(words, '夜は若くて街が呼ぶ' * 5).isAnotherSong, isFalse);
+  });
+
+  group('un mot introuvable', () {
+    SungWord at(String text, double start, double end) =>
+        SungWord(text, start, end);
+
+    /// The start and the end of each word, one after the other.
+    List<Matcher> times(List<double> seconds) => [
+      for (final value in seconds) closeTo(value, 1e-6),
+    ];
+    List<double> of(List<SungWord> words) => [
+      for (final word in words) ...[word.start, word.end],
+    ];
+
+    test('remplit le trou au milieu de sa ligne', () {
+      final words = completed(
+        ['la', 'belle', 'vie', 'ici'],
+        [at('la', 1, 1.4), null, null, at('ici', 5, 5.6)],
+        lineEnds: [4],
+        length: 60,
+      );
+      // 3.6 s for 8 letters.
+      expect(of(words), times([1, 1.4, 1.4, 3.65, 3.65, 5, 5, 5.6]));
+    });
+
+    test('se met près de sa ligne, et les lignes entières au milieu', () {
+      final words = completed(
+        ['la', 'vie', 'oh', 'ma', 'va'],
+        [at('la', 1, 1.4), null, null, null, at('va', 5, 5.4)],
+        lineEnds: [2, 3, 5],
+        length: 60,
+      );
+      // 0.2 s per letter: 3.6 s to fill with 1.4 s of words and two pauses.
+      expect(of(words), times([1, 1.4, 1.4, 2, 3.1, 3.5, 4.6, 5, 5, 5.4]));
+    });
+
+    test('au début ou à la fin, se colle au mot le plus proche', () {
+      final words = completed(
+        ['la', 'vie', 'va', 'la', 'vie'],
+        [null, null, at('va', 0.5, 0.9), null, null],
+        lineEnds: [2, 3, 5],
+        length: 1.4,
+      );
+      // 1 s of words in 0.5 s, before as well as after.
+      expect(
+        of(words),
+        times([0, 0.2, 0.2, 0.5, 0.5, 0.9, 0.9, 1.1, 1.1, 1.4]),
+      );
+    });
+  });
+
+  group('la voix a le dernier mot', () {
+    /// How loud a voice is: 1 during the given seconds, silent otherwise.
+    Float64List voice(double length, List<(double, double)> sung) {
+      final loudness = Float64List((length * 50).round());
+      for (final (from, to) in sung) {
+        loudness.fillRange((from * 50).round(), (to * 50).round(), 1);
+      }
+      return loudness;
+    }
+
+    // Whisper is a little late.
+    const late = 0.08;
+
+    test('un silence ne fait partie ni d’une ligne ni d’un mot', () {
+      final [line, _] = tightened([
+        const SungLine('la vie va', [
+          SungWord('la', 0, 4.2),
+          SungWord('vie', 4.2, 4.8),
+          SungWord('va', 4.8, 9),
+        ]),
+        const SungLine('oh ma belle vie', [
+          SungWord('oh', 9, 9.4),
+          SungWord('ma', 9.4, 9.8),
+          SungWord('belle', 9.8, 10.8),
+          SungWord('vie', 10.8, 11.4),
+        ]),
+      ], voice(12, [(4, 5), (7, 7.5), (9, 11.4)]));
+      final [la, vie, va] = line.words;
+      expect(la.start - late, closeTo(4, 0.03));
+      expect(la.end - late, closeTo(4.2, 0.03));
+      expect(vie.start - late, closeTo(4.2, 0.03));
+      expect(va.start - late, closeTo(7, 0.03));
+      expect(va.end - late, closeTo(7.5, 0.03));
+    });
+
+    test('une série de « oh » avance d’un pas égal', () {
+      final [line] = tightened([
+        const SungLine('oh oh oh oh vie', [
+          SungWord('oh', 1, 1),
+          SungWord('oh,', 1, 2.6),
+          SungWord('Oh', 2.6, 2.6),
+          SungWord('oh', 2.6, 3),
+          SungWord('vie', 3, 3.6),
+        ]),
+      ], voice(5, [(1, 3.6)]));
+      expect(
+        [for (final word in line.words) word.start - late],
+        [
+          for (final start in [1, 1.5, 2, 2.5, 3]) closeTo(start, 0.03),
+        ],
+      );
+    });
+  });
+}

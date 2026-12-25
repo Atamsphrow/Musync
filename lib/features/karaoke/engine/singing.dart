@@ -21,12 +21,13 @@ class SungPart {
 
 /// The passages of a song where somebody sings.
 class Singing {
-  Singing._(this.loudness, this.parts);
+  Singing._(this.loudness, this._threshold, this.parts);
 
   factory Singing.findIn(PcmFile voice) {
     final loudness = _loudnessOf(voice);
-    return Singing._(loudness, [
-      for (final (from, to) in _passages(loudness))
+    final threshold = _thresholdOf(loudness);
+    return Singing._(loudness, threshold, [
+      for (final (from, to) in _passages(loudness, threshold))
         SungPart(
           math.max(0, from - _margin) * _frame,
           math.min(loudness.length, to + _margin) * _frame,
@@ -50,7 +51,19 @@ class Singing {
 
   /// How loud the voice is, [framesPerSecond] times per second.
   final Float64List loudness;
+
+  /// How loud it is at least when somebody sings.
+  final double _threshold;
   final List<SungPart> parts;
+
+  /// How long somebody really sings in [part], in seconds.
+  double timeSungIn(SungPart part) {
+    var frames = 0;
+    for (var i = part.from ~/ _frame; i < part.to ~/ _frame; i++) {
+      if (loudness[i] > _threshold) frames++;
+    }
+    return math.max(_shortestPassage, frames) / framesPerSecond;
+  }
 
   static Float64List _loudnessOf(PcmFile voice) {
     const loudest = 32768;
@@ -74,11 +87,14 @@ class Singing {
     ]);
   }
 
-  static List<(int, int)> _passages(Float64List loudness) {
-    if (loudness.isEmpty) return const [];
+  static double _thresholdOf(Float64List loudness) {
+    if (loudness.isEmpty) return _silence;
     final sorted = Float64List.fromList(loudness)..sort();
     final loud = sorted[(0.95 * (sorted.length - 1)).round()];
-    final threshold = math.max(_quietShare * loud, _silence);
+    return math.max(_quietShare * loud, _silence);
+  }
+
+  static List<(int, int)> _passages(Float64List loudness, double threshold) {
     final sung = <(int, int)>[];
     for (var i = 0; i < loudness.length; i++) {
       if (loudness[i] <= threshold) continue;

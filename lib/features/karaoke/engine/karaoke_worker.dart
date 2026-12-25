@@ -55,10 +55,8 @@ Future<void> runKaraokeWorker() async {
   exit(0);
 }
 
-bool _isMemory(String error) => RegExp(
-  'allocat|out ?of ?memory',
-  caseSensitive: false,
-).hasMatch(error);
+bool _isMemory(String error) =>
+    RegExp('allocat|out ?of ?memory', caseSensitive: false).hasMatch(error);
 
 /// How far ahead of the ear the player reads.
 const Duration _readAhead = Duration(milliseconds: 1500);
@@ -86,10 +84,7 @@ Future<void> _removeVoice(
   );
   // Reported below, once the network is open.
   decoded.ignore();
-  final model = DemucsVoiceModel(
-    OnnxRuntime.open(job.onnxRuntime),
-    job.model,
-  );
+  final model = DemucsVoiceModel(OnnxRuntime.open(job.onnxRuntime), job.model);
   await decoded;
   files.original.copySync(files.instrumental.path);
   final original = PcmFile.open(files.original);
