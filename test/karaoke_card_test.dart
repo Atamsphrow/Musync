@@ -80,6 +80,19 @@ void main() {
     });
   });
 
+  test('une carte qui a peu de mémoire en prend moins à la fois', () {
+    // As Windows gives it: a GeForce 940M, and the graphics of a processor.
+    for (final memory in ['1988 MB', '2948 MB', '128 MB']) {
+      expect(cardChoices(memory), {
+        'powerPreference': 'high-performance',
+        'maxNumPendingDispatches': '1',
+      });
+    }
+    for (final memory in ['4018 MB', '8020 MB', '', 'MB', null]) {
+      expect(cardChoices(memory).keys, ['powerPreference']);
+    }
+  });
+
   group('ce que Musync et son processus se disent', () {
     test('la carte à employer', () {
       const use = CardUse(module: r'C:\Musync\carte.dll', trusted: 'Radeon');

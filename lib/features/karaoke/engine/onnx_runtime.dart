@@ -120,7 +120,11 @@ class OnnxRuntime {
     ].map((name) => name.trim());
     return (
       rank,
-      GraphicsCard._(device, names.firstWhere((name) => name.isNotEmpty)),
+      GraphicsCard._(
+        device,
+        names.firstWhere((name) => name.isNotEmpty),
+        cardChoices(detail('DxgiVideoMemory')),
+      ),
     );
   }
 
@@ -165,7 +169,7 @@ class OnnxRuntime {
   });
 
   void _give(OnnxHandle options, GraphicsCard card, Arena arena) {
-    const choices = {'powerPreference': 'high-performance'};
+    final choices = card._choices;
     _check(
       _api,
       _api.addDevices(
@@ -250,11 +254,28 @@ OnnxTexts _textsIn(Arena arena, Iterable<String> texts) {
   return list;
 }
 
+/// What is asked of the engine's library for a card with this much [memory]
+/// of its own, as Windows says it: « 1988 MB ».
+Map<String, String> cardChoices(String? memory) {
+  final megabytes = int.tryParse(memory?.split(' ').first ?? '');
+  return {
+    'powerPreference': 'high-performance',
+    // The voice model takes 2.8 GB there, for want of having its memory back
+    // before several steps; 2.1 GB when each has it back at once.
+    if (megabytes != null && megabytes < _comfortable)
+      'maxNumPendingDispatches': '1',
+  };
+}
+
+/// Megabytes. A card of 4 GB says a little less.
+const int _comfortable = 3500;
+
 /// A graphics card that can run models.
 class GraphicsCard {
-  const GraphicsCard._(this._device, this.name);
+  const GraphicsCard._(this._device, this.name, this._choices);
 
   final OnnxHandle _device;
+  final Map<String, String> _choices;
 
   /// « NVIDIA GeForce RTX 3060 »; less when the system does not say as much,
   /// but never nothing.
