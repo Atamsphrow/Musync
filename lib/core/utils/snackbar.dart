@@ -20,10 +20,10 @@ extension SnackBarQueue on ScaffoldMessengerState {
   }
 }
 
-/// The messenger of a PC, where every message goes away after its time.
+/// A messenger where every message goes away after its time.
 ///
-/// Flutter leaves one that has a button there until it is answered. In full
-/// screen, it would cover the lyrics for the whole song.
+/// Flutter leaves one that has a button there until it is answered: it would
+/// cover the lyrics, or the bottom of a list, for a whole song.
 class PassingMessenger extends ScaffoldMessenger {
   const PassingMessenger({super.key, required super.child});
 
