@@ -487,7 +487,7 @@ class Id3Writer {
     final body = BytesBuilder(copy: false)
       ..addByte(encoding)
       ..add(_language)
-      ..add(List<int>.filled(Id3Encoding.terminatorLength(encoding), 0))
+      ..add(Id3Encoding.emptyText(encoding))
       ..add(Id3Tag.encodeText(text, encoding));
     return Id3Frame(
       id: 'COMM',
@@ -854,7 +854,7 @@ class Id3Writer {
       ..add(_language)
       ..addByte(2) // timestamps in milliseconds
       ..addByte(1) // content type: lyrics
-      ..add(terminator); // empty content descriptor
+      ..add(Id3Encoding.emptyText(encoding)); // content descriptor
 
     for (final line in lyrics.lines) {
       // Invariant : SyncedLyrics ne contient que des lignes calées (les
@@ -898,7 +898,7 @@ class Id3Writer {
     final body = BytesBuilder(copy: false)
       ..addByte(encoding)
       ..add(_language)
-      ..add(List<int>.filled(Id3Encoding.terminatorLength(encoding), 0))
+      ..add(Id3Encoding.emptyText(encoding))
       ..add(Id3Tag.encodeText(lyrics.text, encoding));
 
     return Id3Frame(
