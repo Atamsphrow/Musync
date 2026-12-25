@@ -131,6 +131,19 @@ void main() {
     await settle();
   }
 
+  /// As when they are found online: in the file of the song being played.
+  Future<void> findOnline() async {
+    await Id3Writer.writeLyrics(
+      player.currentSong!.filePath,
+      synced: SyncedLyrics(const [
+        LyricLine(timestamp: Duration(seconds: 1), text: 'Les vraies'),
+      ]),
+    );
+    container.invalidate(currentLyricsProvider);
+    expect((await shown())!.lines.single.text, 'Les vraies');
+    await settle();
+  }
+
   test('manquantes, elles s’écrivent dès que la voix est à part', () async {
     installModel(folder, KaraokeModel.lightLyrics);
     await writeText(songs[0], _text);
@@ -222,6 +235,64 @@ void main() {
     await removeVoice();
     expect(state().lyrics, isNull);
     expect(workers.last.voiceJob.song, songs[2].filePath);
+  });
+
+  test('trouvées en ligne entre-temps, elles ne sont plus à écrire', () async {
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().toggle();
+    await settle();
+    expect(state().lyrics, isA<SeparatingVoice>());
+    await findOnline();
+    expect(state().lyrics, isNull);
+    expect(workers.single.isRunning, isTrue, reason: 'la voix part toujours');
+    await removeVoice();
+    expect(workers.last.voiceJob.song, songs[1].filePath);
+
+    player.change(songs[1], playing: true);
+    await settle();
+    await removeVoice();
+    expect(state().lyrics, isA<ListeningToVoice>());
+    final listening = workers.last;
+    await findOnline();
+    expect(state().lyrics, isNull);
+    expect(listening.isRunning, isFalse);
+    expect(workers.last.voiceJob.song, songs[2].filePath);
+  });
+
+  test('trouvées en ligne, ni la demande ni la panne ne restent', () async {
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().writeLyrics(player.currentSong!);
+    await settle();
+    await findOnline();
+    expect(state().lyrics, isNull);
+    expect(workers.single.isRunning, isFalse);
+
+    player.change(songs[1], playing: true);
+    await settle();
+    karaoke().writeLyrics(player.currentSong!);
+    await settle();
+    await removeVoice();
+    workers.last.say(const WorkFailed(.language, 'mg: 0.17'));
+    await settle();
+    expect(state().lyrics, isA<LyricsFailed>());
+    await findOnline();
+    expect(state().lyrics, isNull);
+  });
+
+  test('les vraies retirées du fichier, elles sont à écrire', () async {
+    installModel(folder, KaraokeModel.lightLyrics);
+    player.change(songs[2], playing: true);
+    await findOnline();
+    karaoke().toggle();
+    await settle();
+    await removeVoice();
+    expect(workers, hasLength(1));
+    await Id3Writer.writeLyrics(songs[2].filePath);
+    container.invalidate(currentLyricsProvider);
+    expect(await shown(), isNull);
+    await settle();
+    expect(workers.last.lyricsJob.known, isNull);
+    expect(state().lyrics, isA<ListeningToVoice>());
   });
 
   test('demandées, la voix reste, et le morceau suivant attend', () async {

@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics.dart';
 import 'package:musync/features/karaoke/data/karaoke_models.dart';
 import 'package:musync/features/karaoke/data/karaoke_names.dart';
 import 'package:musync/features/karaoke/engine/removal_progress.dart';
@@ -28,6 +29,15 @@ export 'package:musync/features/karaoke/providers/karaoke_state.dart';
 final karaokeProvider = NotifierProvider<KaraokeNotifier, KaraokeState>(
   KaraokeNotifier.new,
 );
+
+/// The song being played, if its file has lyrics that follow the music.
+final _providedProvider = Provider<Song?>((ref) {
+  final lyrics = ref.watch(currentLyricsProvider).valueOrNull;
+  return switch (lyrics?.synced) {
+    null || GeneratedLyrics() => null,
+    final own => own.isEmpty ? null : lyrics?.song,
+  };
+});
 
 /// How many models are there, and which can be counted on: those that are
 /// there or on their way.
@@ -71,6 +81,9 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
         if (before?.filePath == song?.filePath) return;
         _isClear = false;
         scheduleMicrotask(_onSongChanged);
+      })
+      ..listen(_providedProvider, (_, song) {
+        scheduleMicrotask(() => _onProvided(song));
       })
       ..listen(karaokeModelsProvider.select(_supplyOf), (before, supply) {
         scheduleMicrotask(() => _onSupplied(before, supply));
@@ -187,6 +200,18 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
 
   void _onSongChanged() {
     if (_isDisposed) return;
+    _refresh();
+    _scheduleIfUseful();
+  }
+
+  /// Lyrics were found for [song] meanwhile, online for instance: nobody
+  /// would see those Musync wrote. With no song, there may be some to write.
+  void _onProvided(Song? song) {
+    if (_isDisposed) return;
+    if (song != null) {
+      _failures.remove((song, KaraokeTask.lyrics));
+      _asked.remove(song);
+    }
     _refresh();
     _scheduleIfUseful();
   }

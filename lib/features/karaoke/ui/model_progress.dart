@@ -14,18 +14,15 @@ class ModelProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
-      color: scheme.onSurfaceVariant,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
+    // Otherwise as the text around it: a row of the settings, or a dialog.
+    const style = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
     final size = roomOf(model.size);
     return switch (status) {
       ModelMissing() => Text(size, style: style),
       ModelReady() => Text('Installé · $size', style: style),
       ModelFailed(:final message) => Text(
         message,
-        style: style?.copyWith(color: scheme.error),
+        style: style.copyWith(color: Theme.of(context).colorScheme.error),
       ),
       ModelDownloading(received: 0, isCut: false) => Text(
         'En attente · $size',
