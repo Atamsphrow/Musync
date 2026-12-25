@@ -207,34 +207,6 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
 
   // ── Timing ──
 
-  /// Donne [timestamp] à [line] et déplace ses mots du même écart.
-  ///
-  /// Les mots portent des heures ABSOLUES, mais le store les enregistre en
-  /// décalage par rapport à l'heure de leur ligne : une ligne retimée dont
-  /// les mots restent en place serait sauvée avec des décalages faux, et
-  /// les mots ne suivraient plus leur ligne. Une ligne sans heure (mots
-  /// gardés par `withoutTimestamp`) prend le début de son premier mot
-  /// comme référence.
-  @visibleForTesting
-  static LyricLine retimedLine(LyricLine line, Duration timestamp) {
-    if (line.words.isEmpty) return line.copyWith(timestamp: timestamp);
-    final from = line.timestamp ?? line.words.first.start;
-    final delta = timestamp - from;
-    if (delta == Duration.zero) return line.copyWith(timestamp: timestamp);
-    return line.copyWith(
-      timestamp: timestamp,
-      words: [
-        for (final word in line.words)
-          LyricWord(
-            start: _floorAtZero(word.start + delta),
-            duration: word.duration,
-            text: word.text,
-            isBackground: word.isBackground,
-          ),
-      ],
-    );
-  }
-
   /// The central gesture: stamp the cursor line at [position] and step on.
   ///
   /// Returns the line that was stamped, or null when the cursor has run off
@@ -243,7 +215,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
     final index = state.cursor;
     if (index < 0 || index >= state.lines.length) return null;
 
-    _replaceLine(index, retimedLine(state.lines[index], position));
+    _replaceLine(index, state.lines[index].retimed(position));
     state = state.copyWith(cursor: index + 1);
     return index;
   }
@@ -256,8 +228,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
     if (index < 0 || index >= state.lines.length) return;
     _replaceLine(
       index,
-      retimedLine(
-        state.lines[index],
+      state.lines[index].retimed(
         timestamp.isNegative ? Duration.zero : timestamp,
       ),
     );
@@ -300,7 +271,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
   void offsetAll(Duration delta) {
     if (state.lines.isEmpty) return;
     state = state.copyWith(
-      lines: [for (final line in state.lines) _shifted(line, delta)],
+      lines: [for (final line in state.lines) line.shifted(delta)],
       globalOffset: state.globalOffset + delta,
       hasChanges: true,
     );
@@ -315,7 +286,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
     state = state.copyWith(
       lines: [
         for (var i = 0; i < state.lines.length; i++)
-          if (i < from) state.lines[i] else _shifted(state.lines[i], delta),
+          if (i < from) state.lines[i] else state.lines[i].shifted(delta),
       ],
       partialOffsets: {
         ...state.partialOffsets,
@@ -366,7 +337,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
 
     final lines = <LyricLine>[
       for (var i = 0; i < state.lines.length; i++)
-        if (i < index) state.lines[i] else _shifted(state.lines[i], delta),
+        if (i < index) state.lines[i] else state.lines[i].shifted(delta),
     ];
 
     state = state.copyWith(
@@ -416,23 +387,11 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
     if (state.globalOffset == Duration.zero) return;
     final delta = -state.globalOffset;
     state = state.copyWith(
-      lines: [for (final line in state.lines) _shifted(line, delta)],
+      lines: [for (final line in state.lines) line.shifted(delta)],
       globalOffset: Duration.zero,
       hasChanges: true,
     );
   }
-
-  /// Moves a line in time, floored at zero.
-  ///
-  /// An untimed line comes back untouched. There is no time to shift, and
-  /// handing it one would quietly undo the user's decision to strip it — which
-  /// is precisely what a `[Refrain]` marker is doing by having none.
-  /// Les mots de la ligne suivent (voir [retimedLine]).
-  static LyricLine _shifted(LyricLine line, Duration delta) => line.isTimed
-      ? retimedLine(line, _floorAtZero(line.timestamp! + delta))
-      : line;
-
-  static Duration _floorAtZero(Duration d) => d.isNegative ? Duration.zero : d;
 
   /// Clears every timestamp without touching the text, so a badly timed file
   /// can be redone from scratch.

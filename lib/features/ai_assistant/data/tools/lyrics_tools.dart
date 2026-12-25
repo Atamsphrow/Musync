@@ -1084,21 +1084,10 @@ class ShiftLyricsTimestampsTool extends AiTool {
         clean++;
         continue;
       }
-      final moved = SyncedLyrics([
-        for (final line in synced.lines)
-          if (line.timestamp == null)
-            line
-          else
-            line.copyWith(
-              timestamp: (line.timestamp! + delta).isNegative
-                  ? Duration.zero
-                  : line.timestamp! + delta,
-            ),
-      ]);
       final ok = await _writeLyricsUndoable(
         ctx.ref,
         song,
-        synced: moved,
+        synced: synced.offsetAll(delta),
         unsynced: pair.unsynced,
       );
       if (ok) {
