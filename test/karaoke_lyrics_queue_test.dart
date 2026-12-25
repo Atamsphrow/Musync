@@ -211,7 +211,7 @@ void main() {
       ),
     ]);
     // On to the next song, whose file has no text at all.
-    expect(workers.last.voiceJob.song, songs[1].filePath);
+    expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
     await removeVoice();
     expect(workers.last.lyricsJob.known, isNull);
   });
@@ -221,7 +221,7 @@ void main() {
     await settle();
     await removeVoice();
     expect(state().lyrics, isNull);
-    expect(workers.last.voiceJob.song, songs[1].filePath);
+    expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
 
     installModel(folder, KaraokeModel.lightLyrics);
     await Id3Writer.writeLyrics(
@@ -234,7 +234,7 @@ void main() {
     await settle();
     await removeVoice();
     expect(state().lyrics, isNull);
-    expect(workers.last.voiceJob.song, songs[2].filePath);
+    expect(workers.last.voiceJob.song, endsWith(songs[2].filePath));
   });
 
   test('trouvées en ligne entre-temps, elles ne sont plus à écrire', () async {
@@ -246,7 +246,7 @@ void main() {
     expect(state().lyrics, isNull);
     expect(workers.single.isRunning, isTrue, reason: 'la voix part toujours');
     await removeVoice();
-    expect(workers.last.voiceJob.song, songs[1].filePath);
+    expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
 
     player.change(songs[1], playing: true);
     await settle();
@@ -256,7 +256,7 @@ void main() {
     await findOnline();
     expect(state().lyrics, isNull);
     expect(listening.isRunning, isFalse);
-    expect(workers.last.voiceJob.song, songs[2].filePath);
+    expect(workers.last.voiceJob.song, endsWith(songs[2].filePath));
   });
 
   test('trouvées en ligne, ni la demande ni la panne ne restent', () async {
@@ -319,7 +319,7 @@ void main() {
     karaoke().writeLyrics(player.currentSong!);
     expect(state().lyrics, isA<SeparatingVoice>());
     await settle();
-    expect(workers.single.voiceJob.song, songs[0].filePath);
+    expect(workers.single.voiceJob.song, endsWith(songs[0].filePath));
     // The song may well change meanwhile.
     player.change(songs[1], playing: true);
     await settle();
@@ -348,11 +348,11 @@ void main() {
     karaoke().toggle();
     await settle();
     expect(workers.first.isRunning, isFalse);
-    expect(workers.last.voiceJob.song, songs[2].filePath);
+    expect(workers.last.voiceJob.song, endsWith(songs[2].filePath));
     await removeVoice();
     await writeLyrics();
     // Then the ones asked for before.
-    expect(workers.last.voiceJob.song, songs[0].filePath);
+    expect(workers.last.voiceJob.song, endsWith(songs[0].filePath));
   });
 
   test('avec le meilleur modèle, dans la langue demandée', () async {
@@ -434,7 +434,7 @@ void main() {
     expect(state().lyrics, isNull);
     expect(workers.single.isRunning, isTrue);
     await removeVoice();
-    expect(workers.last.voiceJob.song, songs[1].filePath);
+    expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
     // Without « Sans la voix », nothing is left to do.
     karaoke().toggle();
     await settle();

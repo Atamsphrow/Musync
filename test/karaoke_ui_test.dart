@@ -713,7 +713,10 @@ void main() {
         statuses: _statuses(light: const ModelFailed('Connexion coupée.')),
       );
       await openSettings(tester);
-      await tester.tap(button('Paroles, modèle précis', 'Télécharger'));
+      final download = button('Paroles, modèle précis', 'Télécharger');
+      await tester.ensureVisible(download);
+      await settle(tester);
+      await tester.tap(download);
       await tester.pump();
       await tester.tap(button('Paroles, modèle précis', 'Arrêter'));
       await tester.pump();

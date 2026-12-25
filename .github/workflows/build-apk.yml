@@ -109,7 +109,7 @@ jobs:
       # La suite complète tourne avec l'APK ; ici, ce qui dépend de Windows
       # (chemins avec \, fichiers ouverts, dossiers).
       - name: Run desktop tests
-        run: flutter test test/desktop_library_test.dart test/desktop_ui_test.dart test/desktop_window_test.dart test/library_watcher_test.dart
+        run: flutter test test/desktop_library_test.dart test/desktop_ui_test.dart test/desktop_window_test.dart test/library_watcher_test.dart test/karaoke_lyrics_queue_test.dart test/karaoke_models_test.dart
 
       - name: Build Windows app
         run: flutter build windows --release
