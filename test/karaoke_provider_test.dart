@@ -2,6 +2,7 @@
 /// travaille le processus de calcul.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -209,13 +210,14 @@ void main() {
     expect(store.has(KaraokeModel.voice), isTrue);
     karaoke().toggle();
     await settle();
+    final isOver = Completer<void>();
+    container.listen(karaokeProvider, (_, state) {
+      final isSaid = state.failure?.contains('abîmé') ?? false;
+      if (isSaid && !state.isOn && !isOver.isCompleted) isOver.complete();
+    });
     workers.single.say(const WorkFailed(.model, 'protobuf parsing failed'));
-    for (var i = 0; i < 100 && store.has(KaraokeModel.voice); i++) {
-      await settle();
-    }
-    await settle();
-    expect(state().failure, contains('abîmé'));
-    expect(state().isOn, isFalse);
+    await isOver.future;
+    expect(store.has(KaraokeModel.voice), isFalse);
     expect(models.state.requireValue[KaraokeModel.voice], isA<ModelMissing>());
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

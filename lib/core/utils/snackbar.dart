@@ -20,6 +20,35 @@ extension SnackBarQueue on ScaffoldMessengerState {
   }
 }
 
+/// The messenger of a PC, where every message goes away after its time.
+///
+/// Flutter leaves one that has a button there until it is answered. In full
+/// screen, it would cover the lyrics for the whole song.
+class PassingMessenger extends ScaffoldMessenger {
+  const PassingMessenger({super.key, required super.child});
+
+  @override
+  ScaffoldMessengerState createState() => _PassingMessengerState();
+}
+
+class _PassingMessengerState extends ScaffoldMessengerState {
+  @override
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showSnackBar(
+    SnackBar snackBar, {
+    AnimationStyle? snackBarAnimationStyle,
+  }) => super.showSnackBar(
+    snackBar.persist
+        ? SnackBar(
+            content: snackBar.content,
+            duration: snackBar.duration,
+            action: snackBar.action,
+            persist: false,
+          )
+        : snackBar,
+    snackBarAnimationStyle: snackBarAnimationStyle,
+  );
+}
+
 /// The app's one messenger, reachable without a `BuildContext`.
 ///
 /// Needed so a snackbar can be dismissed from the lifecycle observer below,

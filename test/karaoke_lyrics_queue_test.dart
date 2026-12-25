@@ -279,6 +279,25 @@ void main() {
     expect(state().lyrics, isNull);
   });
 
+  test('à refaire, la demande tient si on change de morceau', () async {
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().writeLyrics(player.currentSong!);
+    await settle();
+    await removeVoice();
+    await writeLyrics();
+    karaoke().writeLyrics(player.currentSong!, language: 'fr');
+    await settle();
+    player.change(songs[1], playing: true);
+    await settle();
+    expect(await shown(), isNull);
+    player.change(songs[0], playing: true);
+    await settle();
+    expect(await shown(), isA<GeneratedLyrics>());
+    expect(state().lyrics, isA<ListeningToVoice>());
+    expect(workers.last.lyricsJob.language, 'fr');
+    expect(workers.last.isRunning, isTrue);
+  });
+
   test('les vraies retirées du fichier, elles sont à écrire', () async {
     installModel(folder, KaraokeModel.lightLyrics);
     player.change(songs[2], playing: true);

@@ -411,11 +411,17 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
                   )
                 : AppRouter.generateRoute,
             navigatorObservers: [if (!isDesktop) appRouteObserver],
-            scaffoldMessengerKey: appMessengerKey,
+            scaffoldMessengerKey: isDesktop ? null : appMessengerKey,
             navigatorKey: appNavigatorKey,
             // No field keeps its focus once the keyboard is gone.
-            builder: (context, child) =>
-                KeyboardFocusGuard(child: child ?? const SizedBox.shrink()),
+            builder: (context, child) {
+              final page = KeyboardFocusGuard(
+                child: child ?? const SizedBox.shrink(),
+              );
+              return isDesktop
+                  ? PassingMessenger(key: appMessengerKey, child: page)
+                  : page;
+            },
           ),
         );
       },
