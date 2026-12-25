@@ -381,6 +381,14 @@ void main() {
         throwsA(isA<NoLyricsHeard>()),
       );
     });
+
+    test('demande la langue plutôt que d’inventer', () {
+      _Whisper whisper() =>
+          _Whisper(vocabulary, song, languages: const {'en': 0.17, 'mg': 0.11});
+      expect(() => write(whisper()), throwsA(isA<UnknownLanguage>()));
+      expect(write(whisper(), as: 'mg').language, 'mg');
+      expect(write(whisper(), known: lines).isKnown, isTrue);
+    });
   });
 
   test('retrouve les longues phrases malgré les fautes, pas les autres', () {
@@ -513,6 +521,31 @@ void main() {
           for (final start in [1, 1.5, 2, 2.5, 3]) closeTo(start, 0.03),
         ],
       );
+    });
+
+    test('une série de « oh » dure aussi longtemps qu’elle est chantée', () {
+      // All of them within a second; the rest was left to the next word.
+      List<double> startsWith(List<(double, double)> sung) => [
+        for (final line in tightened([
+          const SungLine('oh oh', [SungWord('oh', 1, 2), SungWord('oh', 2, 2)]),
+          const SungLine('oh oh', [SungWord('oh', 2, 2), SungWord('oh', 2, 2)]),
+          const SungLine('la belle vie', [
+            SungWord('la', 2, 5.4),
+            SungWord('belle', 5.4, 6.4),
+            SungWord('vie', 6.4, 7),
+          ]),
+        ], voice(8, sung)))
+          for (final word in line.words) word.start - late,
+      ];
+      expect(startsWith([(1, 4.2), (5, 7)]), [
+        for (final start in [1, 1.8, 2.6, 3.4, 5, 5.4, 6.4])
+          closeTo(start, 0.03),
+      ]);
+      // Something else after a while: they are over.
+      expect(startsWith([(1, 2), (3.4, 4.6), (5, 7)]), [
+        for (final start in [1, 1.25, 1.5, 1.75, 5, 5.4, 6.4])
+          closeTo(start, 0.03),
+      ]);
     });
   });
 }

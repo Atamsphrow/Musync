@@ -27,6 +27,57 @@ class SungLine {
   final List<SungWord> words;
 }
 
+/// The lyrics of a whole song, with their times.
+class WrittenLyrics {
+  const WrittenLyrics(
+    this.lines, {
+    required this.language,
+    required this.isKnown,
+  });
+
+  factory WrittenLyrics.fromJson(Map<String, dynamic> json) {
+    SungWord word(List<dynamic> json) => SungWord(
+      json[0] as String,
+      (json[1] as num).toDouble(),
+      (json[2] as num).toDouble(),
+    );
+    return WrittenLyrics(
+      [
+        for (final [text as String, words as List] in json['lines'] as List)
+          SungLine(text, [for (final item in words) word(item as List)]),
+      ],
+      language: json['language'] as String,
+      isKnown: json['isKnown'] as bool,
+    );
+  }
+
+  final List<SungLine> lines;
+
+  /// The code of the language they are sung in.
+  final String language;
+
+  /// Whether they are the lyrics that were given, rather than what was heard.
+  final bool isKnown;
+
+  Map<String, Object?> toJson() {
+    double rounded(double time) => (time * 1000).round() / 1000;
+    return {
+      'language': language,
+      'isKnown': isKnown,
+      'lines': [
+        for (final line in lines)
+          [
+            line.text,
+            [
+              for (final word in line.words)
+                [word.text, rounded(word.start), rounded(word.end)],
+            ],
+          ],
+      ],
+    };
+  }
+}
+
 /// Nobody sings a letter faster than this.
 const double _shortestLetter = 0.02;
 
@@ -44,7 +95,7 @@ List<SungLine> tightened(List<SungLine> lines, Float64List loudness) {
   final words = [for (final line in lines) ...line.words];
   if (words.isEmpty) return lines;
   final pace = paceOf(words);
-  final next = _evened(words, pace).iterator;
+  final next = _evened(words, pace, loudness).iterator;
   return [
     for (final line in lines)
       SungLine(line.text, [
@@ -61,10 +112,16 @@ List<SungLine> tightened(List<SungLine> lines, Float64List loudness) {
 }
 
 /// [words] with the same time for each « oh » of a long series: Whisper loses
-/// count of them, and gives some no time at all.
-List<SungWord> _evened(List<SungWord> words, double pace) {
+/// count of them, gives some no time at all, and may be done with them all
+/// while the singer goes on.
+List<SungWord> _evened(
+  List<SungWord> words,
+  double pace,
+  Float64List loudness,
+) {
   const least = 3;
   const shortest = 0.35;
+  const longest = 3;
   final even = <SungWord>[];
   while (even.length < words.length) {
     final first = even.length;
@@ -80,7 +137,13 @@ List<SungWord> _evened(List<SungWord> words, double pace) {
       continue;
     }
     final start = same.first.start;
-    final each = (same.last.end - start) / same.length;
+    // The time the singer goes on for was given to the word after them.
+    final after = words.elementAtOrNull(first + same.length);
+    final next = after == null ? null : _earliestStart(after, pace);
+    final each = math.min(
+      (_endOfSong(loudness, start, same.last.end, next) - start) / same.length,
+      math.max(longest * usual, (same.last.end - start) / same.length),
+    );
     even.addAll([
       for (final (i, word) in same.indexed)
         SungWord(word.text, start + i * each, start + (i + 1) * each),
@@ -95,6 +158,14 @@ const double _late = 0.08;
 /// A word takes no less than this, however short.
 const double _shortestWord = 0.25;
 
+double _usual(SungWord word, double pace) =>
+    math.max(_shortestWord, pace * letterCount(word.text));
+
+/// Before this, whatever is sung is not [word], but something the lyrics do
+/// not have.
+double _earliestStart(SungWord word, double pace) =>
+    math.max(word.start, word.end - 2 * _usual(word, pace));
+
 SungWord _tightened(
   SungWord word,
   Float64List loudness, {
@@ -102,13 +173,13 @@ SungWord _tightened(
   required bool isFirst,
   required bool isLast,
 }) {
-  final usual = math.max(_shortestWord, pace * letterCount(word.text));
   var (start, end) = (word.start, word.end);
   if (isFirst) {
-    start = _afterLastPause(loudness, start, end, _shortestPause);
-    // Whatever was sung before the line is not in the lyrics.
-    start = math.max(start, end - 2 * usual);
-  } else if (word.seconds > usual) {
+    start = math.max(
+      _afterLastPause(loudness, start, end, _shortestPause),
+      _earliestStart(word, pace),
+    );
+  } else if (word.seconds > _usual(word, pace)) {
     start = _afterLastPause(loudness, start, end, _shortestBreath);
   }
   if (isLast) end = _beforeLongPause(loudness, start, end);
@@ -120,6 +191,9 @@ const double _quietShare = 0.4;
 
 // In frames.
 const int _shortestPause = 3;
+
+/// Longer than this, the singer has stopped.
+const int _longPause = 50;
 
 /// Within a line, less than this is only a consonant.
 const int _shortestBreath = 8;
@@ -142,6 +216,27 @@ double _afterLastPause(
     pause = 0;
   }
   return sung;
+}
+
+/// Until when somebody still sings after [end], without stopping for a while,
+/// before the [next] word if there is one. How loud it has to be is taken
+/// from [start] on.
+double _endOfSong(
+  Float64List loudness,
+  double start,
+  double end,
+  double? next,
+) {
+  final (from, to) = _frames(loudness, start, end);
+  final quiet = _quietShare * _loudest(loudness, from, to);
+  final limit = next == null
+      ? loudness.length
+      : (next * Singing.framesPerSecond).floor();
+  var last = to;
+  for (var i = to; i < limit && i - last < _longPause; i++) {
+    if (loudness[i] >= quiet) last = i + 1;
+  }
+  return last == to ? end : last / Singing.framesPerSecond;
 }
 
 double _beforeLongPause(Float64List loudness, double start, double end) {

@@ -14,11 +14,16 @@ import 'dart:typed_data';
 
 import 'package:musync/features/karaoke/engine/audio_decoder.dart';
 import 'package:musync/features/karaoke/engine/instrumental_files.dart';
+import 'package:musync/features/karaoke/engine/lyrics_writer.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
 import 'package:musync/features/karaoke/engine/pcm_file.dart';
 import 'package:musync/features/karaoke/engine/resampler.dart';
+import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
 import 'package:musync/features/karaoke/engine/voice_model.dart';
 import 'package:musync/features/karaoke/engine/voice_remover.dart';
+import 'package:musync/features/karaoke/engine/whisper_listener.dart';
+import 'package:musync/features/karaoke/engine/whisper_model.dart';
+import 'package:musync/features/karaoke/engine/whisper_vocabulary.dart';
 import 'package:musync/features/karaoke/engine/worker_messages.dart';
 
 /// Does the job read from the standard input, then ends the process.
@@ -40,23 +45,65 @@ Future<void> runKaraokeWorker() async {
     switch (await started.future) {
       case final RemoveVoiceJob job:
         await _removeVoice(job, orders.stream, say);
+      case final WriteLyricsJob job:
+        await _writeLyrics(job, say);
     }
     say(const WorkFinished());
-  } on OnnxException catch (error) {
-    say(WorkFailed(_isMemory('$error') ? .memory : .model, '$error'));
-  } on UnreadableSong catch (error) {
-    say(WorkFailed(.song, '$error'));
-  } on FileSystemException catch (error) {
-    say(WorkFailed(.disk, '$error'));
   } on Object catch (error, stack) {
-    say(WorkFailed(_isMemory('$error') ? .memory : .other, '$error\n$stack'));
+    say(WorkFailed(_causeOf(error), '$error\n$stack'));
   }
   await stdout.flush();
   exit(0);
 }
 
-bool _isMemory(String error) =>
-    RegExp('allocat|out ?of ?memory', caseSensitive: false).hasMatch(error);
+WorkFailure _causeOf(Object error) => switch (error) {
+  _ when _speaksOfMemory.hasMatch('$error') => .memory,
+  OnnxException() || UnreadableVocabulary() => .model,
+  UnreadableSong() => .song,
+  NoLyricsHeard() => .silence,
+  UnknownLanguage() => .language,
+  FileSystemException() => .disk,
+  _ => .other,
+};
+
+final RegExp _speaksOfMemory = RegExp(
+  'allocat|out ?of ?memory',
+  caseSensitive: false,
+);
+
+/// In an isolate of its own: it never stops for a while, and this one has to
+/// notice when Musync is gone.
+Future<void> _writeLyrics(
+  WriteLyricsJob job,
+  void Function(WorkerEvent) say,
+) async {
+  final progress = ReceivePort()
+    ..listen((share) => say(LyricsProgress(share as double)));
+  try {
+    say(LyricsWritten(await _lyricsOf(job, progress.sendPort)));
+  } finally {
+    progress.close();
+  }
+}
+
+Future<WrittenLyrics> _lyricsOf(WriteLyricsJob job, SendPort progress) =>
+    Isolate.run(() {
+      final model = WhisperModel(
+        OnnxRuntime.open(job.onnxRuntime),
+        job.isPrecise ? .precise : .light,
+        encoder: job.encoder,
+        decoder: job.decoder,
+      );
+      final vocabulary = WhisperVocabulary.read(File(job.vocabulary));
+      return LyricsWriter(
+        WhisperListener(model, vocabulary),
+        onProgress: progress.send,
+      ).write(
+        PcmFile.open(File(job.voice)),
+        known: job.known,
+        language: job.language,
+      );
+    });
 
 /// How far ahead of the ear the player reads.
 const Duration _readAhead = Duration(milliseconds: 1500);

@@ -50,10 +50,7 @@ void main() {
     });
 
     test('halfway in time is halfway in height', () {
-      expect(
-        liftHeightFraction(_word('love', 0, 525)),
-        closeTo(0.625, 0.001),
-      );
+      expect(liftHeightFraction(_word('love', 0, 525)), closeTo(0.625, 0.001));
     });
   });
 
@@ -61,7 +58,10 @@ void main() {
     test('zero before the word starts', () {
       final word = _word('love', 1000, 1000);
       expect(
-        wordLiftFraction(word: word, position: const Duration(milliseconds: 999)),
+        wordLiftFraction(
+          word: word,
+          position: const Duration(milliseconds: 999),
+        ),
         0.0,
       );
     });
@@ -71,17 +71,26 @@ void main() {
       // Halfway through: rising 500/700, falling 1 — lift is the
       // smoothstep of the smaller one, times the full height.
       expect(
-        wordLiftFraction(word: word, position: const Duration(milliseconds: 1500)),
+        wordLiftFraction(
+          word: word,
+          position: const Duration(milliseconds: 1500),
+        ),
         closeTo(0.80, 0.02),
       );
       // 350 ms past the end: falling is 0.5.
       expect(
-        wordLiftFraction(word: word, position: const Duration(milliseconds: 2350)),
+        wordLiftFraction(
+          word: word,
+          position: const Duration(milliseconds: 2350),
+        ),
         closeTo(0.5, 0.01),
       );
       // 700 ms past the end: back on the floor.
       expect(
-        wordLiftFraction(word: word, position: const Duration(milliseconds: 2700)),
+        wordLiftFraction(
+          word: word,
+          position: const Duration(milliseconds: 2700),
+        ),
         0.0,
       );
     });
@@ -89,7 +98,10 @@ void main() {
     test('a quick word rises slowly and barely lifts', () {
       final word = _word('oh', 1000, 90);
       expect(
-        wordLiftFraction(word: word, position: const Duration(milliseconds: 1045)),
+        wordLiftFraction(
+          word: word,
+          position: const Duration(milliseconds: 1045),
+        ),
         closeTo(0.021, 0.005),
       );
     });
@@ -99,15 +111,24 @@ void main() {
     test('0 before, linear across, 1 after', () {
       final word = _word('love', 1000, 1000);
       expect(
-        wordSweepFraction(word: word, position: const Duration(milliseconds: 500)),
+        wordSweepFraction(
+          word: word,
+          position: const Duration(milliseconds: 500),
+        ),
         0.0,
       );
       expect(
-        wordSweepFraction(word: word, position: const Duration(milliseconds: 1500)),
+        wordSweepFraction(
+          word: word,
+          position: const Duration(milliseconds: 1500),
+        ),
         0.5,
       );
       expect(
-        wordSweepFraction(word: word, position: const Duration(milliseconds: 2500)),
+        wordSweepFraction(
+          word: word,
+          position: const Duration(milliseconds: 2500),
+        ),
         1.0,
       );
     });
@@ -180,7 +201,11 @@ void main() {
       final word = _word('love', 0, 3000);
       const position = Duration(milliseconds: 750);
       final first = growingLetter(word: word, charIndex: 0, position: position);
-      final second = growingLetter(word: word, charIndex: 1, position: position);
+      final second = growingLetter(
+        word: word,
+        charIndex: 1,
+        position: position,
+      );
       expect(first.scale, greaterThan(second.scale));
       expect(first.bloom, greaterThan(second.bloom));
     });
@@ -200,10 +225,7 @@ void main() {
 
   group('animatedKaraokeSpans', () {
     test('before the first word: plain spans, nothing animated', () {
-      final line = _line([
-        _word('love', 1000, 500),
-        _word('you', 1600, 500),
-      ]);
+      final line = _line([_word('love', 1000, 500), _word('you', 1600, 500)]);
       final spans = animatedKaraokeSpans(
         line: line,
         wordIndex: -1,
@@ -217,10 +239,7 @@ void main() {
     });
 
     test('the word being sung is a swept WidgetSpan, the rest plain', () {
-      final line = _line([
-        _word('love', 1000, 1000),
-        _word('you', 2100, 500),
-      ]);
+      final line = _line([_word('love', 1000, 1000), _word('you', 2100, 500)]);
       final spans = animatedKaraokeSpans(
         line: line,
         wordIndex: 0,
@@ -235,10 +254,7 @@ void main() {
     });
 
     test('a word that just ended is still a lifted WidgetSpan', () {
-      final line = _line([
-        _word('love', 1000, 500),
-        _word('you', 1600, 500),
-      ]);
+      final line = _line([_word('love', 1000, 500), _word('you', 1600, 500)]);
       final spans = animatedKaraokeSpans(
         line: line,
         wordIndex: 1,

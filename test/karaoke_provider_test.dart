@@ -305,9 +305,6 @@ void main() {
     }
     await settle();
     expect(state().failure, contains('abîmé'));
-    expect(
-      models.state.requireValue[KaraokeModel.voice],
-      isA<ModelMissing>(),
-    );
+    expect(models.state.requireValue[KaraokeModel.voice], isA<ModelMissing>());
   });
 }

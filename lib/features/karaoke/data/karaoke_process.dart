@@ -12,8 +12,9 @@ import 'package:musync/features/karaoke/engine/worker_messages.dart';
 /// window.
 final karaokeProcessStarterProvider = Provider<Future<Process> Function()>(
   (ref) =>
-      () =>
-          Process.start(Platform.resolvedExecutable, const ['--karaoke-worker']),
+      () => Process.start(Platform.resolvedExecutable, const [
+        '--karaoke-worker',
+      ]),
 );
 
 /// One job, in a process of its own.

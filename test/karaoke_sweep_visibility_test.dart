@@ -13,7 +13,11 @@ LyricWord _mot(String text, int startMs, int durMs) => LyricWord(
 LyricLine _ligne() => LyricLine(
   timestamp: const Duration(milliseconds: 0),
   text: "CAN'T CHANGE YOU",
-  words: [_mot("CAN'T", 0, 400), _mot('CHANGE', 1000, 600), _mot('YOU', 1700, 400)],
+  words: [
+    _mot("CAN'T", 0, 400),
+    _mot('CHANGE', 1000, 600),
+    _mot('YOU', 1700, 400),
+  ],
 );
 
 const _sung = TextStyle(color: Colors.white, fontWeight: FontWeight.w700);
@@ -87,11 +91,7 @@ void main() {
         'à aucun moment du mot', () {
       for (var ms = 1000; ms <= 1600; ms += 50) {
         final copies = _copies(_rendre(ms), 2);
-        expect(
-          copies.dessous.style!.color,
-          _dimColor,
-          reason: 'à $ms ms',
-        );
+        expect(copies.dessous.style!.color, _dimColor, reason: 'à $ms ms');
       }
     });
 
@@ -99,7 +99,11 @@ void main() {
       final line = LyricLine(
         timestamp: Duration.zero,
         text: 'Percocet',
-        words: [_mot('Per', 1000, 200), _mot('co', 1200, 200), _mot('cet', 1400, 300)],
+        words: [
+          _mot('Per', 1000, 200),
+          _mot('co', 1200, 200),
+          _mot('cet', 1400, 300),
+        ],
       );
       final spans = animatedKaraokeSpans(
         line: line,

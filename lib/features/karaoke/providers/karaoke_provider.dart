@@ -280,6 +280,9 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
       case final WorkFailed failure:
         _fail(work.song, failure);
         unawaited(_end(work));
+      // Nobody asks for lyrics yet.
+      case LyricsProgress() || LyricsWritten():
+        break;
     }
     _refresh();
   }
@@ -307,6 +310,8 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
       .disk =>
         'L’instrumental n’a pas pu être écrit. Vérifiez la place qui reste '
             'sur le disque.',
+      .silence ||
+      .language ||
       .other => 'Le calcul s’est arrêté. Les détails sont dans le Journal.',
     };
     if (failure.cause == .model) unawaited(_checkModel(song));

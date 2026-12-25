@@ -4,43 +4,50 @@ library;
 
 import 'dart:convert';
 
+import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
+
 /// What the worker is started for. Its first line of input.
 sealed class WorkerJob {
-  const WorkerJob({required this.onnxRuntime, required this.model});
+  const WorkerJob({required this.onnxRuntime});
 
   factory WorkerJob.decode(String line) {
     final json = jsonDecode(line) as Map<String, dynamic>;
-    return RemoveVoiceJob(
-      onnxRuntime: json['onnxRuntime'] as String,
-      model: json['model'] as String,
-      libmpv: json['libmpv'] as String,
-      song: json['song'] as String,
-      folder: json['folder'] as String,
-      name: json['name'] as String,
-    );
+    return switch (json['job']) {
+      'voice' => RemoveVoiceJob._fromJson(json),
+      'lyrics' => WriteLyricsJob._fromJson(json),
+      final job => throw FormatException('Unknown job: $job'),
+    };
   }
 
-  /// The path of ONNX Runtime's library, then of the network to run.
+  /// The path of ONNX Runtime's library.
   final String onnxRuntime;
-  final String model;
 
   Map<String, Object?> _toJson();
 
-  String encode() =>
-      jsonEncode({'onnxRuntime': onnxRuntime, 'model': model, ..._toJson()});
+  String encode() => jsonEncode({'onnxRuntime': onnxRuntime, ..._toJson()});
 }
 
 /// Writes [song] without its voice, as `InstrumentalFiles(folder, name)`.
 class RemoveVoiceJob extends WorkerJob {
   const RemoveVoiceJob({
     required super.onnxRuntime,
-    required super.model,
+    required this.model,
     required this.libmpv,
     required this.song,
     required this.folder,
     required this.name,
   });
 
+  RemoveVoiceJob._fromJson(Map<String, dynamic> json)
+    : model = json['model'] as String,
+      libmpv = json['libmpv'] as String,
+      song = json['song'] as String,
+      folder = json['folder'] as String,
+      name = json['name'] as String,
+      super(onnxRuntime: json['onnxRuntime'] as String);
+
+  /// The path of the network.
+  final String model;
   final String libmpv;
   final String song;
   final String folder;
@@ -48,10 +55,64 @@ class RemoveVoiceJob extends WorkerJob {
 
   @override
   Map<String, Object?> _toJson() => {
+    'job': 'voice',
+    'model': model,
     'libmpv': libmpv,
     'song': song,
     'folder': folder,
     'name': name,
+  };
+}
+
+/// Writes the lyrics sung by [voice], or gives their times to the [known]
+/// ones.
+class WriteLyricsJob extends WorkerJob {
+  const WriteLyricsJob({
+    required super.onnxRuntime,
+    required this.isPrecise,
+    required this.encoder,
+    required this.decoder,
+    required this.vocabulary,
+    required this.voice,
+    this.known,
+    this.language,
+  });
+
+  WriteLyricsJob._fromJson(Map<String, dynamic> json)
+    : isPrecise = json['isPrecise'] as bool,
+      encoder = json['encoder'] as String,
+      decoder = json['decoder'] as String,
+      vocabulary = json['vocabulary'] as String,
+      voice = json['voice'] as String,
+      known = (json['known'] as List?)?.cast(),
+      language = json['language'] as String?,
+      super(onnxRuntime: json['onnxRuntime'] as String);
+
+  /// Which Whisper the next three files are: the large one, or the small one.
+  final bool isPrecise;
+  final String encoder;
+  final String decoder;
+  final String vocabulary;
+
+  /// The voice alone, as `InstrumentalFiles` keeps it.
+  final String voice;
+
+  /// Line after line.
+  final List<String>? known;
+
+  /// The code of the language, when it is not to be guessed.
+  final String? language;
+
+  @override
+  Map<String, Object?> _toJson() => {
+    'job': 'lyrics',
+    'isPrecise': isPrecise,
+    'encoder': encoder,
+    'decoder': decoder,
+    'vocabulary': vocabulary,
+    'voice': voice,
+    'known': known,
+    'language': language,
   };
 }
 
@@ -101,6 +162,10 @@ sealed class WorkerEvent {
         InstrumentalOpened(length: length, segment: segment),
       {'done': final int index, 'milliseconds': final int milliseconds} =>
         SegmentDone(index, Duration(milliseconds: milliseconds)),
+      {'listened': final num share} => LyricsProgress(share.toDouble()),
+      {'lyrics': final Map<String, dynamic> lyrics} => LyricsWritten(
+        WrittenLyrics.fromJson(lyrics),
+      ),
       {'finished': true} => const WorkFinished(),
       {'failed': final String cause, 'message': final String message} =>
         WorkFailed(
@@ -142,6 +207,25 @@ class SegmentDone extends WorkerEvent {
   };
 }
 
+/// How much of the work on the lyrics is done, from 0 to 1.
+class LyricsProgress extends WorkerEvent {
+  const LyricsProgress(this.share);
+
+  final double share;
+
+  @override
+  Map<String, Object?> _toJson() => {'listened': share};
+}
+
+class LyricsWritten extends WorkerEvent {
+  const LyricsWritten(this.lyrics);
+
+  final WrittenLyrics lyrics;
+
+  @override
+  Map<String, Object?> _toJson() => {'lyrics': lyrics.toJson()};
+}
+
 class WorkFinished extends WorkerEvent {
   const WorkFinished();
 
@@ -161,6 +245,12 @@ enum WorkFailure {
 
   /// The disk is full, or cannot be written to.
   disk,
+
+  /// Nobody sings, or nothing that can be understood.
+  silence,
+
+  /// The song is in a language that is not recognised.
+  language,
 
   other,
 }

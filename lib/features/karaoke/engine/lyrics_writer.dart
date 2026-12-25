@@ -18,23 +18,21 @@ import 'package:musync/features/karaoke/engine/whisper_listener.dart';
 /// Nobody sings, or nothing that can be understood.
 class NoLyricsHeard implements Exception {
   const NoLyricsHeard();
+
+  @override
+  String toString() => 'NoLyricsHeard';
 }
 
-/// The lyrics of a song, with their times.
-class WrittenLyrics {
-  const WrittenLyrics(
-    this.lines, {
-    required this.language,
-    required this.isKnown,
-  });
+/// The song is in no language Whisper recognises: what it wrote would make
+/// no sense.
+class UnknownLanguage implements Exception {
+  const UnknownLanguage(this.shares);
 
-  final List<SungLine> lines;
+  /// How much it sounds like each language.
+  final Map<String, double> shares;
 
-  /// The code of the language they are sung in.
-  final String language;
-
-  /// Whether they are the lyrics that were given, rather than what was heard.
-  final bool isKnown;
+  @override
+  String toString() => 'UnknownLanguage: $shares';
 }
 
 class LyricsWriter {
@@ -48,9 +46,15 @@ class LyricsWriter {
   /// Below this, Whisper only guesses the language.
   static const double _sureOfLanguage = 0.5;
 
+  /// Below this, it does not know the language: 0.17 for Malagasy, 0.46 at
+  /// least for the songs it can write down.
+  static const double _knowsLanguage = 0.3;
+
   /// The lyrics sung by [voice], a 16 kHz recording: the [known] ones, line
   /// after line, or whatever is heard when there are none, or when they are
   /// those of another song. In [language], or the one it sounds like.
+  ///
+  /// Throws [NoLyricsHeard], or [UnknownLanguage] when it has to be given.
   WrittenLyrics write(PcmFile voice, {List<String>? known, String? language}) {
     final singing = Singing.findIn(voice);
     final parts = singing.parts;
@@ -68,6 +72,11 @@ class LyricsWriter {
       final spoken =
           language ??
           languages.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+      final lyrics = known == null ? null : _KnownLyrics(known);
+      final hasText = lyrics != null && lyrics.words.isNotEmpty;
+      if (!hasText && language == null && languages[spoken]! < _knowsLanguage) {
+        throw UnknownLanguage(languages);
+      }
       final passages = [
         for (final (i, part) in parts.indexed)
           PassageReader(_listener, heard[i], part, spoken),
@@ -77,10 +86,9 @@ class LyricsWriter {
         written.add(passage.write());
         step();
       }
-      final lyrics = known == null ? null : _KnownLyrics(known);
-      final placement = lyrics == null || lyrics.words.isEmpty
-          ? null
-          : _placementOf(lyrics, singing, passages, written);
+      final placement = hasText
+          ? _placementOf(lyrics, singing, passages, written)
+          : null;
       final isKnown =
           placement != null &&
           !(languages[spoken]! > _sureOfLanguage && placement.isAnotherSong);

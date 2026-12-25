@@ -18,7 +18,11 @@ LyricWord _mot(String text, int startMs, int durMs, {bool bg = false}) =>
 LyricLine _percocet() => LyricLine(
   timestamp: const Duration(milliseconds: 1000),
   text: 'Percocet',
-  words: [_mot('Per', 1000, 200), _mot('co', 1200, 200), _mot('cet', 1400, 300)],
+  words: [
+    _mot('Per', 1000, 200),
+    _mot('co', 1200, 200),
+    _mot('cet', 1400, 300),
+  ],
 );
 
 /// Ligne normale : un fragment par mot.
@@ -101,16 +105,18 @@ void main() {
       expect(_texte(spans), 'Percocet');
     });
 
-    test('l\'unité entière est chantée dès que le premier fragment est atteint',
-        () {
-      final spans = karaokeWordSpans(
-        line: _percocet(),
-        wordIndex: 0,
-        sungStyle: _sung,
-        unsungStyle: _unsung,
-      );
-      expect(spans.single.style, _sung);
-    });
+    test(
+      'l\'unité entière est chantée dès que le premier fragment est atteint',
+      () {
+        final spans = karaokeWordSpans(
+          line: _percocet(),
+          wordIndex: 0,
+          sungStyle: _sung,
+          unsungStyle: _unsung,
+        );
+        expect(spans.single.style, _sung);
+      },
+    );
 
     test('aucun fragment atteint : toute l\'unité est non chantée', () {
       final spans = karaokeWordSpans(
@@ -225,8 +231,8 @@ void main() {
         unsungStyle: _unsung,
         onWordTap: (_) {},
       );
-      final stack = (_contenu(spans.single as WidgetSpan) as SizedBox).child!
-          as Stack;
+      final stack =
+          (_contenu(spans.single as WidgetSpan) as SizedBox).child! as Stack;
       final clip = stack.children[1] as ClipRect;
       final align = clip.child! as Align;
       expect(align.widthFactor, closeTo(0.5, 0.001));

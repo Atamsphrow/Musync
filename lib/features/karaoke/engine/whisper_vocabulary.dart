@@ -4,6 +4,16 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+/// The file of a vocabulary is damaged or missing.
+class UnreadableVocabulary implements Exception {
+  const UnreadableVocabulary(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'UnreadableVocabulary: $message';
+}
+
 /// Text turned into Whisper's tokens and back.
 class WhisperVocabulary {
   WhisperVocabulary._(this._ids, this._ranks, this._special)
@@ -11,7 +21,12 @@ class WhisperVocabulary {
 
   /// Reads the `tokenizer.json` published with the network.
   factory WhisperVocabulary.read(File file) {
-    final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    final Map<String, dynamic> json;
+    try {
+      json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    } on Exception catch (error) {
+      throw UnreadableVocabulary('$error');
+    }
     final model = json['model'] as Map<String, dynamic>;
     return WhisperVocabulary._(
       (model['vocab'] as Map<String, dynamic>).cast<String, int>(),

@@ -7,6 +7,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -21,11 +22,15 @@ import 'package:musync/features/karaoke/data/model_store.dart';
 import 'package:musync/features/karaoke/engine/instrumental_files.dart';
 import 'package:musync/features/karaoke/engine/pcm_file.dart';
 import 'package:musync/features/karaoke/engine/removal_progress.dart';
+import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
 import 'package:musync/features/karaoke/engine/worker_messages.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/tiny_tokenizer.dart';
 import 'helpers/tiny_voice_model.dart';
+import 'helpers/tiny_whisper.dart';
+import 'helpers/tone.dart';
 
 final String? _onnx = Platform.environment['MUSYNC_ORT'];
 final String? _libmpv = Platform.environment['MUSYNC_LIBMPV'];
@@ -73,20 +78,17 @@ void main() {
 
     test('dès que la voix ne peut plus revenir', () {
       const fast = Duration(seconds: 2);
-      expect(
-        after(1, fast).isClearFrom(Duration.zero, already: false),
-        isTrue,
-      );
+      expect(after(1, fast).isClearFrom(Duration.zero, already: false), isTrue);
       // Clear up to 13.65 s: not four seconds ahead.
       expect(after(2, fast).isClearFrom(at, already: false), isFalse);
       expect(after(3, fast).isClearFrom(at, already: false), isTrue);
       // Once there, it stays for as long as the voice is not back.
       expect(after(2, fast).isClearFrom(at, already: true), isTrue);
       expect(
-        after(2, fast).isClearFrom(
-          const Duration(milliseconds: 12500),
-          already: true,
-        ),
+        after(
+          2,
+          fast,
+        ).isClearFrom(const Duration(milliseconds: 12500), already: true),
         isFalse,
       );
     });
@@ -99,14 +101,8 @@ void main() {
 
     test('dit combien de temps attendre', () {
       const fast = Duration(seconds: 2);
-      expect(
-        after(3, fast).waitFrom(at, playing: true),
-        Duration.zero,
-      );
-      expect(
-        after(2, fast).waitFrom(at, playing: true),
-        fast,
-      );
+      expect(after(3, fast).waitFrom(at, playing: true), Duration.zero);
+      expect(after(2, fast).waitFrom(at, playing: true), fast);
       // At 6 s for 5.85 s of music it is ahead only at the very end, unless
       // the music waits.
       final slow = after(3, const Duration(seconds: 6));
@@ -171,11 +167,12 @@ void main() {
       write(b, age: 2);
       write(c, age: 1);
       cache.trim(kept: a);
-      expect([for (final song in [a, b, c]) cache.has(song)], [
-        true,
-        false,
-        true,
-      ]);
+      expect(
+        [
+          for (final song in [a, b, c]) cache.has(song),
+        ],
+        [true, false, true],
+      );
       write(b, age: 1);
       cache
         ..touch(a)
@@ -199,9 +196,7 @@ void main() {
   });
 
   group('téléchargement d’un modèle', () {
-    final bytes = Uint8List.fromList(
-      List.generate(300000, (i) => i * i % 251),
-    );
+    final bytes = Uint8List.fromList(List.generate(300000, (i) => i * i % 251));
     late HttpServer server;
     late List<String?> ranges;
     late ModelStore store;
@@ -306,10 +301,7 @@ void main() {
         throwsA(isA<ModelDownloadException>()),
       );
       expect(store.has(other), isFalse);
-      expect(
-        folder.listSync(recursive: true).whereType<File>(),
-        isEmpty,
-      );
+      expect(folder.listSync(recursive: true).whereType<File>(), isEmpty);
     });
 
     test('annulé, il garde ce qu’il a pour la suite', () async {
@@ -380,6 +372,23 @@ void main() {
         ListeningPosition(Duration.zero, DateTime.now(), playing: true),
       );
       await process.stop();
+    });
+
+    test('la demande de paroles arrive entière', () {
+      const job = WriteLyricsJob(
+        onnxRuntime: r'C:\Musync\onnxruntime.dll',
+        isPrecise: true,
+        encoder: 'e',
+        decoder: 'd',
+        vocabulary: 'm',
+        voice: r'C:\Été\voix.wav',
+        known: ['Raha « mbola »', 'velona'],
+        language: 'mg',
+      );
+      final copy = WorkerJob.decode(job.encode()) as WriteLyricsJob;
+      expect(copy.encode(), job.encode());
+      expect(copy.known, job.known);
+      expect((copy.isPrecise, copy.language), (true, 'mg'));
     });
 
     final skipped = _onnx == null || _libmpv == null
@@ -475,6 +484,84 @@ void main() {
       );
     }, skip: skipped);
 
+    group('écrit les paroles', () {
+      late File voice;
+      setUp(() {
+        for (final (name, bytes) in [
+          ('encodeur.onnx', tinyWhisperEncoder),
+          ('decodeur.onnx', tinyWhisperDecoder),
+          ('mots.json', utf8.encode(tinyTokenizer())),
+        ]) {
+          File(p.join(folder.path, name)).writeAsBytesSync(bytes);
+        }
+        voice = File(p.join(folder.path, 'été.voice.wav'));
+      });
+
+      Future<List<WorkerEvent>> write({List<String>? known}) async {
+        final process = await KaraokeProcess.start(
+          _startWorker,
+          WriteLyricsJob(
+            onnxRuntime: _onnx!,
+            isPrecise: false,
+            encoder: p.join(folder.path, 'encodeur.onnx'),
+            decoder: p.join(folder.path, 'decodeur.onnx'),
+            vocabulary: p.join(folder.path, 'mots.json'),
+            voice: voice.path,
+            known: known,
+          ),
+        );
+        final events = await process.events.toList();
+        await process.stop();
+        return events;
+      }
+
+      WrittenLyrics lyricsIn(List<WorkerEvent> events) {
+        expect(events.last, isA<WorkFinished>());
+        final shares = [
+          for (final event in events.whereType<LyricsProgress>()) event.share,
+        ];
+        expect(shares, [...shares]..sort());
+        expect(shares.last, 1);
+        return events.whereType<LyricsWritten>().single.lyrics;
+      }
+
+      test('de ce qu’il entend', () async {
+        toneIn(voice, 6, [(1, 5)]).close();
+        final lyrics = lyricsIn(await write());
+        expect((lyrics.language, lyrics.isKnown), ('mg', false));
+        expect([for (final line in lyrics.lines) line.text], ['la vie']);
+        // The passage begins a little before the voice, at 0.6 s.
+        final words = lyrics.lines.single.words;
+        expect([for (final word in words) word.text], ['la', 'vie']);
+        expect(words.first.start, closeTo(1.1, 0.2));
+        expect(words.last.start, closeTo(2.1, 0.2));
+        expect(words.last.end, closeTo(3.1, 0.2));
+      }, skip: skipped);
+
+      test('de celles qu’on lui donne, ligne par ligne', () async {
+        toneIn(voice, 6, [(1, 5)]).close();
+        final lyrics = lyricsIn(await write(known: ['la', 'vie']));
+        expect((lyrics.language, lyrics.isKnown), ('mg', true));
+        expect([for (final line in lyrics.lines) line.text], ['la', 'vie']);
+        expect(lyrics.lines.last.words.single.start, closeTo(2.1, 0.2));
+      }, skip: skipped);
+
+      test('ou dit pourquoi il n’y en a pas', () async {
+        toneIn(voice, 6, const []).close();
+        expect((await write()).single, isA<WorkFailed>());
+        expect(
+          ((await write()).single as WorkFailed).cause,
+          WorkFailure.silence,
+        );
+        toneIn(voice, 6, [(1, 5)]).close();
+        final words = File(p.join(folder.path, 'mots.json'))
+          ..writeAsStringSync('abîmé');
+        expect(((await write()).last as WorkFailed).cause, WorkFailure.model);
+        words.deleteSync();
+        expect(((await write()).last as WorkFailed).cause, WorkFailure.model);
+      }, skip: skipped);
+    });
+
     test('s’arrête quand Musync se ferme', () async {
       File(p.join(folder.path, 'modele.onnx')).writeAsBytesSync(tinyVoiceModel);
       final process = await _startWorker();
@@ -482,10 +569,7 @@ void main() {
       unawaited(process.stdout.drain<void>());
       unawaited(process.stderr.drain<void>());
       await process.stdin.close();
-      expect(
-        await process.exitCode.timeout(const Duration(seconds: 10)),
-        0,
-      );
+      expect(await process.exitCode.timeout(const Duration(seconds: 10)), 0);
     }, skip: skipped);
   });
 }
