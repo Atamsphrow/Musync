@@ -232,6 +232,31 @@ void main() {
       await finish(tester);
     });
 
+    testWidgets('l’info-bulle du bouton cliqué ne reste pas par-dessus', (
+      tester,
+    ) async {
+      _Windows(tester);
+      await pumpWindows(tester);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      for (final button in [
+        'Agrandir les paroles',
+        'Karaoké plein écran (F11)',
+      ]) {
+        final place = tester.getCenter(find.byTooltip(button));
+        await mouse.moveTo(place);
+        await settle(tester);
+        expect(find.text(button), findsOneWidget, reason: 'la souris y est');
+        await mouse.down(place);
+        await mouse.up();
+        await mouse.moveTo(const Offset(640, 360));
+        await settle(tester);
+        expect(find.text(button), findsNothing);
+      }
+      expect(find.byType(KaraokeView), findsOneWidget);
+      await finish(tester);
+    });
+
     testWidgets('les commandes et la souris s’effacent, puis reviennent', (
       tester,
     ) async {

@@ -189,7 +189,12 @@ class _Behind extends StatelessWidget {
     excluding: hidden,
     child: ExcludeSemantics(
       excluding: hidden,
-      child: TickerMode(enabled: !hidden, child: child),
+      child: TickerMode(
+        enabled: !hidden,
+        // At rest, that of the button just clicked could not fade out: it
+        // would stay over the large view.
+        child: TooltipVisibility(visible: !hidden, child: child),
+      ),
     ),
   );
 }
