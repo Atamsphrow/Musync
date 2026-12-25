@@ -9,15 +9,19 @@
 
 namespace {
 
-// Ends this process once Musync is gone, whatever it is doing: a graphics card
-// may never answer. The Dart side sees to it otherwise, and has a while to.
-void EndWithMusync(HANDLE orders) {
-  constexpr DWORD kEvery = 1000;
+constexpr char kOption[] = "--karaoke-worker";
+
+// Ends this process once Musync, which is |musync_id|, is gone, whatever it is
+// doing: a graphics card may never answer. The Dart side sees to it otherwise,
+// and has a while to.
+void EndWithMusync(DWORD musync_id) {
   constexpr DWORD kGrace = 5000;
-  std::thread([orders] {
-    while (::PeekNamedPipe(orders, nullptr, 0, nullptr, nullptr, nullptr)) {
-      ::Sleep(kEvery);
-    }
+  const HANDLE musync = ::OpenProcess(SYNCHRONIZE, FALSE, musync_id);
+  if (!musync) {
+    return;
+  }
+  std::thread([musync] {
+    ::WaitForSingleObject(musync, INFINITE);
     ::Sleep(kGrace);
     ::TerminateProcess(::GetCurrentProcess(), EXIT_SUCCESS);
   }).detach();
@@ -41,16 +45,15 @@ void YieldGraphicsCard() {
 }  // namespace
 
 bool IsKaraokeWorker(const std::vector<std::string>& arguments) {
-  return arguments.size() == 1 && arguments.front() == "--karaoke-worker";
+  return arguments.size() == 2 && arguments.front() == kOption;
 }
 
-int RunKaraokeWorker() {
+int RunKaraokeWorker(const std::vector<std::string>& arguments) {
   // Its orders come that way: without them it would wait forever.
-  const HANDLE orders = ::GetStdHandle(STD_INPUT_HANDLE);
-  if (::GetFileType(orders) != FILE_TYPE_PIPE) {
+  if (::GetFileType(::GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_PIPE) {
     return EXIT_FAILURE;
   }
-  EndWithMusync(orders);
+  EndWithMusync(std::strtoul(arguments.back().c_str(), nullptr, 10));
   // The music and the rest of the PC come first, but at full speed otherwise:
   // Windows 11 would keep a process without a window on the slow cores.
   ::SetPriorityClass(::GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);

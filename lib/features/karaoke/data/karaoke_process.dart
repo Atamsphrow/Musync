@@ -34,10 +34,14 @@ final karaokeLibrariesProvider = Provider<KaraokeLibraries>((ref) {
 /// window.
 final karaokeProcessStarterProvider = Provider<Future<Process> Function()>(
   (ref) =>
-      () => Process.start(Platform.resolvedExecutable, const [
-        '--karaoke-worker',
-      ], environment: workerEnvironment),
+      () => startWorkerOf(Platform.resolvedExecutable),
 );
+
+/// [musync]: its program. It is told which process to end with.
+Future<Process> startWorkerOf(String musync) => Process.start(musync, [
+  '--karaoke-worker',
+  '$pid',
+], environment: workerEnvironment);
 
 /// Without this, ONNX Runtime's library for graphics cards gives this computer
 /// a number, and tells Microsoft about its use.

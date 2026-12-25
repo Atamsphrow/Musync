@@ -10,11 +10,7 @@ import 'package:path/path.dart' as p;
 /// itself; or the real musync.exe, when MUSYNC_EXE says where it is.
 Future<Process> startKaraokeWorker() {
   final app = Platform.environment['MUSYNC_EXE'];
-  if (app != null) {
-    return Process.start(app, const [
-      '--karaoke-worker',
-    ], environment: workerEnvironment);
-  }
+  if (app != null) return startWorkerOf(app);
   final flutter = Platform.environment['FLUTTER_ROOT']!;
   return Process.start(
     p.join(flutter, 'bin', 'cache', 'dart-sdk', 'bin', 'dart'),
