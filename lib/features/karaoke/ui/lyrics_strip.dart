@@ -113,6 +113,11 @@ class _Progress extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final downloaded = ref.watch(
+      karaokeModelsProvider.select(
+        (models) => downloadedOf(models.valueOrNull ?? const {}),
+      ),
+    );
     final (text, share) = switch (stage) {
       SeparatingVoice(:final share) => (
         'Étape 1 sur 2 : la voix est séparée de la musique',
@@ -123,12 +128,9 @@ class _Progress extends ConsumerWidget {
         share,
       ),
       AwaitingModel() || LyricsFailed() => (
-        'Téléchargement du modèle',
-        ref.watch(
-          karaokeModelsProvider.select(
-            (models) => downloadedOf(models.valueOrNull ?? const {}),
-          ),
-        ),
+        'Téléchargement du modèle${downloaded.isCut ? ' : connexion coupée, '
+                  'la suite viendra toute seule' : ''}',
+        downloaded.share,
       ),
     };
     return Row(
@@ -142,7 +144,7 @@ class _Progress extends ConsumerWidget {
                   Expanded(child: _Text(text)),
                   const SizedBox(width: 8),
                   Text(
-                    percentOf(share ?? 0),
+                    percentOf(share),
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),

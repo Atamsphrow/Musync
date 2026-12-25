@@ -52,8 +52,7 @@ void main() {
     folder.deleteSync(recursive: true);
   });
 
-  Future<void> settle() =>
-      Future<void>.delayed(const Duration(milliseconds: 60));
+  Future<void> settle() => settleKaraoke(container);
   KaraokeState state() => container.read(karaokeProvider);
   KaraokeNotifier karaoke() => container.read(karaokeProvider.notifier);
   KaraokeModelsNotifier models() =>
@@ -87,6 +86,31 @@ void main() {
     store.finish();
     await settle();
     expect(statusOf(.lightLyrics), isA<ModelReady>());
+  });
+
+  test('connexion coupée : rien n’est abandonné, et il le dit', () async {
+    await download([.voice, .lightLyrics]);
+    karaoke()
+      ..toggle()
+      ..writeLyrics(player.currentSong!);
+    store.receive(5000000);
+    store.cut();
+    await settle();
+    final cut = statusOf(.voice)! as ModelDownloading;
+    expect((cut.received, cut.isCut), (5000000, true));
+    expect(state().isOn, isTrue);
+    expect(state().lyrics, isA<AwaitingModel>());
+
+    // Asked again, from where it was; then more comes in.
+    store.receive(5000000);
+    expect((statusOf(.voice)! as ModelDownloading).isCut, isTrue);
+    store.receive(6000000);
+    final back = statusOf(.voice)! as ModelDownloading;
+    expect((back.received, back.isCut), (6000000, false));
+    store.cut();
+    models().cancel(.voice);
+    store.cut();
+    expect(statusOf(.voice), isA<ModelMissing>());
   });
 
   test('annulé, même avant son tour, il peut être repris', () async {

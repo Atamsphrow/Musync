@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:just_audio/just_audio.dart';
@@ -13,6 +14,7 @@ import 'package:musync/features/karaoke/data/karaoke_models.dart';
 import 'package:musync/features/karaoke/data/model_store.dart';
 import 'package:musync/features/karaoke/engine/instrumental_files.dart';
 import 'package:musync/features/karaoke/engine/worker_messages.dart';
+import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:path/path.dart' as p;
 
@@ -117,16 +119,19 @@ class FakeModelStore extends ModelStore {
   /// What was asked for, in order.
   final List<KaraokeModel> asked = [];
   late void Function(int received) receive;
+  late void Function() cut;
   late Completer<void> _end;
 
   @override
   Future<void> download(
     KaraokeModel model, {
     required void Function(int received) onProgress,
+    required void Function() onCut,
     required Future<void> cancelled,
   }) async {
     asked.add(model);
     receive = onProgress;
+    cut = onCut;
     final end = _end = Completer<void>();
     await Future.any([end.future, cancelled]);
     if (!end.isCompleted) throw http.RequestAbortedException();
@@ -135,6 +140,15 @@ class FakeModelStore extends ModelStore {
 
   void finish() => _end.complete();
   void fail(Exception error) => _end.completeError(error);
+}
+
+/// Lets files, processes and streams have their say, however slow the
+/// computer is.
+Future<void> settleKaraoke(ProviderContainer container) async {
+  for (var i = 0; i < 6; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await container.read(karaokeProvider.notifier).settled;
+  }
 }
 
 /// Files of the right size, with nothing in them, in the karaoke's [folder].

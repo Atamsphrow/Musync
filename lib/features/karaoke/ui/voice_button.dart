@@ -26,10 +26,12 @@ final voiceStatusProvider = Provider<VoiceStatus>((ref) {
   final isPlaying = ref.watch(currentSongProvider.select((it) => it != null));
   VoiceStatus idle(String text) => (text: text, isBusy: false, share: null);
   if (!karaoke.isOn) return idle('Sans la voix (V)');
-  if (model case ModelDownloading(:final received)) {
+  if (model case ModelDownloading(:final received, :final isCut)) {
     final share = received / KaraokeModel.voice.size;
     return (
-      text: 'Téléchargement : ${percentOf(share)}',
+      text:
+          'Téléchargement : ${percentOf(share)}'
+          '${isCut ? ', connexion coupée' : ''}',
       isBusy: true,
       share: received == 0 ? null : share,
     );

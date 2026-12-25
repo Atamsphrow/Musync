@@ -23,10 +23,13 @@ class ModelMissing extends ModelStatus {
 }
 
 class ModelDownloading extends ModelStatus {
-  const ModelDownloading(this.received);
+  const ModelDownloading(this.received, {this.isCut = false});
 
   /// In bytes, out of the model's size.
   final int received;
+
+  /// The connection is down: the rest comes by itself once it is back.
+  final bool isCut;
 }
 
 class ModelReady extends ModelStatus {
@@ -109,6 +112,10 @@ class KaraokeModelsNotifier
           shown = received;
           _set(model, ModelDownloading(received));
         },
+        onCut: () {
+          if (cancel.isCompleted) return;
+          _set(model, ModelDownloading(shown, isCut: true));
+        },
       );
     } on http.RequestAbortedException {
       return;
@@ -134,8 +141,8 @@ class KaraokeModelsNotifier
     ModelDownloadException() =>
       'Le serveur n’a pas donné le fichier attendu. Réessayez plus tard.',
     _ =>
-      'La connexion a été coupée. Réessayez : le téléchargement reprendra où '
-          'il en était.',
+      'Le téléchargement s’est arrêté. Réessayez : il reprendra où il en '
+          'était. Les détails sont dans le Journal.',
   };
 
   /// Stops the download; what is there is kept for the next one.

@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -35,12 +36,11 @@ class ModelStore {
   /// How long without a byte before asking again.
   final Duration stall;
 
-  /// Between two tries.
+  /// Before the second try; those that follow wait longer and longer.
   final Duration pause;
 
-  /// How many times in a row the connection may fail without bringing
-  /// anything.
-  static const int _tries = 4;
+  /// How many times in a row the server may refuse to give the file.
+  static const int _refusals = 4;
 
   Directory _folderOf(KaraokeModel model) =>
       Directory(p.join(folder.path, model.name));
@@ -58,11 +58,13 @@ class ModelStore {
   static File _partOf(File file) => File('${file.path}.part');
 
   /// Downloads what is missing of [model], from where it was left. Says how
-  /// many bytes are there each time some come in; stops when [cancelled]
-  /// completes, keeping them.
+  /// many bytes are there each time some come in, and when the connection is
+  /// cut: it goes on once that is back, however long it takes. Stops when
+  /// [cancelled] completes, keeping what is there.
   Future<void> download(
     KaraokeModel model, {
     required void Function(int received) onProgress,
+    required void Function() onCut,
     required Future<void> cancelled,
   }) async {
     await _folderOf(model).create(recursive: true);
@@ -74,6 +76,7 @@ class ModelStore {
           file,
           _partOf(target),
           (received) => onProgress(before + received),
+          onCut,
           cancelled,
         );
         await _check(file, _partOf(target));
@@ -88,33 +91,47 @@ class ModelStore {
     ModelFile model,
     File part,
     void Function(int received) onProgress,
+    void Function() onCut,
     Future<void> cancelled,
   ) async {
-    var failures = 0;
+    var (failures, refusals) = (0, 0);
     while (true) {
-      final start = await part.exists() ? await part.length() : 0;
+      final start = await _sizeOf(part);
       if (start == model.size) return;
       onProgress(start);
       try {
         await _fetchFrom(start, model, part, onProgress, cancelled);
+        (failures, refusals) = (0, 0);
         continue;
       } on FileSystemException {
         // The disk is full, or cannot be written to: asking again is no help.
         rethrow;
       } on Exception catch (error) {
         if (error is http.RequestAbortedException) rethrow;
-        final received = await part.exists() ? await part.length() : 0;
-        failures = received > start ? 1 : failures + 1;
-        DebugLog.instance.warning(
-          'Karaoké',
-          '${model.url} interrompu à $received octets',
-          error: error,
-        );
-        if (failures == _tries) rethrow;
+        final received = await _sizeOf(part);
+        if (received > start) (failures, refusals) = (0, 0);
+        failures++;
+        if (failures == 1) {
+          DebugLog.instance.warning(
+            'Karaoké',
+            '${model.url} interrompu à $received octets',
+            error: error,
+          );
+        }
+        if (error is! ModelDownloadException) {
+          onCut();
+        } else if (++refusals == _refusals) {
+          rethrow;
+        }
       }
-      await Future.any([Future<void>.delayed(pause), cancelled]);
+      // Twice as long each time, up to sixteen times: under a minute.
+      final wait = pause * (1 << math.min(failures - 1, 4));
+      await Future.any([Future<void>.delayed(wait), cancelled]);
     }
   }
+
+  static Future<int> _sizeOf(File part) async =>
+      await part.exists() ? await part.length() : 0;
 
   Future<void> _fetchFrom(
     int start,
@@ -140,7 +157,8 @@ class ModelStore {
       }
       throw ModelDownloadException('code ${response.statusCode}');
     }
-    var received = isRest ? start : 0;
+    final first = isRest ? start : 0;
+    var received = first;
     final file = await part.open(
       mode: isRest ? FileMode.writeOnlyAppend : FileMode.writeOnly,
     );
@@ -152,6 +170,9 @@ class ModelStore {
       }
     } finally {
       await file.close();
+    }
+    if (received == first) {
+      throw const ModelDownloadException('nothing came');
     }
     if (received > model.size) {
       await part.delete();

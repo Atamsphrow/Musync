@@ -57,45 +57,57 @@ void main() {
     ],
   );
 
-  /// The disk answers in real time.
-  Future<void> settleForReal(WidgetTester tester) async {
-    for (var i = 0; i < 12; i++) {
+  /// The disk answers in real time, however long that takes: waits for
+  /// [expected], then for the screen to be still.
+  Future<void> waitFor(WidgetTester tester, Finder expected) async {
+    for (var i = 0; i < 400 && expected.evaluate().isEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 5)),
       );
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(expected, findsOneWidget);
+    for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
   }
 
-  Future<void> press(WidgetTester tester, String text) async {
-    await tester.tap(find.text(text));
-    await settleForReal(tester);
+  Future<void> pressV(WidgetTester tester, Finder expected) async {
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await waitFor(tester, expected);
+  }
+
+  Future<void> waitForWorkers(WidgetTester tester, int count) async {
+    for (var i = 0; i < 400 && workers.length < count; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(workers, hasLength(count));
   }
 
   testWidgets('un appui, un téléchargement, et le reste vient tout seul', (
     tester,
   ) async {
     await open(tester);
-    await settleForReal(tester);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
-    await settleForReal(tester);
-    await press(tester, 'Télécharger (394 Mo)');
+    await pressV(tester, find.text('Télécharger (394 Mo)'));
+    await tester.tap(find.text('Télécharger (394 Mo)'));
+    await waitFor(tester, find.text('Continuer à écouter'));
     expect(store.asked, [KaraokeModel.voice]);
     store.receive((KaraokeModel.voice.size / 2).ceil());
-    await settleForReal(tester);
-    expect(find.text('50 % de 169 Mo'), findsOneWidget);
-    await press(tester, 'Continuer à écouter');
-    expect(find.byTooltip('Téléchargement : 50 %'), findsOneWidget);
+    await waitFor(tester, find.text('50 % de 169 Mo'));
+    await tester.tap(find.text('Continuer à écouter'));
+    await waitFor(tester, find.byTooltip('Téléchargement : 50 %'));
     expect(workers, isEmpty);
 
     store.finish();
-    await settleForReal(tester);
+    await waitFor(tester, find.byTooltip('La voix va partir'));
     expect(store.asked, [KaraokeModel.voice, KaraokeModel.lightLyrics]);
+    await waitForWorkers(tester, 1);
     expect(workers.single.voiceJob.song, endsWith('0.mp3'));
-    expect(find.byTooltip('La voix va partir'), findsOneWidget);
     workers.single.open(count: 8);
-    await settleForReal(tester);
-    expect(find.byTooltip('Remettre la voix (V)'), findsOneWidget);
+    await waitFor(tester, find.byTooltip('Remettre la voix (V)'));
     expect(
       JustAudioMediaKit.soundOf?.call('/music/0.mp3'),
       workers.single.files.instrumental.path,
@@ -104,29 +116,24 @@ void main() {
     // The lyrics follow, once their model is there.
     store.finish();
     workers.single.finish();
-    await settleForReal(tester);
-    expect(workers, hasLength(2));
+    await waitForWorkers(tester, 2);
     workers.last.say(const LyricsProgress(0.5));
-    await settleForReal(tester);
+    await waitFor(tester, find.text('50 %'));
     expect(find.text('Étape 2 sur 2 : Musync écoute la voix'), findsOneWidget);
-    expect(find.text('50 %'), findsOneWidget);
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
-    await settleForReal(tester);
+    await pressV(tester, find.byTooltip('Sans la voix (V)'));
     expect(JustAudioMediaKit.soundOf?.call('/music/0.mp3'), isNull);
-    expect(find.byTooltip('Sans la voix (V)'), findsOneWidget);
     expect(find.byType(KaraokeSetup), findsNothing);
     await tester.pump(const Duration(seconds: 10));
   });
 
   testWidgets('téléchargement arrêté : la voix reste', (tester) async {
     await open(tester);
-    await settleForReal(tester);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
-    await settleForReal(tester);
-    await press(tester, 'Télécharger (394 Mo)');
-    await press(tester, 'Arrêter');
-    expect(find.byTooltip('Sans la voix (V)'), findsOneWidget);
+    await pressV(tester, find.text('Télécharger (394 Mo)'));
+    await tester.tap(find.text('Télécharger (394 Mo)'));
+    await waitFor(tester, find.text('Arrêter'));
+    await tester.tap(find.text('Arrêter'));
+    await waitFor(tester, find.byTooltip('Sans la voix (V)'));
     expect(store.asked, [KaraokeModel.voice]);
     expect(workers, isEmpty);
     await tester.pump(const Duration(seconds: 10));

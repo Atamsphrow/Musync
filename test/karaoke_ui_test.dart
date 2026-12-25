@@ -251,6 +251,12 @@ void main() {
       );
       models.show(.voice, ModelDownloading(_half(.voice)));
       await check(const KaraokeState(isOn: true), 'Téléchargement : 50 %', 0.5);
+      models.show(.voice, ModelDownloading(_half(.voice), isCut: true));
+      await check(
+        const KaraokeState(isOn: true),
+        'Téléchargement : 50 %, connexion coupée',
+        0.5,
+      );
       await finish(tester);
     });
 
@@ -497,6 +503,12 @@ void main() {
       await tester.pump();
       expect(strip('Téléchargement du modèle'), findsOneWidget);
       expect(strip('50 %'), findsOneWidget);
+      models.show(
+        .lightLyrics,
+        ModelDownloading(_half(.lightLyrics), isCut: true),
+      );
+      await tester.pump();
+      expect(find.textContaining('modèle : connexion coupée'), findsOneWidget);
       await tester.tap(find.byTooltip('Arrêter'));
       expect(karaoke.calls, ['annuler 1']);
       await finish(tester);

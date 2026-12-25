@@ -27,14 +27,17 @@ String delayOf(Duration wait) {
   return seconds < 60 ? '$seconds s' : '${(seconds / 60).ceil()} min';
 }
 
-/// How much of the downloads under way is there, from 0 to 1; null when there
-/// is none.
-double? downloadedOf(Map<KaraokeModel, ModelStatus> models) {
-  var (received, size) = (0, 0);
+/// How much of the downloads under way is there, from 0 to 1, and whether
+/// they wait for the connection.
+({double share, bool isCut}) downloadedOf(
+  Map<KaraokeModel, ModelStatus> models,
+) {
+  var (received, size, isCut) = (0, 0, false);
   for (final MapEntry(key: model, value: status) in models.entries) {
     if (status is! ModelDownloading) continue;
     received += status.received;
     size += model.size;
+    isCut = isCut || status.isCut;
   }
-  return size == 0 ? null : received / size;
+  return (share: size == 0 ? 0 : received / size, isCut: isCut);
 }

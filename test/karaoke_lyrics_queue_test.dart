@@ -109,9 +109,7 @@ void main() {
     folder.deleteSync(recursive: true);
   });
 
-  /// Lets files, processes and streams have their say.
-  Future<void> settle() =>
-      Future<void>.delayed(const Duration(milliseconds: 80));
+  Future<void> settle() => settleKaraoke(container);
   KaraokeState state() => container.read(karaokeProvider);
   KaraokeNotifier karaoke() => container.read(karaokeProvider.notifier);
   Future<SyncedLyrics?> shown() async =>

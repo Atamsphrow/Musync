@@ -27,8 +27,11 @@ class ModelProgress extends StatelessWidget {
         message,
         style: style?.copyWith(color: scheme.error),
       ),
-      ModelDownloading(received: 0) => Text('En attente · $size', style: style),
-      ModelDownloading(:final received) => Column(
+      ModelDownloading(received: 0, isCut: false) => Text(
+        'En attente · $size',
+        style: style,
+      ),
+      ModelDownloading(:final received, :final isCut) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -38,7 +41,12 @@ class ModelProgress extends StatelessWidget {
             semanticsLabel: titleOfModel(model),
           ),
           const SizedBox(height: 6),
-          Text('${percentOf(received / model.size)} de $size', style: style),
+          Text(
+            '${percentOf(received / model.size)} de $size'
+            '${isCut ? '. Connexion coupée : la suite viendra toute seule '
+                      'dès son retour.' : ''}',
+            style: style,
+          ),
         ],
       ),
     };

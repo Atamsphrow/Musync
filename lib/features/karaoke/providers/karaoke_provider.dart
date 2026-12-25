@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:musync/core/services/debug_log.dart';
@@ -272,6 +273,10 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     if (isShort) return const AwaitingModel();
     return SeparatingVoice(_removalOf(song)?.done ?? 0);
   }
+
+  /// Completes once the changes under way are made.
+  @visibleForTesting
+  Future<void> get settled => _lock.synchronized(() {});
 
   /// Has the worker on what is the most urgent.
   Future<void> _schedule() => _lock.synchronized(() async {

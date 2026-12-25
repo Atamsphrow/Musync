@@ -203,6 +203,18 @@ void main() {
 
     /// What the server does with each request, in turn; the last one goes on.
     late List<Future<void> Function(HttpRequest request, int from)> answers;
+    late int cuts;
+
+    Future<void> download(
+      KaraokeModel model, {
+      void Function(int received)? onProgress,
+      Future<void>? cancelled,
+    }) => store.download(
+      model,
+      onProgress: onProgress ?? (_) {},
+      onCut: () => cuts++,
+      cancelled: cancelled ?? Completer<void>().future,
+    );
 
     Future<void> send(HttpRequest request, int from) async {
       request.response
@@ -240,6 +252,7 @@ void main() {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       ranges = [];
       answers = [send];
+      cuts = 0;
       server.listen((request) {
         final range = request.headers.value('range');
         ranges.add(range);
@@ -261,11 +274,7 @@ void main() {
     test('reprend où il a été coupé, et le contrôle', () async {
       answers = [cutAfter(100000), cutAfter(50000), send];
       final progress = <int>[];
-      await store.download(
-        model(),
-        onProgress: progress.add,
-        cancelled: Completer<void>().future,
-      );
+      await download(model(), onProgress: progress.add);
       expect(store.has(model()), isTrue);
       expect(
         File(store.pathOf(model(), model().files.single)).readAsBytesSync(),
@@ -273,31 +282,56 @@ void main() {
       );
       expect(ranges, [null, 'bytes=100000-', 'bytes=150000-']);
       expect(progress.last, bytes.length);
+      expect(cuts, 2);
       expect(await store.verify(model()), isTrue);
     });
 
-    test('un serveur qui se tait est relancé, puis abandonné', () async {
-      answers = [(_, _) => Completer<void>().future];
+    test('une connexion absente est attendue, sans limite', () async {
+      Future<void> silence(HttpRequest request, int from) =>
+          Completer<void>().future;
+      answers = [
+        cutAfter(100000),
+        silence,
+        for (var i = 0; i < 5; i++) cutAfter(0),
+        send,
+      ];
+      await download(model());
+      expect(ranges, hasLength(8));
+      expect(cuts, 7);
+      expect(store.has(model()), isTrue);
+    });
+
+    test('un serveur qui refuse est relancé, puis abandonné', () async {
+      Future<void> refuse(HttpRequest request, int from) async {
+        request.response.statusCode = 503;
+        await request.response.close();
+      }
+
+      Future<void> giveNothing(HttpRequest request, int from) =>
+          request.response.close();
+      answers = [refuse, giveNothing, cutAfter(1000), refuse];
       await expectLater(
-        store.download(
-          model(),
-          onProgress: (_) {},
-          cancelled: Completer<void>().future,
-        ),
-        throwsA(isA<TimeoutException>()),
+        download(model()),
+        throwsA(isA<ModelDownloadException>()),
+      );
+      // What came in between gave it another chance.
+      expect(ranges, hasLength(3 + 4));
+      expect(cuts, 1);
+      expect(store.has(model()), isFalse);
+
+      ranges.clear();
+      answers = [giveNothing];
+      await expectLater(
+        download(model()),
+        throwsA(isA<ModelDownloadException>()),
       );
       expect(ranges, hasLength(4));
-      expect(store.has(model()), isFalse);
     });
 
     test('un fichier qui n’est pas le bon n’est pas gardé', () async {
       final other = model(sha: '0' * 64);
       await expectLater(
-        store.download(
-          other,
-          onProgress: (_) {},
-          cancelled: Completer<void>().future,
-        ),
+        download(other),
         throwsA(isA<ModelDownloadException>()),
       );
       expect(store.has(other), isFalse);
@@ -316,7 +350,7 @@ void main() {
         send,
       ];
       await expectLater(
-        store.download(
+        download(
           model(),
           onProgress: (received) {
             if (received == 120000 && !cancel.isCompleted) cancel.complete();
@@ -325,21 +359,13 @@ void main() {
         ),
         throwsA(isA<http.RequestAbortedException>()),
       );
-      await store.download(
-        model(),
-        onProgress: (_) {},
-        cancelled: Completer<void>().future,
-      );
+      await download(model());
       expect(ranges, [null, 'bytes=120000-']);
       expect(store.has(model()), isTrue);
     });
 
     test('abîmé sur le disque, il est à reprendre', () async {
-      await store.download(
-        model(),
-        onProgress: (_) {},
-        cancelled: Completer<void>().future,
-      );
+      await download(model());
       final file = File(store.pathOf(model(), model().files.single));
       file.writeAsBytesSync(Uint8List(bytes.length));
       expect(await store.verify(model()), isFalse);
