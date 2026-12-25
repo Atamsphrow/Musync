@@ -275,7 +275,9 @@ class SyncedLyrics {
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is SyncedLyrics && listEquals(other.lines, lines);
+    return other is SyncedLyrics &&
+        other.runtimeType == runtimeType &&
+        listEquals(other.lines, lines);
   }
 
   @override

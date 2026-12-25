@@ -2,7 +2,9 @@
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/karaoke/providers/karaoke_work.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
 import 'package:musync/features/library/providers/listening_history_provider.dart';
 import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
@@ -16,6 +18,7 @@ Future<void> followMovedSong(Ref ref, String oldPath, String newPath) =>
       ref.read(favoritesProvider.notifier).movePath(oldPath, newPath),
       ref.read(listeningHistoryProvider.notifier).movePath(oldPath, newPath),
       _moveWordTimings(ref, oldPath, newPath),
+      if (isDesktop) _moveKaraoke(ref, oldPath, newPath),
     ]);
 
 /// The karaoke of a renamed track used to stay on the old path: the file
@@ -27,6 +30,22 @@ Future<void> _moveWordTimings(Ref ref, String oldPath, String newPath) async {
     DebugLog.instance.error(
       'Paroles',
       'Mots du morceau non déplacés vers $newPath',
+      error: error,
+      stackTrace: stack,
+    );
+  }
+}
+
+/// On a PC, its instrumental and the lyrics Musync made for it.
+Future<void> _moveKaraoke(Ref ref, String oldPath, String newPath) async {
+  try {
+    final workshop = await ref.read(karaokeWorkshopProvider.future);
+    workshop.instrumentals.movePath(oldPath, newPath);
+    await workshop.lyrics.movePath(oldPath, newPath);
+  } on Exception catch (error, stack) {
+    DebugLog.instance.error(
+      'Karaoké',
+      'Karaoké du morceau non déplacé vers $newPath',
       error: error,
       stackTrace: stack,
     );

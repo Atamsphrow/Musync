@@ -163,9 +163,7 @@ sealed class WorkerEvent {
       {'done': final int index, 'milliseconds': final int milliseconds} =>
         SegmentDone(index, Duration(milliseconds: milliseconds)),
       {'listened': final num share} => LyricsProgress(share.toDouble()),
-      {'lyrics': final Map<String, dynamic> lyrics} => LyricsWritten(
-        WrittenLyrics.fromJson(lyrics),
-      ),
+      {'lyrics': final lyrics} => LyricsWritten(WrittenLyrics.fromJson(lyrics)),
       {'finished': true} => const WorkFinished(),
       {'failed': final String cause, 'message': final String message} =>
         WorkFailed(
@@ -223,7 +221,7 @@ class LyricsWritten extends WorkerEvent {
   final WrittenLyrics lyrics;
 
   @override
-  Map<String, Object?> _toJson() => {'lyrics': lyrics.toJson()};
+  Map<String, Object?> _toJson() => {'lyrics': lyrics};
 }
 
 class WorkFinished extends WorkerEvent {

@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/id3/id3_reader.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics_store.dart';
 import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/data/karaoke_words.dart';
@@ -160,6 +163,9 @@ final currentLyricsProvider =
       // provider whenever another app rewrites the tag, so what is shown is
       // always what is on disk right now.
       ref.watch(_currentSongMtimeProvider);
+      final generatedStore = isDesktop
+          ? ref.watch(generatedLyricsStoreProvider.future)
+          : null;
       // Chrono « Perf » (chasse au figement à la réouverture) : une ligne
       // ici à la REMONTÉE du lecteur veut dire que ce provider s'est
       // relancé (flux mtime, invalidation) au lieu de servir son cache.
@@ -185,9 +191,16 @@ final currentLyricsProvider =
         'mots ${sw.elapsedMilliseconds - tagsMs}ms, '
         '${synced?.lines.length ?? 0} ligne(s) synchro',
       );
+      // On a PC, those Musync made stand in for the ones the file lacks.
+      final generated = synced?.isNotEmpty ?? false
+          ? null
+          : await (await generatedStore)?.read(
+              currentSong,
+              sungLinesOf(lyrics.unsynced?.text),
+            );
       return (
         song: currentSong,
-        synced: synced,
+        synced: generated?.lyrics ?? synced,
         unsynced: lyrics.unsynced,
       );
     });

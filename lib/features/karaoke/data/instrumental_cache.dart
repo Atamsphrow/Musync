@@ -1,12 +1,11 @@
 /// PC : les instrumentaux déjà faits, gardés pour la prochaine écoute.
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/karaoke/data/karaoke_names.dart';
 import 'package:musync/features/karaoke/engine/instrumental_files.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:path/path.dart' as p;
@@ -38,19 +37,8 @@ class InstrumentalCache {
   /// forty songs.
   final int limit;
 
-  /// The files of [song]. Its length is part of their name: another recording
-  /// under the same path is another song.
-  InstrumentalFiles filesOf(Song song) => InstrumentalFiles(
-    folder.path,
-    '${_nameOf(song.filePath)}-${(song.duration / 1000).round()}',
-  );
-
-  static String _nameOf(String path) =>
-      sha256.convert(utf8.encode(plainPath(path))).toString().substring(0, 32);
-
-  /// [path] written the one way it can be: Windows takes both slashes.
-  static String plainPath(String path) =>
-      Platform.isWindows ? path.replaceAll('/', r'\') : path;
+  InstrumentalFiles filesOf(Song song) =>
+      InstrumentalFiles(folder.path, karaokeNameOf(song));
 
   /// Whether the instrumental of [song] is there, whole.
   bool has(Song song) => filesOf(song).voice.existsSync();
@@ -102,12 +90,15 @@ class InstrumentalCache {
 
   /// The app renamed or moved [oldPath] to [newPath].
   void movePath(String oldPath, String newPath) {
-    final (from, to) = (_nameOf(oldPath), _nameOf(newPath));
-    for (final file in _files()) {
-      final name = p.basename(file.path);
+    final (from, to) = (karaokePrefixOf(oldPath), karaokePrefixOf(newPath));
+    for (final name in _voices().map(_songOf)) {
       if (!name.startsWith(from)) continue;
+      final files = InstrumentalFiles(folder.path, name);
+      final moved = InstrumentalFiles(folder.path, name.replaceFirst(from, to));
       _try('Instrumental non déplacé', () {
-        file.renameSync(p.join(folder.path, name.replaceFirst(from, to)));
+        // The voice last: it says that the rest is there.
+        files.instrumental.renameSync(moved.instrumental.path);
+        files.voice.renameSync(moved.voice.path);
       });
     }
   }

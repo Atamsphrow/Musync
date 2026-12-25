@@ -11,20 +11,42 @@ import 'package:musync/features/karaoke/engine/singing.dart';
 class SungWord {
   const SungWord(this.text, this.start, this.end);
 
+  factory SungWord.fromJson(Object? json) {
+    if (json case [final String text, final num start, final num end]) {
+      return SungWord(text, start.toDouble(), end.toDouble());
+    }
+    throw FormatException('Not a word', json);
+  }
+
   final String text;
   final double start;
   final double end;
 
   double get seconds => end - start;
+
+  /// To the millisecond.
+  List<Object?> toJson() => [
+    text,
+    for (final time in [start, end]) (time * 1000).round() / 1000,
+  ];
 }
 
 class SungLine {
   const SungLine(this.text, this.words);
 
+  factory SungLine.fromJson(Object? json) {
+    if (json case [final String text, final List<dynamic> words]) {
+      return SungLine(text, [...words.map(SungWord.fromJson)]);
+    }
+    throw FormatException('Not a line', json);
+  }
+
   final String text;
 
   /// Side by side, they are [text] without its spaces.
   final List<SungWord> words;
+
+  List<Object?> toJson() => [text, words];
 }
 
 /// The lyrics of a whole song, with their times.
@@ -35,20 +57,19 @@ class WrittenLyrics {
     required this.isKnown,
   });
 
-  factory WrittenLyrics.fromJson(Map<String, dynamic> json) {
-    SungWord word(List<dynamic> json) => SungWord(
-      json[0] as String,
-      (json[1] as num).toDouble(),
-      (json[2] as num).toDouble(),
-    );
-    return WrittenLyrics(
-      [
-        for (final [text as String, words as List] in json['lines'] as List)
-          SungLine(text, [for (final item in words) word(item as List)]),
-      ],
-      language: json['language'] as String,
-      isKnown: json['isKnown'] as bool,
-    );
+  factory WrittenLyrics.fromJson(Object? json) {
+    if (json case {
+      'language': final String language,
+      'isKnown': final bool isKnown,
+      'lines': final List<dynamic> lines,
+    }) {
+      return WrittenLyrics(
+        [...lines.map(SungLine.fromJson)],
+        language: language,
+        isKnown: isKnown,
+      );
+    }
+    throw FormatException('Not lyrics', json);
   }
 
   final List<SungLine> lines;
@@ -59,23 +80,11 @@ class WrittenLyrics {
   /// Whether they are the lyrics that were given, rather than what was heard.
   final bool isKnown;
 
-  Map<String, Object?> toJson() {
-    double rounded(double time) => (time * 1000).round() / 1000;
-    return {
-      'language': language,
-      'isKnown': isKnown,
-      'lines': [
-        for (final line in lines)
-          [
-            line.text,
-            [
-              for (final word in line.words)
-                [word.text, rounded(word.start), rounded(word.end)],
-            ],
-          ],
-      ],
-    };
-  }
+  Map<String, Object?> toJson() => {
+    'language': language,
+    'isKnown': isKnown,
+    'lines': lines,
+  };
 }
 
 /// Nobody sings a letter faster than this.
