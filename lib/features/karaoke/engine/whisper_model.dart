@@ -4,6 +4,8 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:musync/features/karaoke/engine/card_trial.dart';
+import 'package:musync/features/karaoke/engine/heavy_network.dart';
 import 'package:musync/features/karaoke/engine/mel_spectrogram.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
 
@@ -47,37 +49,49 @@ class WhisperModel {
     this.size, {
     required String encoder,
     required String decoder,
+    GraphicsCard? card,
   }) : _spectrogram = MelSpectrogram(size.bands),
-       _encoder = _runtime.openModel(encoder, leanMemory: true),
-       _decoder = _runtime.openModel(
-         decoder,
-         // Runs this file's 8-bit parts as they are: rewriting them for the
-         // processor takes longer than it saves.
-         config: const {'session.disable_quant_qdq': '1'},
-       );
+       _encoder = HeavyNetwork(_runtime, encoder, card: card),
+       _decoderPath = decoder;
 
   final OnnxRuntime _runtime;
   final WhisperSize size;
   final MelSpectrogram _spectrogram;
-  final OnnxSession _encoder;
-  final OnnxSession _decoder;
+  final HeavyNetwork _encoder;
+  final String _decoderPath;
+  OnnxSession? _openDecoder;
+
+  /// Always on the processor: its many small steps gain nothing elsewhere.
+  /// Not opened before there is something to read: the card's trial takes
+  /// memory enough.
+  OnnxSession get _decoder => _openDecoder ??= _runtime.openModel(
+    _decoderPath,
+    // Runs this file's 8-bit parts as they are: rewriting them for the
+    // processor takes longer than it saves.
+    config: const {'session.disable_quant_qdq': '1'},
+  );
 
   /// Listens to [sound], 30 seconds at most. To be disposed of.
   OnnxTensor listen(Float32List sound) {
-    final picture = _runtime.floats([1, size.bands, MelSpectrogram.columns]);
+    final picture = _runtime.floats(_pictureShape);
     try {
       _spectrogram.draw(sound, picture.floats);
-      return _encoder
-          .run({'input_features': picture}, const ['last_hidden_state'])
-          .single;
+      return _encoder.run({'input_features': picture}, _heard).single;
     } finally {
       picture.dispose();
     }
   }
 
+  List<int> get _pictureShape => [1, size.bands, MelSpectrogram.columns];
+  static const List<String> _heard = ['last_hidden_state'];
+
+  /// As [HeavyNetwork.tryCard], for what [listen] does.
+  Future<CardTrial> tryCard(GraphicsCard card) =>
+      _encoder.tryCard(card, {'input_features': _pictureShape}, _heard);
+
   void dispose() {
     _encoder.dispose();
-    _decoder.dispose();
+    _openDecoder?.dispose();
   }
 }
 

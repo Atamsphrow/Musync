@@ -53,6 +53,11 @@ class SeparatingVoice extends LyricsStage {
   final double share;
 }
 
+/// The graphics card is being tried, once and for all.
+class TryingOutCard extends LyricsStage {
+  const TryingOutCard();
+}
+
 /// [share] of the work on the voice is done, from 0 to 1.
 class ListeningToVoice extends LyricsStage {
   const ListeningToVoice(this.share);

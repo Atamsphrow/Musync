@@ -118,10 +118,14 @@ class _Progress extends ConsumerWidget {
         (models) => downloadedOf(models.valueOrNull ?? const {}),
       ),
     );
-    final (text, share) = switch (stage) {
+    final (text, double? share) = switch (stage) {
       SeparatingVoice(:final share) => (
         'Étape 1 sur 2 : la voix est séparée de la musique',
         share,
+      ),
+      TryingOutCard() => (
+        'Essai de la carte graphique, pour aller plus vite ensuite',
+        null,
       ),
       ListeningToVoice(:final share) => (
         'Étape 2 sur 2 : Musync écoute la voix',
@@ -142,13 +146,15 @@ class _Progress extends ConsumerWidget {
               Row(
                 children: [
                   Expanded(child: _Text(text)),
-                  const SizedBox(width: 8),
-                  Text(
-                    percentOf(share),
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  if (share != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      percentOf(share),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
               const SizedBox(height: 6),

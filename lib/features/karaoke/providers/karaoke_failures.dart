@@ -29,7 +29,7 @@ String explainFailure(
   (_, .language) =>
     'La langue de ce morceau n’a pas été reconnue. Cherchez son texte en '
         'ligne : Musync saura le caler sur la voix.',
-  (_, .other) => 'Le calcul s’est arrêté. $_seeLog',
+  (_, .stuck || .other) => 'Le calcul s’est arrêté. $_seeLog',
 };
 
 /// The model was damaged, or is gone.

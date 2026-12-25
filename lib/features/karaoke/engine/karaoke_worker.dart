@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:musync/features/karaoke/engine/audio_decoder.dart';
+import 'package:musync/features/karaoke/engine/card_trial.dart';
 import 'package:musync/features/karaoke/engine/instrumental_files.dart';
 import 'package:musync/features/karaoke/engine/lyrics_writer.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
@@ -77,33 +78,78 @@ Future<void> _writeLyrics(
   WriteLyricsJob job,
   void Function(WorkerEvent) say,
 ) async {
-  final progress = ReceivePort()
-    ..listen((share) => say(LyricsProgress(share as double)));
+  await _announceTrial(job.card, say);
+  final told = ReceivePort()..listen((event) => say(event as WorkerEvent));
   try {
-    say(LyricsWritten(await _lyricsOf(job, progress.sendPort)));
+    say(LyricsWritten(await _lyricsOf(job, told.sendPort)));
   } finally {
-    progress.close();
+    told.close();
   }
 }
 
-Future<WrittenLyrics> _lyricsOf(WriteLyricsJob job, SendPort progress) =>
-    Isolate.run(() {
+Future<WrittenLyrics> _lyricsOf(WriteLyricsJob job, SendPort told) =>
+    Isolate.run(() async {
+      final runtime = OnnxRuntime.open(job.onnxRuntime);
+      final trusted = _trustedCard(runtime, job.card);
       final model = WhisperModel(
-        OnnxRuntime.open(job.onnxRuntime),
+        runtime,
         job.isPrecise ? .precise : .light,
         encoder: job.encoder,
         decoder: job.decoder,
+        card: trusted,
       );
       final vocabulary = WhisperVocabulary.read(File(job.vocabulary));
+      if (trusted == null) {
+        await _tryCard(runtime, job.card, model.tryCard, told.send);
+      }
       return LyricsWriter(
         WhisperListener(model, vocabulary),
-        onProgress: progress.send,
+        onProgress: (share) => told.send(LyricsProgress(share)),
       ).write(
         PcmFile.open(File(job.voice)),
         known: job.known,
         language: job.language,
       );
     });
+
+/// This computer's graphics card, if it is the one known to do well.
+GraphicsCard? _trustedCard(OnnxRuntime runtime, CardUse? use) {
+  final trusted = use?.trusted;
+  if (use == null || trusted == null) return null;
+  final card = runtime.findCard(use.module);
+  return card?.name == trusted ? card : null;
+}
+
+/// Says that the card is going to be tried: from the moment it is looked for,
+/// it may take this process down.
+Future<void> _announceTrial(
+  CardUse? use,
+  void Function(WorkerEvent) say,
+) async {
+  if (use == null || use.trusted != null) return;
+  say(const TryingCard(''));
+  await stdout.flush();
+}
+
+/// Has a network try the card, through [attempt].
+Future<void> _tryCard(
+  OnnxRuntime runtime,
+  CardUse? use,
+  Future<CardTrial> Function(GraphicsCard card) attempt,
+  void Function(WorkerEvent) say,
+) async {
+  if (use == null) return;
+  final GraphicsCard? card;
+  try {
+    card = runtime.findCard(use.module);
+  } on OnnxException catch (error) {
+    return say(CardTried(CardTrial.none(error: error.message)));
+  }
+  if (card == null) return say(const CardTried(CardTrial.none()));
+  say(TryingCard(card.name));
+  await stdout.flush();
+  say(CardTried(await attempt(card)));
+}
 
 /// How far ahead of the ear the player reads.
 const Duration _readAhead = Duration(milliseconds: 1500);
@@ -131,7 +177,9 @@ Future<void> _removeVoice(
   );
   // Reported below, once the network is open.
   decoded.ignore();
-  final model = DemucsVoiceModel(OnnxRuntime.open(job.onnxRuntime), job.model);
+  final runtime = OnnxRuntime.open(job.onnxRuntime);
+  final trusted = _trustedCard(runtime, job.card);
+  final model = DemucsVoiceModel(runtime, job.model, card: trusted);
   await decoded;
   files.original.copySync(files.instrumental.path);
   final original = PcmFile.open(files.original);
@@ -162,6 +210,10 @@ Future<void> _removeVoice(
   original.close();
   instrumental.close();
   files.original.deleteSync();
+  if (trusted != null) return;
+  // Last: nobody is to wait for the instrumental because of it.
+  await _announceTrial(job.card, say);
+  await _tryCard(runtime, job.card, model.tryCard, say);
 }
 
 /// Writes the voice for Whisper: what the instrumental lacks.

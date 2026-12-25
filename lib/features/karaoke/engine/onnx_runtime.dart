@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:musync/features/karaoke/engine/onnx_api.dart';
 
 /// What the engine answered instead of a result.
 class OnnxException implements Exception {
@@ -18,127 +19,6 @@ class OnnxException implements Exception {
   String toString() => 'OnnxException: $message';
 }
 
-typedef _Handle = Pointer<Void>;
-typedef _Out = Pointer<Pointer<Void>>;
-
-/// The functions of `OrtApi` used here, by their place in the table that
-/// `onnxruntime_c_api.h` declares. The table only ever grows at its end, so
-/// these places hold for every later version.
-class _Api {
-  _Api(this._table);
-
-  final Pointer<Pointer<Void>> _table;
-
-  Pointer<NativeFunction<F>> _at<F extends Function>(int place) =>
-      _table[place].cast();
-
-  late final errorMessage = _at<Pointer<Utf8> Function(_Handle)>(
-    2,
-  ).asFunction<Pointer<Utf8> Function(_Handle)>();
-  late final createEnv = _at<_Handle Function(Int32, Pointer<Utf8>, _Out)>(
-    3,
-  ).asFunction<_Handle Function(int, Pointer<Utf8>, _Out)>();
-  late final disableTelemetry = _at<_Handle Function(_Handle)>(
-    6,
-  ).asFunction<_Handle Function(_Handle)>();
-  late final createSession =
-      _at<_Handle Function(_Handle, _Handle, _Handle, _Out)>(
-        7,
-      ).asFunction<_Handle Function(_Handle, _Handle, _Handle, _Out)>();
-  late final run =
-      _at<
-            _Handle Function(
-              _Handle,
-              _Handle,
-              Pointer<Pointer<Utf8>>,
-              _Out,
-              Size,
-              Pointer<Pointer<Utf8>>,
-              Size,
-              _Out,
-            )
-          >(9)
-          .asFunction<
-            _Handle Function(
-              _Handle,
-              _Handle,
-              Pointer<Pointer<Utf8>>,
-              _Out,
-              int,
-              Pointer<Pointer<Utf8>>,
-              int,
-              _Out,
-            )
-          >();
-  late final createSessionOptions = _at<_Handle Function(_Out)>(
-    10,
-  ).asFunction<_Handle Function(_Out)>();
-  late final disableMemoryArena = _at<_Handle Function(_Handle)>(
-    19,
-  ).asFunction<_Handle Function(_Handle)>();
-  late final setThreads = _at<_Handle Function(_Handle, Int32)>(
-    24,
-  ).asFunction<_Handle Function(_Handle, int)>();
-  late final createTensor =
-      _at<
-            _Handle Function(
-              _Handle,
-              _Handle,
-              Size,
-              Pointer<Int64>,
-              Size,
-              Int32,
-              _Out,
-            )
-          >(49)
-          .asFunction<
-            _Handle Function(
-              _Handle,
-              _Handle,
-              int,
-              Pointer<Int64>,
-              int,
-              int,
-              _Out,
-            )
-          >();
-  late final tensorData = _at<_Handle Function(_Handle, _Out)>(
-    51,
-  ).asFunction<_Handle Function(_Handle, _Out)>();
-  late final rank = _at<_Handle Function(_Handle, Pointer<Size>)>(
-    61,
-  ).asFunction<_Handle Function(_Handle, Pointer<Size>)>();
-  late final dimensions = _at<_Handle Function(_Handle, Pointer<Int64>, Size)>(
-    62,
-  ).asFunction<_Handle Function(_Handle, Pointer<Int64>, int)>();
-  late final typeAndShape = _at<_Handle Function(_Handle, _Out)>(
-    65,
-  ).asFunction<_Handle Function(_Handle, _Out)>();
-  late final cpuMemory = _at<_Handle Function(Int32, Int32, _Out)>(
-    69,
-  ).asFunction<_Handle Function(int, int, _Out)>();
-  late final releaseEnv = _release(92);
-  late final releaseStatus = _release(93);
-  late final releaseMemoryInfo = _release(94);
-  late final releaseSession = _release(95);
-  late final releaseValue = _release(96);
-  late final releaseTypeAndShape = _release(99);
-  late final releaseSessionOptions = _release(100);
-  late final addConfigEntry =
-      _at<_Handle Function(_Handle, Pointer<Utf8>, Pointer<Utf8>)>(
-        130,
-      ).asFunction<_Handle Function(_Handle, Pointer<Utf8>, Pointer<Utf8>)>();
-
-  void Function(_Handle) _release(int place) =>
-      _at<Void Function(_Handle)>(place).asFunction<void Function(_Handle)>();
-}
-
-final class _ApiBase extends Struct {
-  external Pointer<NativeFunction<Pointer<Pointer<Void>> Function(Uint32)>>
-  getApi;
-  external Pointer<NativeFunction<Pointer<Utf8> Function()>> version;
-}
-
 /// The engine, loaded from its library.
 class OnnxRuntime {
   OnnxRuntime._(this._api, this._env, this._memory, this.version);
@@ -148,8 +28,8 @@ class OnnxRuntime {
   factory OnnxRuntime.open(String path) {
     final base = DynamicLibrary.open(path)
         .lookupFunction<
-          Pointer<_ApiBase> Function(),
-          Pointer<_ApiBase> Function()
+          Pointer<OnnxApiBase> Function(),
+          Pointer<OnnxApiBase> Function()
         >('OrtGetApiBase')();
     final version = base.ref.version
         .asFunction<Pointer<Utf8> Function()>()()
@@ -159,16 +39,16 @@ class OnnxRuntime {
     if (table == nullptr) {
       throw OnnxException('ONNX Runtime $version is too old');
     }
-    final api = _Api(table);
+    final api = OnnxApi(table);
     return using((arena) {
-      final env = arena<_Handle>();
+      final env = arena<OnnxHandle>();
       _check(
         api,
         api.createEnv(_logErrors, 'musync'.toNativeUtf8(allocator: arena), env),
       );
       // On by default in Microsoft's builds for Windows.
       _check(api, api.disableTelemetry(env.value));
-      final memory = arena<_Handle>();
+      final memory = arena<OnnxHandle>();
       _check(api, api.cpuMemory(_arenaAllocator, _defaultMemory, memory));
       return OnnxRuntime._(api, env.value, memory.value, version);
     });
@@ -181,30 +61,83 @@ class OnnxRuntime {
   static const int _arenaAllocator = 1;
   static const int _defaultMemory = 0;
 
-  final _Api _api;
-  final _Handle _env;
-  final _Handle _memory;
+  final OnnxApi _api;
+  final OnnxHandle _env;
+  final OnnxHandle _memory;
 
   /// The library's own, « 1.32.0 ».
   final String version;
 
-  static void _check(_Api api, _Handle status) {
+  bool _isCardModuleIn = false;
+
+  static void _check(OnnxApi api, OnnxHandle status) {
     if (status == nullptr) return;
     final message = api.errorMessage(status).toDartString();
     api.releaseStatus(status);
     throw OnnxException(message);
   }
 
-  /// Opens the model at [path]. [threads] 0 leaves it to the engine: one per
-  /// physical core. With [leanMemory] it gives its memory back after a run,
-  /// instead of keeping it for the next one.
+  /// The graphics card that models can be run on, found by [module]: the
+  /// path of the engine's library for them. Null if this computer has none.
+  GraphicsCard? findCard(String module) => using((arena) {
+    if (!_isCardModuleIn) {
+      _check(
+        _api,
+        _api.registerModule(
+          _env,
+          'webgpu'.toNativeUtf8(allocator: arena),
+          _pathIn(arena, module),
+        ),
+      );
+      _isCardModuleIn = true;
+    }
+    final list = arena<OnnxOut>();
+    final count = arena<Size>();
+    _check(_api, _api.devices(_env, list, count));
+    final cards = [
+      for (var i = 0; i < count.value; i++)
+        if (_api.moduleOf(list.value[i]).toDartString() == _cardModule)
+          _cardAt(list.value[i], arena),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    return cards.firstOrNull?.$2;
+  });
+
+  /// The card behind [device], after its rank among this computer's: Windows
+  /// puts the most powerful first, as [openModel] does.
+  (int, GraphicsCard) _cardAt(OnnxHandle device, Arena arena) {
+    final hardware = _api.hardwareOf(device);
+    final details = _api.detailsOf(hardware);
+    String? detail(String name) {
+      final value = _api.valueOf(details, name.toNativeUtf8(allocator: arena));
+      return value == nullptr ? null : value.toDartString();
+    }
+
+    final rank = int.tryParse(detail('DxgiHighPerformanceIndex') ?? '') ?? 0;
+    final names = [
+      detail('Description') ?? '',
+      _api.makerOf(hardware).toDartString(),
+      'Carte graphique',
+    ].map((name) => name.trim());
+    return (
+      rank,
+      GraphicsCard._(device, names.firstWhere((name) => name.isNotEmpty)),
+    );
+  }
+
+  static const String _cardModule = 'WebGpuExecutionProvider';
+
+  /// Opens the model at [path], to run on [card] or else on the processor.
+  /// [threads] 0 leaves it to the engine: one per physical core. With
+  /// [leanMemory] it gives its memory back after a run, instead of keeping it
+  /// for the next one.
   OnnxSession openModel(
     String path, {
+    GraphicsCard? card,
     int threads = 0,
     Map<String, String> config = const {},
     bool leanMemory = false,
   }) => using((arena) {
-    final options = arena<_Handle>();
+    final options = arena<OnnxHandle>();
     _check(_api, _api.createSessionOptions(options));
     try {
       if (threads > 0) _check(_api, _api.setThreads(options.value, threads));
@@ -219,16 +152,37 @@ class OnnxRuntime {
           ),
         );
       }
-      final session = arena<_Handle>();
-      final name = Platform.isWindows
-          ? path.toNativeUtf16(allocator: arena).cast<Void>()
-          : path.toNativeUtf8(allocator: arena).cast<Void>();
-      _check(_api, _api.createSession(_env, name, options.value, session));
+      if (card != null) _give(options.value, card, arena);
+      final session = arena<OnnxHandle>();
+      _check(
+        _api,
+        _api.createSession(_env, _pathIn(arena, path), options.value, session),
+      );
       return OnnxSession._(this, session.value);
     } finally {
       _api.releaseSessionOptions(options.value);
     }
   });
+
+  void _give(OnnxHandle options, GraphicsCard card, Arena arena) {
+    const choices = {'powerPreference': 'high-performance'};
+    _check(
+      _api,
+      _api.addDevices(
+        options,
+        _env,
+        arena<OnnxHandle>()..value = card._device,
+        1,
+        _textsIn(arena, choices.keys),
+        _textsIn(arena, choices.values),
+        choices.length,
+      ),
+    );
+  }
+
+  static OnnxHandle _pathIn(Arena arena, String path) => Platform.isWindows
+      ? path.toNativeUtf16(allocator: arena).cast()
+      : path.toNativeUtf8(allocator: arena).cast();
 
   /// A tensor of [shape] full of zeros, to fill through [OnnxTensor.floats].
   OnnxTensor floats(List<int> shape) {
@@ -253,13 +207,13 @@ class OnnxRuntime {
   static const int _int64 = 7;
   static const int _bool = 9;
 
-  OnnxTensor _tensor(_Handle data, int bytes, List<int> shape, int type) =>
+  OnnxTensor _tensor(OnnxHandle data, int bytes, List<int> shape, int type) =>
       using((arena) {
         final dimensions = arena<Int64>(shape.isEmpty ? 1 : shape.length);
         for (final (i, dimension) in shape.indexed) {
           dimensions[i] = dimension;
         }
-        final value = arena<_Handle>();
+        final value = arena<OnnxHandle>();
         try {
           _check(
             _api,
@@ -288,15 +242,34 @@ class OnnxRuntime {
 
 int _count(List<int> shape) => shape.fold(1, (total, size) => total * size);
 
+OnnxTexts _textsIn(Arena arena, Iterable<String> texts) {
+  final list = arena<Pointer<Utf8>>(texts.length);
+  for (final (i, text) in texts.indexed) {
+    list[i] = text.toNativeUtf8(allocator: arena);
+  }
+  return list;
+}
+
+/// A graphics card that can run models.
+class GraphicsCard {
+  const GraphicsCard._(this._device, this.name);
+
+  final OnnxHandle _device;
+
+  /// « NVIDIA GeForce RTX 3060 »; less when the system does not say as much,
+  /// but never nothing.
+  final String name;
+}
+
 /// Numbers in the engine's memory: they stay there until [dispose].
 class OnnxTensor {
   OnnxTensor._(this._runtime, this._value, this.shape, this._ownData);
 
   /// What a model gave back: the engine owns its numbers.
-  factory OnnxTensor._result(OnnxRuntime runtime, _Handle value) =>
+  factory OnnxTensor._result(OnnxRuntime runtime, OnnxHandle value) =>
       using((arena) {
         final api = runtime._api;
-        final info = arena<_Handle>();
+        final info = arena<OnnxHandle>();
         OnnxRuntime._check(api, api.typeAndShape(value, info));
         try {
           final rank = arena<Size>();
@@ -315,13 +288,13 @@ class OnnxTensor {
       });
 
   final OnnxRuntime _runtime;
-  final _Handle _value;
+  final OnnxHandle _value;
   final List<int> shape;
-  final _Handle? _ownData;
+  final OnnxHandle? _ownData;
 
   /// The numbers themselves, not a copy. Not to be used after [dispose].
   late final Float32List floats = using((arena) {
-    final data = arena<_Handle>();
+    final data = arena<OnnxHandle>();
     OnnxRuntime._check(_runtime._api, _runtime._api.tensorData(_value, data));
     return data.value.cast<Float>().asTypedList(_count(shape));
   });
@@ -337,25 +310,17 @@ class OnnxSession {
   OnnxSession._(this._runtime, this._session);
 
   final OnnxRuntime _runtime;
-  final _Handle _session;
+  final OnnxHandle _session;
 
   /// Runs the model: the tensors named [outputs], in that order, each to be
   /// disposed of by the caller. The [inputs] remain the caller's.
   List<OnnxTensor> run(Map<String, OnnxTensor> inputs, List<String> outputs) =>
       using((arena) {
-        Pointer<Pointer<Utf8>> names(Iterable<String> names) {
-          final list = arena<Pointer<Utf8>>(names.length);
-          for (final (i, name) in names.indexed) {
-            list[i] = name.toNativeUtf8(allocator: arena);
-          }
-          return list;
-        }
-
-        final given = arena<_Handle>(inputs.length);
+        final given = arena<OnnxHandle>(inputs.length);
         for (final (i, tensor) in inputs.values.indexed) {
           given[i] = tensor._value;
         }
-        final results = arena<_Handle>(outputs.length);
+        final results = arena<OnnxHandle>(outputs.length);
         for (var i = 0; i < outputs.length; i++) {
           results[i] = nullptr;
         }
@@ -365,10 +330,10 @@ class OnnxSession {
           api.run(
             _session,
             nullptr,
-            names(inputs.keys),
+            _textsIn(arena, inputs.keys),
             given,
             inputs.length,
-            names(outputs),
+            _textsIn(arena, outputs),
             outputs.length,
             results,
           ),

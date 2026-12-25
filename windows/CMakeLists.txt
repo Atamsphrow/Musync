@@ -91,29 +91,50 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
-# ONNX Runtime (Microsoft, MIT licence), which takes the voice out of a song:
-# see lib/features/karaoke/engine/onnx_runtime.dart. Taken from the smallest
+# Installs libraries of Microsoft's (MIT licence) from the Python package they
+# come in: its LIBRARIES beside the program, its LICENSES under NAME.
+function(install_from_package NAME)
+  cmake_parse_arguments(PARSE_ARGV 1 ARG "" "URL;SHA256" "LIBRARIES;LICENSES")
+  set(DIRECTORY "${CMAKE_BINARY_DIR}/${NAME}")
+  set(FILES ${ARG_LIBRARIES} ${ARG_LICENSES})
+  list(TRANSFORM FILES PREPEND "${DIRECTORY}/" OUTPUT_VARIABLE PATHS)
+  foreach(PATH IN LISTS PATHS)
+    if(NOT EXISTS "${PATH}")
+      message(STATUS "Downloading ${NAME}")
+      file(DOWNLOAD "${ARG_URL}" "${DIRECTORY}/package.zip"
+        EXPECTED_HASH SHA256=${ARG_SHA256})
+      file(ARCHIVE_EXTRACT INPUT "${DIRECTORY}/package.zip"
+        DESTINATION "${DIRECTORY}" PATTERNS ${FILES})
+      break()
+    endif()
+  endforeach()
+  list(TRANSFORM ARG_LIBRARIES PREPEND "${DIRECTORY}/")
+  list(TRANSFORM ARG_LICENSES PREPEND "${DIRECTORY}/")
+  install(FILES ${ARG_LIBRARIES}
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+  install(FILES ${ARG_LICENSES}
+    DESTINATION "${CMAKE_INSTALL_PREFIX}/licenses/${NAME}"
+    COMPONENT Runtime)
+endfunction()
+
+# ONNX Runtime, which takes the voice out of a song: see
+# lib/features/karaoke/engine/onnx_runtime.dart. Taken from the smallest
 # package with Microsoft's own build of it: the one for C++ weighs 184 MB.
-set(ONNXRUNTIME_DIR "${CMAKE_BINARY_DIR}/onnxruntime")
-set(ONNXRUNTIME_LIBRARY "${ONNXRUNTIME_DIR}/onnxruntime/capi/onnxruntime.dll")
-if(NOT EXISTS "${ONNXRUNTIME_LIBRARY}")
-  message(STATUS "Downloading ONNX Runtime (17 MB)")
-  file(DOWNLOAD
-    "https://files.pythonhosted.org/packages/6f/ee/a776ccc71ba54de3739c20c7c815d9695c55db1d08e2b3c621452676c23f/onnxruntime-1.32.0-cp313-cp313-win_amd64.whl"
-    "${ONNXRUNTIME_DIR}/package.zip"
-    EXPECTED_HASH SHA256=c7f9aa98036ba2a47aa041a4a8c6d0a1f7bfe1bde44c131dcd15ce334f2f148d)
-  file(ARCHIVE_EXTRACT INPUT "${ONNXRUNTIME_DIR}/package.zip"
-    DESTINATION "${ONNXRUNTIME_DIR}"
-    PATTERNS "onnxruntime/capi/onnxruntime.dll" "onnxruntime/LICENSE"
-      "onnxruntime/ThirdPartyNotices.txt")
-endif()
-install(FILES "${ONNXRUNTIME_LIBRARY}"
-  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
-  COMPONENT Runtime)
-install(FILES "${ONNXRUNTIME_DIR}/onnxruntime/LICENSE"
-  "${ONNXRUNTIME_DIR}/onnxruntime/ThirdPartyNotices.txt"
-  DESTINATION "${CMAKE_INSTALL_PREFIX}/licenses/onnxruntime"
-  COMPONENT Runtime)
+install_from_package(onnxruntime
+  URL "https://files.pythonhosted.org/packages/6f/ee/a776ccc71ba54de3739c20c7c815d9695c55db1d08e2b3c621452676c23f/onnxruntime-1.32.0-cp313-cp313-win_amd64.whl"
+  SHA256 c7f9aa98036ba2a47aa041a4a8c6d0a1f7bfe1bde44c131dcd15ce334f2f148d
+  LIBRARIES "onnxruntime/capi/onnxruntime.dll"
+  LICENSES "onnxruntime/LICENSE" "onnxruntime/ThirdPartyNotices.txt")
+
+# What it takes to do so on a graphics card of any make, with Direct3D 12.
+install_from_package(onnxruntime-webgpu
+  URL "https://files.pythonhosted.org/packages/0e/12/25312b2220bdf969a6cdc937e0faad9d6456cadbd602e88bced36f1011af/onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl"
+  SHA256 00853e242f74f4b9072e1620bce9222547c2f988265eb674b5749680c8d62fb9
+  LIBRARIES "onnxruntime_ep_webgpu/onnxruntime_providers_webgpu.dll"
+    "onnxruntime_ep_webgpu/dxcompiler.dll"
+  LICENSES "onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/LICENSE"
+    "onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/ThirdPartyNotices.txt")
 
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")

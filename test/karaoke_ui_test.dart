@@ -15,7 +15,9 @@ import 'package:musync/features/desktop/ui/karaoke_view.dart';
 import 'package:musync/features/karaoke/data/generated_lyrics.dart';
 import 'package:musync/features/karaoke/data/instrumental_cache.dart';
 import 'package:musync/features/karaoke/data/karaoke_models.dart';
+import 'package:musync/features/karaoke/engine/card_trial.dart';
 import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
+import 'package:musync/features/karaoke/providers/graphics_card.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/karaoke/ui/karaoke_setup.dart';
@@ -89,6 +91,21 @@ class _Models extends KaraokeModelsNotifier {
     calls.add('supprimer ${model.name}');
     show(model, const ModelMissing());
   }
+}
+
+class _Card extends GraphicsCardNotifier {
+  _Card(this._first);
+
+  final GraphicsCardState _first;
+
+  @override
+  Future<GraphicsCardState> build() async => _first;
+
+  void show(GraphicsCardState next) => state = AsyncData(next);
+
+  @override
+  Future<void> want(bool isWanted) async =>
+      show(GraphicsCardState(module: 'carte.dll', isWanted: isWanted));
 }
 
 Map<KaraokeModel, ModelStatus> _statuses({
@@ -498,6 +515,10 @@ void main() {
       await tester.pump();
       expect(strip('Étape 2 sur 2 : Musync écoute la voix'), findsOneWidget);
       expect(strip('50 %'), findsOneWidget);
+      karaoke.show(const KaraokeState(lyrics: TryingOutCard()));
+      await tester.pump();
+      expect(find.textContaining('Essai de la carte'), findsOneWidget);
+      expect(find.textContaining('%'), findsNothing);
       karaoke.show(const KaraokeState(lyrics: AwaitingModel()));
       models.show(.lightLyrics, ModelDownloading(_half(.lightLyrics)));
       await tester.pump();
@@ -738,6 +759,72 @@ void main() {
       await tester.tap(find.text('Supprimer').last);
       await settle(tester);
       expect(models.calls.last, 'supprimer ${KaraokeModel.voice.name}');
+      await finish(tester);
+    });
+
+    testWidgets('la carte graphique : ce qu’elle vaut, et son bouton', (
+      tester,
+    ) async {
+      final card = _Card(const GraphicsCardState(module: 'carte.dll'));
+      await open(
+        tester,
+        overrides: [graphicsCardProvider.overrideWith(() => card)],
+      );
+      await openSettings(tester);
+      CardTrial trial(int took, {bool isRight = true}) => CardTrial(
+        card: 'Radeon',
+        isRight: isRight,
+        took: Duration(milliseconds: took),
+        processorTook: const Duration(milliseconds: 2600),
+      );
+      Future<void> says(String text, {bool isOn = true}) async {
+        await tester.pump();
+        expect(find.textContaining(text), findsOneWidget);
+        final tile = find.widgetWithText(SwitchListTile, 'Carte graphique');
+        expect(tester.widget<SwitchListTile>(tile).value, isOn);
+      }
+
+      await says('Musync l’essaiera au prochain morceau');
+      for (final (trials, isAside, text) in [
+        ({KaraokeModel.voice: trial(260)}, false, 'sépare la voix 10 fois'),
+        ({KaraokeModel.voice: trial(1500)}, false, 'la voix 1,7 fois plus'),
+        ({KaraokeModel.voice: trial(2600)}, false, 'ne va pas plus vite'),
+        (
+          {
+            KaraokeModel.voice: trial(2600),
+            KaraokeModel.lightLyrics: trial(1300),
+          },
+          false,
+          'Radeon écoute la voix 2 fois plus vite que le processeur.',
+        ),
+        (
+          {KaraokeModel.voice: trial(260, isRight: false)},
+          false,
+          'n’a pas réussi l’essai',
+        ),
+        (
+          {KaraokeModel.voice: const CardTrial.none()},
+          false,
+          'Aucune ne convient',
+        ),
+        ({KaraokeModel.voice: trial(260)}, true, 's’est arrêtée en route'),
+      ]) {
+        card.show(
+          GraphicsCardState(
+            module: 'carte.dll',
+            trials: trials,
+            isAside: isAside,
+          ),
+        );
+        await says(text);
+      }
+      await tester.ensureVisible(find.text('Carte graphique'));
+      await settle(tester);
+      await press(tester, 'Carte graphique');
+      await says('Le processeur fait tous les calculs.', isOn: false);
+      card.show(const GraphicsCardState());
+      await tester.pump();
+      expect(find.text('Carte graphique'), findsNothing);
       await finish(tester);
     });
 

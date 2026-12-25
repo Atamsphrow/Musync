@@ -2,6 +2,7 @@
 library;
 
 import 'package:musync/features/karaoke/data/karaoke_models.dart';
+import 'package:musync/features/karaoke/providers/graphics_card.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 
 /// What [model] is for.
@@ -26,6 +27,42 @@ String delayOf(Duration wait) {
   final seconds = (wait.inMilliseconds / 1000).ceil();
   return seconds < 60 ? '$seconds s' : '${(seconds / 60).ceil()} min';
 }
+
+/// What the graphics card does for the karaoke, or why it does nothing.
+String newsOfCard(GraphicsCardState card) {
+  final trials = card.trials;
+  if (!card.isWanted) return 'Le processeur fait tous les calculs.';
+  if (trials.isEmpty) {
+    return 'Musync l’essaiera au prochain morceau, et la gardera si elle '
+        'calcule plus vite que le processeur.';
+  }
+  if (card.hasNoCard) {
+    return 'Aucune ne convient sur cet ordinateur : le processeur s’en '
+        'charge.';
+  }
+  final MapEntry(key: model, value: trial) = trials.entries.firstWhere(
+    (entry) => entry.value.isWorthIt,
+    orElse: () => trials.entries.first,
+  );
+  final name = trial.card;
+  if (card.isAside) {
+    return '$name s’est arrêtée en route : le processeur prend le relais '
+        'jusqu’au prochain démarrage de Musync.';
+  }
+  if (!trial.isRight) {
+    return '$name n’a pas réussi l’essai : le processeur s’en charge.';
+  }
+  if (!trial.isWorthIt) {
+    return '$name ne va pas plus vite que le processeur, qui s’en charge donc.';
+  }
+  return '$name ${model == .voice ? 'sépare' : 'écoute'} la voix '
+      '${_timesOf(trial.speedUp)} plus vite que le processeur.';
+}
+
+/// « 1,7 fois », « 12 fois ».
+String _timesOf(double ratio) =>
+    '${ratio.toStringAsFixed(ratio < 9.5 ? 1 : 0).replaceFirst('.0', '')} fois'
+        .replaceFirst('.', ',');
 
 /// How much of the downloads under way is there, from 0 to 1, and whether
 /// they wait for the connection.

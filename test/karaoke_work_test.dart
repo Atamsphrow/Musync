@@ -27,6 +27,8 @@ import 'package:musync/features/karaoke/engine/worker_messages.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/karaoke_fakes.dart';
+import 'helpers/karaoke_worker_process.dart';
 import 'helpers/tiny_tokenizer.dart';
 import 'helpers/tiny_voice_model.dart';
 import 'helpers/tiny_whisper.dart';
@@ -43,21 +45,6 @@ Song _song(String path, {int duration = 200000}) => Song(
   duration: duration,
   filePath: path,
 );
-
-/// A worker over the plain Dart of the Flutter SDK, as Musync would start
-/// itself.
-Future<Process> _startWorker() {
-  final app = Platform.environment['MUSYNC_EXE'];
-  if (app != null) return Process.start(app, const ['--karaoke-worker']);
-  final flutter = Platform.environment['FLUTTER_ROOT']!;
-  return Process.start(
-    p.join(flutter, 'bin', 'cache', 'dart-sdk', 'bin', 'dart'),
-    [
-      '--packages=${p.absolute('.dart_tool', 'package_config.json')}',
-      p.absolute('test', 'helpers', 'karaoke_worker_main.dart'),
-    ],
-  );
-}
 
 void main() {
   late Directory folder;
@@ -400,6 +387,55 @@ void main() {
       await process.stop();
     });
 
+    group('avec une carte graphique', () {
+      const card = CardUse(module: 'carte.dll');
+      const patience = Duration(milliseconds: 240);
+
+      Future<(FakeWorker, List<WorkerEvent>)> start({CardUse? card}) async {
+        final worker = FakeWorker();
+        final process = await KaraokeProcess.start(
+          () async => worker,
+          RemoveVoiceJob(
+            onnxRuntime: '',
+            card: card,
+            model: '',
+            libmpv: '',
+            song: '',
+            folder: '',
+            name: '',
+          ),
+          patience: patience,
+        );
+        final events = <WorkerEvent>[];
+        process.events.listen(events.add);
+        addTearDown(process.stop);
+        return (worker, events);
+      }
+
+      test('un processus qui ne répond plus est arrêté', () async {
+        final (worker, events) = await start(card: card);
+        // Slow, but at work.
+        for (var i = 0; i < 4; i++) {
+          await Future<void>.delayed(patience ~/ 2);
+          worker.say(SegmentDone(i, patience ~/ 2));
+        }
+        await Future<void>.delayed(patience ~/ 2);
+        expect(worker.isRunning, isTrue);
+        expect(events, hasLength(4));
+
+        await Future<void>.delayed(patience);
+        expect(worker.isRunning, isFalse);
+        expect((events.last as WorkFailed).cause, WorkFailure.stuck);
+      });
+
+      test('sans elle, il a tout son temps', () async {
+        final (worker, events) = await start();
+        await Future<void>.delayed(patience * 2);
+        expect(worker.isRunning, isTrue);
+        expect(events, isEmpty);
+      });
+    });
+
     test('la demande de paroles arrive entière', () {
       const job = WriteLyricsJob(
         onnxRuntime: r'C:\Musync\onnxruntime.dll',
@@ -448,7 +484,7 @@ void main() {
     test('enlève la voix, là où on écoute d’abord', () async {
       File(p.join(folder.path, 'modele.onnx')).writeAsBytesSync(tinyVoiceModel);
       final process = await KaraokeProcess.start(
-        _startWorker,
+        startKaraokeWorker,
         job(song().path),
       );
       process.follow(
@@ -493,7 +529,7 @@ void main() {
 
     test('dit ce qui ne va pas', () async {
       Future<WorkFailed> failureOf(RemoveVoiceJob job) async {
-        final process = await KaraokeProcess.start(_startWorker, job);
+        final process = await KaraokeProcess.start(startKaraokeWorker, job);
         final events = await process.events.toList();
         await process.stop();
         return events.last as WorkFailed;
@@ -525,7 +561,7 @@ void main() {
 
       Future<List<WorkerEvent>> write({List<String>? known}) async {
         final process = await KaraokeProcess.start(
-          _startWorker,
+          startKaraokeWorker,
           WriteLyricsJob(
             onnxRuntime: _onnx!,
             isPrecise: false,
@@ -590,7 +626,7 @@ void main() {
 
     test('s’arrête quand Musync se ferme', () async {
       File(p.join(folder.path, 'modele.onnx')).writeAsBytesSync(tinyVoiceModel);
-      final process = await _startWorker();
+      final process = await startKaraokeWorker();
       process.stdin.writeln(job(song().path).encode());
       unawaited(process.stdout.drain<void>());
       unawaited(process.stderr.drain<void>());

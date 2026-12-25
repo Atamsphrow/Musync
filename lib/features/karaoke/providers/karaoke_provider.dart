@@ -12,8 +12,10 @@ import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/karaoke/data/generated_lyrics.dart';
 import 'package:musync/features/karaoke/data/karaoke_models.dart';
 import 'package:musync/features/karaoke/data/karaoke_names.dart';
+import 'package:musync/features/karaoke/engine/card_trial.dart';
 import 'package:musync/features/karaoke/engine/removal_progress.dart';
 import 'package:musync/features/karaoke/engine/worker_messages.dart';
+import 'package:musync/features/karaoke/providers/graphics_card.dart';
 import 'package:musync/features/karaoke/providers/karaoke_failures.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_state.dart';
@@ -283,8 +285,12 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
         _failures[(song, KaraokeTask.lyrics)] ??
         (isAsked ? _failures[(song, KaraokeTask.voice)] : null);
     if (failure != null) return failure;
-    if (_work case final LyricsWork work when work.song == song) {
-      return ListeningToVoice(work.listened);
+    final work = _work?.song == song ? _work : null;
+    final isTryingCard = work?.trying != null;
+    if (work is LyricsWork) {
+      return isTryingCard
+          ? const TryingOutCard()
+          : ListeningToVoice(work.listened);
     }
     final isNeeded = _needs.any(
       (need) => need.song == song && need.task == .lyrics,
@@ -296,6 +302,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
         (workshop.lyricsModel == null ||
             !workshop.canRemoveVoice && !workshop.instrumentals.has(song));
     if (isShort) return const AwaitingModel();
+    if (isTryingCard) return const TryingOutCard();
     return SeparatingVoice(_removalOf(song)?.done ?? 0);
   }
 
@@ -324,9 +331,12 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   });
 
   /// Whether [work] is to go on: it is only left for the song being played.
-  bool _isBest(KaraokeWork work, List<KaraokeNeed> needs) =>
-      needs.contains(work.need) &&
-      (needs.first == work.need || needs.first.song != _player.currentSong);
+  /// When nothing else is to be done, the card may as well be tried.
+  bool _isBest(KaraokeWork work, List<KaraokeNeed> needs) => needs.isEmpty
+      ? work.trying != null
+      : needs.contains(work.need) &&
+            (needs.first == work.need ||
+                needs.first.song != _player.currentSong);
 
   /// Half of an instrumental is of no use.
   static void _discardHalf(Song song, KaraokeWorkshop workshop) {
@@ -404,16 +414,47 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
         work.listened = share;
       case (final LyricsWork work, LyricsWritten(:final lyrics)):
         work.lyrics = lyrics;
+      case (_, TryingCard(:final card)):
+        work.trying = card;
+      case (_, CardTried(:final trial)):
+        work.trying = null;
+        unawaited(_card.record(work.model, trial));
       case (_, WorkFinished()):
         unawaited(_end(work));
       case (_, final WorkFailed failure):
-        _fail(work.need, failure, model: work.model);
-        unawaited(_end(work));
+        unawaited(_endFailed(work, failure));
       case _:
         break;
     }
     _refresh();
   }
+
+  GraphicsCardNotifier get _card => ref.read(graphicsCardProvider.notifier);
+
+  /// The worker could not finish [work]. Because of the graphics card, it is
+  /// done again without it.
+  Future<void> _endFailed(KaraokeWork work, WorkFailed failure) async {
+    final trying = work.trying;
+    if (trying != null) {
+      await _card.record(
+        work.model,
+        // A card that does not answer would not answer the others either.
+        failure.cause == .stuck
+            ? CardTrial.none(error: failure.message)
+            : CardTrial.failed(trying, error: failure.message),
+      );
+    } else if (work.card?.trusted != null && _mayBeOfCard(failure.cause)) {
+      await _card.setAside(failure.message);
+    } else {
+      _fail(work.need, failure, model: work.model);
+    }
+    await _end(work);
+  }
+
+  static bool _mayBeOfCard(WorkFailure cause) => switch (cause) {
+    .model || .memory || .stuck || .other => true,
+    .song || .disk || .silence || .language => false,
+  };
 
   /// The worker is done with [work], one way or the other: on to the next.
   Future<void> _end(KaraokeWork work) async {

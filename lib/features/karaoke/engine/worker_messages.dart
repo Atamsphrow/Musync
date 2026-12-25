@@ -4,11 +4,36 @@ library;
 
 import 'dart:convert';
 
+import 'package:musync/features/karaoke/engine/card_trial.dart';
 import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
+
+/// The graphics card as a job may use it.
+class CardUse {
+  const CardUse({required this.module, this.trusted});
+
+  static CardUse? _fromJson(Object? json) => switch (json) {
+    {'module': final String module, 'trusted': final String? trusted} =>
+      CardUse(module: module, trusted: trusted),
+    _ => null,
+  };
+
+  /// The path of ONNX Runtime's library for graphics cards.
+  final String module;
+
+  /// The name of the card that is known to do well. The worker tries any
+  /// other, and says what came of it.
+  final String? trusted;
+
+  Map<String, Object?> toJson() => {'module': module, 'trusted': trusted};
+}
 
 /// What the worker is started for. Its first line of input.
 sealed class WorkerJob {
-  const WorkerJob({required this.onnxRuntime});
+  const WorkerJob({required this.onnxRuntime, this.card});
+
+  WorkerJob._fromJson(Map<String, dynamic> json)
+    : onnxRuntime = json['onnxRuntime'] as String,
+      card = CardUse._fromJson(json['card']);
 
   factory WorkerJob.decode(String line) {
     final json = jsonDecode(line) as Map<String, dynamic>;
@@ -22,15 +47,20 @@ sealed class WorkerJob {
   /// The path of ONNX Runtime's library.
   final String onnxRuntime;
 
+  /// Null to leave everything to the processor.
+  final CardUse? card;
+
   Map<String, Object?> _toJson();
 
-  String encode() => jsonEncode({'onnxRuntime': onnxRuntime, ..._toJson()});
+  String encode() =>
+      jsonEncode({'onnxRuntime': onnxRuntime, 'card': card, ..._toJson()});
 }
 
 /// Writes [song] without its voice, as `InstrumentalFiles(folder, name)`.
 class RemoveVoiceJob extends WorkerJob {
   const RemoveVoiceJob({
     required super.onnxRuntime,
+    super.card,
     required this.model,
     required this.libmpv,
     required this.song,
@@ -38,13 +68,13 @@ class RemoveVoiceJob extends WorkerJob {
     required this.name,
   });
 
-  RemoveVoiceJob._fromJson(Map<String, dynamic> json)
+  RemoveVoiceJob._fromJson(super.json)
     : model = json['model'] as String,
       libmpv = json['libmpv'] as String,
       song = json['song'] as String,
       folder = json['folder'] as String,
       name = json['name'] as String,
-      super(onnxRuntime: json['onnxRuntime'] as String);
+      super._fromJson();
 
   /// The path of the network.
   final String model;
@@ -69,6 +99,7 @@ class RemoveVoiceJob extends WorkerJob {
 class WriteLyricsJob extends WorkerJob {
   const WriteLyricsJob({
     required super.onnxRuntime,
+    super.card,
     required this.isPrecise,
     required this.encoder,
     required this.decoder,
@@ -78,7 +109,7 @@ class WriteLyricsJob extends WorkerJob {
     this.language,
   });
 
-  WriteLyricsJob._fromJson(Map<String, dynamic> json)
+  WriteLyricsJob._fromJson(super.json)
     : isPrecise = json['isPrecise'] as bool,
       encoder = json['encoder'] as String,
       decoder = json['decoder'] as String,
@@ -86,7 +117,7 @@ class WriteLyricsJob extends WorkerJob {
       voice = json['voice'] as String,
       known = (json['known'] as List?)?.cast(),
       language = json['language'] as String?,
-      super(onnxRuntime: json['onnxRuntime'] as String);
+      super._fromJson();
 
   /// Which Whisper the next three files are: the large one, or the small one.
   final bool isPrecise;
@@ -164,6 +195,11 @@ sealed class WorkerEvent {
         SegmentDone(index, Duration(milliseconds: milliseconds)),
       {'listened': final num share} => LyricsProgress(share.toDouble()),
       {'lyrics': final lyrics} => LyricsWritten(WrittenLyrics.fromJson(lyrics)),
+      {'trying': final String card} => TryingCard(card),
+      {'tried': final trial} => switch (CardTrial.fromJson(trial)) {
+        null => null,
+        final trial => CardTried(trial),
+      },
       {'finished': true} => const WorkFinished(),
       {'failed': final String cause, 'message': final String message} =>
         WorkFailed(
@@ -224,6 +260,28 @@ class LyricsWritten extends WorkerEvent {
   Map<String, Object?> _toJson() => {'lyrics': lyrics};
 }
 
+/// The graphics card is about to be tried: if nothing comes after this, it
+/// took the worker down with it.
+class TryingCard extends WorkerEvent {
+  const TryingCard(this.card);
+
+  /// Its name; empty while it is being looked for.
+  final String card;
+
+  @override
+  Map<String, Object?> _toJson() => {'trying': card};
+}
+
+/// What the graphics card is worth, for the network of this job.
+class CardTried extends WorkerEvent {
+  const CardTried(this.trial);
+
+  final CardTrial trial;
+
+  @override
+  Map<String, Object?> _toJson() => {'tried': trial};
+}
+
 class WorkFinished extends WorkerEvent {
   const WorkFinished();
 
@@ -249,6 +307,9 @@ enum WorkFailure {
 
   /// The song is in a language that is not recognised.
   language,
+
+  /// It has stopped answering. The worker cannot say so itself.
+  stuck,
 
   other,
 }

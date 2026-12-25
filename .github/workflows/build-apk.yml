@@ -124,7 +124,12 @@ jobs:
           $env:MUSYNC_LIBMPV = "$release\libmpv-2.dll"
           $env:MUSYNC_ORT = "$release\onnxruntime.dll"
           $env:MUSYNC_EXE = "$release\musync.exe"
-          flutter test --concurrency=1 test/desktop_audio_engine_test.dart test/karaoke_engine_test.dart test/karaoke_work_test.dart test/karaoke_provider_test.dart
+          # La machine de GitHub n'a pas de vraie carte graphique : celle que
+          # Windows imite, si le module la voit.
+          $env:MUSYNC_WEBGPU = "$release\onnxruntime_providers_webgpu.dll"
+          $env:ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER = '1'
+          $env:ORT_DISABLE_TELEMETRY = '1'
+          flutter test --concurrency=1 test/desktop_audio_engine_test.dart test/karaoke_engine_test.dart test/karaoke_card_test.dart test/karaoke_work_test.dart test/karaoke_provider_test.dart
 
       # Sans ces fichiers, un PC neuf refuse de lancer l'app (« VCRUNTIME140_1
       # .dll introuvable »).
@@ -132,7 +137,7 @@ jobs:
         shell: pwsh
         run: |
           $release = 'build/windows/x64/runner/Release'
-          foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+          foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
             Copy-Item "$env:SystemRoot/System32/$dll" $release -ErrorAction Stop
           }
 

@@ -1,5 +1,5 @@
-/// Settings › Lecture, sur PC : les modèles du karaoké, et la place que
-/// prennent les instrumentaux.
+/// Settings › Lecture, sur PC : les modèles du karaoké, la carte graphique, et
+/// la place que prennent les instrumentaux.
 library;
 
 import 'dart:async';
@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/karaoke/data/instrumental_cache.dart';
 import 'package:musync/features/karaoke/data/karaoke_models.dart';
+import 'package:musync/features/karaoke/providers/graphics_card.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/karaoke/ui/karaoke_texts.dart';
@@ -43,6 +44,7 @@ class KaraokeSettings extends ConsumerWidget {
         if (models != null)
           for (final MapEntry(key: model, value: status) in models.entries)
             _ModelTile(model: model, status: status),
+        const _CardTile(),
         const _InstrumentalsTile(),
       ],
     );
@@ -98,6 +100,24 @@ class _ModelTile extends ConsumerWidget {
           child: const Text('Supprimer'),
         ),
       },
+    );
+  }
+}
+
+class _CardTile extends ConsumerWidget {
+  const _CardTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final card = ref.watch(graphicsCardProvider).valueOrNull;
+    if (card == null || card.module == null) return const SizedBox.shrink();
+    return SwitchListTile(
+      secondary: const Icon(Icons.memory),
+      title: const Text('Carte graphique'),
+      subtitle: Text(newsOfCard(card)),
+      value: card.isWanted,
+      onChanged: (isWanted) =>
+          unawaited(ref.read(graphicsCardProvider.notifier).want(isWanted)),
     );
   }
 }

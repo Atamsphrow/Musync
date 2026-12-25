@@ -13,7 +13,7 @@ $command = 'HKCU:/Software/Classes/Musync.Audio/shell/open/command'
 $openWith = 'HKCU:/Software/Classes/.mp3/OpenWithProgids'
 
 Invoke-Quietly (Resolve-Path $Setup)
-foreach ($path in "$folder/musync.exe", "$folder/onnxruntime.dll", "$folder/msvcp140_1.dll", "$folder/data/flutter_assets", $shortcut, $command) {
+foreach ($path in "$folder/musync.exe", "$folder/onnxruntime.dll", "$folder/onnxruntime_providers_webgpu.dll", "$folder/dxcompiler.dll", "$folder/msvcp140_1.dll", "$folder/msvcp140_atomic_wait.dll", "$folder/data/flutter_assets", $shortcut, $command) {
   if (-not (Test-Path $path)) { throw "Absent après l'installation : $path" }
 }
 Write-Host (Get-ItemProperty $command).'(default)'
