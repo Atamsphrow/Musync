@@ -22,6 +22,9 @@ class KaraokeState {
   /// The instrumental is what is heard.
   final bool isVoiceGone;
 
+  /// The instrumental is there, to the last note.
+  bool get isDone => isVoiceGone && progress == null;
+
   /// How much of this song's instrumental is done, from 0 to 1, while it is
   /// being made.
   final double? progress;
