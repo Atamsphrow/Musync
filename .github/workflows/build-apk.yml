@@ -230,13 +230,17 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --quiet onnxruntime==1.32.0 onnxruntime-ep-webgpu==0.6.0 numpy
-          foreach ($etapes in 'liste', 'ouvrir', 'tout') {
-            python .github/diag/carte.py module $etapes *> "diag/module-$etapes.log"
+          foreach ($etapes in 'tout', 'arene', 'un', 'arene,un,chemin', 'fils', 'pile=2048', 'pile=1024', 'pile=512', 'pile=256') {
+            $nom = $etapes -replace '[,=]', '-'
+            python .github/diag/carte.py module $etapes > "diag/module-$nom.log" 2> "diag/module-$nom.err"
             Write-Host "module $etapes : $LASTEXITCODE"
+            Get-Content "diag/module-$nom.log" | Select-Object -Last 3 | Write-Host
           }
-          python .github/diag/carte.py musync app *> diag/musync.log
-          Write-Host "musync : $LASTEXITCODE"
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          python .github/diag/carte.py musync app $cdb > diag/musync.log 2> diag/musync.err
           Get-Content diag/musync.log | Write-Host
+          Start-Sleep 60
+          Get-Content diag/pile.log | Select-Object -Last 400 | Write-Host
           exit 0
 
       - name: Rapport
@@ -252,63 +256,3 @@ jobs:
           path: diag/
 
   # Provisoire : pourquoi le calcul sur carte graphique plante sous Windows.
-  diagnostic_dart:
-    if: inputs.cible == 'diagnostic'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    permissions:
-      actions: read
-      contents: read
-    env:
-      ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER: '1'
-      ORT_DISABLE_TELEMETRY: '1'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.6"
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Preparer
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ./.github/diag/plantages.ps1 -Preparer
-          gh run download 51913554028 --name musync-windows-x64 --dir app
-          Get-ChildItem app/*.dll | Format-Table Name, Length | Out-String | Write-Host
-
-      - name: Par les essais de Musync
-        shell: pwsh
-        run: |
-          $app = Resolve-Path app
-          $env:MUSYNC_LIBMPV = "$app\libmpv-2.dll"
-          $env:MUSYNC_ORT = "$app\onnxruntime.dll"
-          $env:MUSYNC_EXE = "$app\musync.exe"
-          $env:MUSYNC_WEBGPU = "$app\onnxruntime_providers_webgpu.dll"
-          $n = 0
-          foreach ($nom in 'comme le processeur', 'un module illisible', 'part, pour la voix', 'part, pour les paroles', 'un module absent') {
-            $n++
-            flutter test --verbose --plain-name $nom test/karaoke_card_test.dart *> "diag/essai-$n.log"
-            Write-Host "$nom : $LASTEXITCODE"
-            Select-String 'tests? passed|exited with code|Karaok.*Carte' "diag/essai-$n.log" | ForEach-Object Line | Write-Host
-          }
-          exit 0
-
-      - name: Rapport
-        if: always()
-        shell: pwsh
-        run: ./.github/diag/plantages.ps1
-
-      - name: Garder
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: diagnostic-dart
-          path: diag/

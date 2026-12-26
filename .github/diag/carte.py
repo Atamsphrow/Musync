@@ -16,39 +16,61 @@ modele = base64.b64decode(''.join(re.findall(r"'([A-Za-z0-9+/=]+)'", source.spli
 
 
 def module(etapes):
+    # etapes : liste, ouvrir, tout ; et, separes par des virgules : arene, un, chemin, pile=<Kio>, fils
+    choix = etapes.split(',')
+    pile = [int(c[5:]) for c in choix if c.startswith('pile=')]
+    if pile:
+        threading.stack_size(pile[0] * 1024)
+        fil = threading.Thread(target=lambda: _module(choix))
+        fil.start()
+        fil.join()
+    else:
+        _module(choix)
+
+
+def _ailleurs(travail):
+    rendu = []
+    fil = threading.Thread(target=lambda: rendu.append(travail()))
+    fil.start()
+    fil.join()
+    return rendu[0]
+
+
+def _module(choix):
     import numpy as np
     import onnxruntime as ort
     import onnxruntime_ep_webgpu as carte
-    dire('ONNX Runtime', ort.__version__, ort.__file__, carte.get_library_path())
-    ort.set_default_logger_severity(0)
+    faire = _ailleurs if 'fils' in choix else lambda travail: travail()
+    ort.set_default_logger_severity(3)
     ort.register_execution_provider_library('webgpu', carte.get_library_path())
-    dire('module enregistre')
     cartes = [d for d in ort.get_ep_devices() if d.ep_name == 'WebGpuExecutionProvider']
-    for d in cartes:
-        dire('carte', d.device.type, hex(d.device.vendor_id), hex(d.device.device_id), d.device.vendor, dict(d.device.metadata), dict(d.ep_metadata))
-    if etapes == 'liste' or not cartes:
-        return
+    dire('cartes', [d.device.vendor for d in cartes])
     options = ort.SessionOptions()
-    options.log_severity_level = 0
+    if 'arene' in choix:
+        options.enable_cpu_mem_arena = False
+    if 'un' in choix:
+        options.intra_op_num_threads = 1
     options.add_provider_for_devices(cartes[:1], {'powerPreference': 'high-performance'})
-    session = ort.InferenceSession(modele, options)
+    entree = modele
+    if 'chemin' in choix:
+        entree = os.path.abspath('diag/petit modele.onnx')
+        open(entree, 'wb').write(modele)
+    session = faire(lambda: ort.InferenceSession(entree, options))
     dire('modele ouvert', session.get_providers())
-    if etapes == 'ouvrir':
-        return
     hasard = np.random.default_rng(1)
     entrees = {
         'mix': hasard.random((1, 2, 343980), np.float32) * 2 - 1,
         'mag': hasard.random((1, 4, 2048, 336), np.float32) * 2 - 1,
     }
     attendu = ort.InferenceSession(modele, providers=['CPUExecutionProvider']).run(['spec', 'wav'], entrees)
-    for tour in range(3):
-        rendu = session.run(['spec', 'wav'], entrees)
+    for tour in range(2):
+        rendu = faire(lambda: session.run(['spec', 'wav'], entrees))
         dire('tour', tour, [float(np.abs(a - b).max()) for a, b in zip(rendu, attendu)])
     del session
     dire('ferme')
 
 
-def musync(dossier):
+def musync(dossier, debogueur=None):
     dossier = os.path.abspath(dossier)
     ici = os.path.abspath(os.path.join('diag', 'travail'))
     os.makedirs(ici, exist_ok=True)
@@ -66,6 +88,12 @@ def musync(dossier):
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     erreurs = []
     threading.Thread(target=lambda: [erreurs.append(l) for l in p.stderr], daemon=True).start()
+    if debogueur:
+        subprocess.Popen([debogueur, '-p', str(p.pid), '-y', 'srv*C:\\symboles*https://msdl.microsoft.com/download/symbols',
+                          '-cf', os.path.abspath('.github/diag/commandes.txt')],
+                         stdin=subprocess.PIPE, stdout=open('diag/pile.log', 'wb'), stderr=subprocess.STDOUT)
+        time.sleep(15)
+        dire('debogueur attache')
     p.stdin.write((json.dumps(travail) + '\n').encode())
     p.stdin.flush()
     for ligne in p.stdout:
@@ -75,5 +103,5 @@ def musync(dossier):
     dire('dit aussi :', b''.join(erreurs).decode('utf-8', 'replace')[-3000:])
 
 
-{'module': module, 'musync': musync}[sys.argv[1]](sys.argv[2])
+{'module': module, 'musync': musync}[sys.argv[1]](*sys.argv[2:])
 dire('termine')
