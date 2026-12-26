@@ -99,13 +99,15 @@ TextStyle sweepBaseStyle(TextStyle sung, TextStyle unsung) => sung.copyWith(
 /// soulèvement, et les lettres qui gonflent sont celles du texte joint.
 /// Une ligne à un fragment par mot se rend exactement comme avant.
 ///
-/// Two simplifications against myspoti, both deliberate: a growing
+/// Three simplifications against myspoti, all deliberate: a growing
 /// letter's lean and rise are not drawn — a per-letter sideways shift
 /// would need a WidgetSpan per letter and would come apart from the
-/// word's layout — the swell (size) and the glow (colour) carry the
-/// effect on their own. And the sweep is per word, not across the whole
-/// line: the spaces between words fill when the next word starts, as
-/// they do in the static spans.
+/// word's layout — the swell (size) carries the effect on its own. Its
+/// glow is not drawn either: a held word is swept like any other, so its
+/// letters light in full and stay lit (the glow faded back to the unsung
+/// tone while the word was still being sung). And the sweep is per word,
+/// not across the whole line: the spaces between words fill when the next
+/// word starts, as they do in the static spans.
 @visibleForTesting
 List<InlineSpan> animatedKaraokeSpans({
   required LyricLine line,
@@ -146,38 +148,24 @@ List<InlineSpan> animatedKaraokeSpans({
     final wordBase = sweepBaseStyle(wordSung, wordUnsung);
 
     Widget? wordWidget;
-    if (isCurrent && !isGrowing) {
+    if (isCurrent) {
       // The word being sung: two copies in the sung weight, so they are
       // exactly the same width and the clip never drifts — the
       // intermediate one underneath, the bright one clipped to how much
-      // of the word has been sung.
+      // of the word has been sung. A held word is swept the same way
+      // while its letters swell in turn, alike in both copies; they stay
+      // in the text flow, so the word never comes apart.
+      Text copy(TextStyle style) => isGrowing
+          ? _growingWord(word, position, style)
+          : _plainWord(word, style);
       wordWidget = _sweptWord(
-        word: word,
         fraction: wordSweepFraction(word: word, position: position),
-        sungStyle: wordSung,
-        dimSungStyle: wordBase,
-      );
-    } else if (isGrowing) {
-      // A held word, letter by letter: each letter swells and glows in
-      // turn. The letters stay in the text flow, so the word never comes
-      // apart — the size and the glow carry the move.
-      wordWidget = Text.rich(
-        TextSpan(
-          children: _growingLetterSpans(word, position, wordSung, wordBase),
-        ),
-        textScaler: TextScaler.noScaling,
-        // A word never breaks inside itself (« a / ssist / s »).
-        softWrap: false,
+        sung: copy(wordSung),
+        base: copy(wordBase),
       );
     } else if (lift > 0.01) {
       // A word that just ended, still settling back down.
-      wordWidget = Text(
-        word.text,
-        style: reached ? wordSung : wordUnsung,
-        textScaler: TextScaler.noScaling,
-        // A word never breaks inside itself (« a / ssist / s »).
-        softWrap: false,
-      );
+      wordWidget = _plainWord(word, reached ? wordSung : wordUnsung);
     }
 
     if (wordWidget != null) {
@@ -221,45 +209,66 @@ TextStyle _wordStyle(LyricWord word, TextStyle style) {
   );
 }
 
-/// Two copies of [word] in the sung weight — the intermediate one
-/// underneath, the bright one clipped to [fraction] of the word's width.
+/// [word] in [style], on one line: a word never breaks inside itself
+/// (« a / ssist / s »).
 ///
-/// The copies are laid out unscaled, like every widget in a `WidgetSpan`
-/// here: the paragraph already scales a WidgetSpan by the system text
-/// size, so a Text inside that also applied it was scaled twice — wider
-/// than the box measured for it, and wrapped inside it.
+/// Laid out unscaled, like every widget in a `WidgetSpan` here: the
+/// paragraph already scales a WidgetSpan by the system text size, so a
+/// Text inside that also applied it was scaled twice — wider than the box
+/// measured for it, and wrapped inside it.
+Text _plainWord(LyricWord word, TextStyle style) => Text(
+  word.text,
+  style: style,
+  textScaler: TextScaler.noScaling,
+  softWrap: false,
+);
+
+/// A held [word] in [style], laid out like [_plainWord], one span per
+/// letter: each letter's size swells as it runs its move.
+Text _growingWord(LyricWord word, Duration position, TextStyle style) {
+  final baseSize = style.fontSize ?? 16;
+  return Text.rich(
+    TextSpan(
+      children: [
+        for (var i = 0; i < word.text.length; i++)
+          TextSpan(
+            text: word.text[i],
+            style: style.copyWith(
+              fontSize:
+                  baseSize *
+                  growingLetter(
+                    word: word,
+                    charIndex: i,
+                    position: position,
+                  ).scale,
+            ),
+          ),
+      ],
+    ),
+    textScaler: TextScaler.noScaling,
+    softWrap: false,
+  );
+}
+
+/// Two copies of a word in the sung weight — [base], the intermediate one,
+/// underneath, and [sung], the bright one, clipped to [fraction] of the
+/// word's width.
 Widget _sweptWord({
-  required LyricWord word,
   required double fraction,
-  required TextStyle sungStyle,
-  required TextStyle dimSungStyle,
+  required Text sung,
+  required Text base,
 }) {
-  final width = _measureWidth(word.text, sungStyle);
+  final width = _measureWidth(sung);
   return SizedBox(
     width: width,
     child: Stack(
       children: [
-        Text(
-          word.text,
-          style: dimSungStyle,
-          textScaler: TextScaler.noScaling,
-        // A word never breaks inside itself (« a / ssist / s »).
-        softWrap: false,
-        ),
+        base,
         ClipRect(
           child: Align(
             alignment: Alignment.centerLeft,
             widthFactor: fraction.clamp(0.0, 1.0),
-            child: SizedBox(
-              width: width,
-              child: Text(
-                word.text,
-                style: sungStyle,
-                textScaler: TextScaler.noScaling,
-        // A word never breaks inside itself (« a / ssist / s »).
-        softWrap: false,
-              ),
-            ),
+            child: SizedBox(width: width, child: sung),
           ),
         ),
       ],
@@ -267,9 +276,9 @@ Widget _sweptWord({
   );
 }
 
-double _measureWidth(String text, TextStyle style) {
+double _measureWidth(Text word) {
   final painter = TextPainter(
-    text: TextSpan(text: text, style: style),
+    text: word.textSpan ?? TextSpan(text: word.data, style: word.style),
     textDirection: TextDirection.ltr,
   )..layout();
   // Measured every frame of the sweep: the native paragraph is released
@@ -277,39 +286,4 @@ double _measureWidth(String text, TextStyle style) {
   final width = painter.width;
   painter.dispose();
   return width;
-}
-
-/// One span per letter of a growing word: the size swells and the
-/// colour glows from the base tone to bright as the letter runs its
-/// move. [baseStyle] est le ton intermédiaire du mot courant (jamais le
-/// dim complet).
-List<TextSpan> _growingLetterSpans(
-  LyricWord word,
-  Duration position,
-  TextStyle sungStyle,
-  TextStyle baseStyle,
-) {
-  final baseSize = sungStyle.fontSize ?? 16;
-  final spans = <TextSpan>[];
-  for (var i = 0; i < word.text.length; i++) {
-    final growth = growingLetter(
-      word: word,
-      charIndex: i,
-      position: position,
-    );
-    spans.add(
-      TextSpan(
-        text: word.text[i],
-        style: sungStyle.copyWith(
-          fontSize: baseSize * growth.scale,
-          color: Color.lerp(
-            baseStyle.color,
-            sungStyle.color,
-            growth.bloom.clamp(0.0, 1.0),
-          ),
-        ),
-      ),
-    );
-  }
-  return spans;
 }

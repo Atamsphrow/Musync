@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/features/player/ui/widgets/karaoke_animated_line.dart';
@@ -43,6 +44,57 @@ List<InlineSpan> _rendre(int positionMs) => animatedKaraokeSpans(
   unsungStyle: _unsung,
   onWordTap: (_) {},
 );
+
+/// Ce que l'œil voit : la clarté (0 à 255) au milieu de chaque lettre de
+/// [mot], seul sur sa ligne et sur fond noir. La police des tests dessine
+/// chaque lettre comme un carré plein.
+Future<List<int>> _clartes(
+  WidgetTester tester,
+  LyricWord mot,
+  int positionMs,
+) async {
+  final cle = GlobalKey();
+  final spans = animatedKaraokeSpans(
+    line: LyricLine(timestamp: mot.start, text: mot.text, words: [mot]),
+    wordIndex: 0,
+    position: Duration(milliseconds: positionMs),
+    sungStyle: _sung.copyWith(fontSize: 40),
+    unsungStyle: _unsung.copyWith(fontSize: 40),
+    onWordTap: (_) {},
+  );
+  await tester.pumpWidget(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: RepaintBoundary(
+          key: cle,
+          child: ColoredBox(
+            color: Colors.black,
+            child: Text.rich(TextSpan(children: spans)),
+          ),
+        ),
+      ),
+    ),
+  );
+  final boite =
+      cle.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  final clartes = await tester.runAsync(() async {
+    final image = await boite.toImage();
+    final pixels = (await image.toByteData())!;
+    final (largeur, hauteur) = (image.width, image.height);
+    image.dispose();
+    return [
+      for (var i = 0; i < mot.text.length; i++)
+        pixels.getUint8(
+          4 *
+              ((hauteur ~/ 2) * largeur +
+                  largeur * (2 * i + 1) ~/ (2 * mot.text.length)),
+        ),
+    ];
+  });
+  return clartes!;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -148,6 +200,51 @@ void main() {
       final spans = _rendre(1300);
       final apres = spans.last as TextSpan; // YOU
       expect(apres.style!.color, _dimColor);
+    });
+  });
+
+  // Un mot tenu gonfle lettre par lettre : son balayage est celui des autres.
+  group('mot tenu', () {
+    const chante = 255;
+    final dim = (255 * _dimColor.a).round();
+    final tenus = [_mot('love', 1000, 3000), _mot('défiler', 1000, 1520)];
+
+    testWidgets('à mi-mot : pleine couleur à gauche, dim complet à droite', (
+      tester,
+    ) async {
+      for (final mot in tenus) {
+        final milieu = 1000 + mot.duration.inMilliseconds ~/ 2;
+        final clartes = await _clartes(tester, mot, milieu);
+        final moitie = mot.text.length ~/ 2;
+        expect(
+          clartes.take(moitie),
+          everyElement(chante),
+          reason: '« ${mot.text} » : $clartes',
+        );
+        expect(
+          clartes.skip(mot.text.length - moitie),
+          everyElement(closeTo(dim, 1)),
+          reason: '« ${mot.text} » : $clartes',
+        );
+      }
+    });
+
+    testWidgets('une fois chanté, il reste en pleine couleur', (tester) async {
+      for (final mot in tenus) {
+        final duree = mot.duration.inMilliseconds;
+        for (final part in [1.0, 1.1, 1.3, 1.6, 2.0, 2.5]) {
+          final clartes = await _clartes(
+            tester,
+            mot,
+            1000 + (duree * part).round(),
+          );
+          expect(
+            clartes,
+            everyElement(chante),
+            reason: '« ${mot.text} » à $part fois sa durée : $clartes',
+          );
+        }
+      }
     });
   });
 }

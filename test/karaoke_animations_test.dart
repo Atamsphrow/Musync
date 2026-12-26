@@ -269,7 +269,7 @@ void main() {
       expect(spans[2], isA<WidgetSpan>());
     });
 
-    test('a held word grows letter by letter in a Text.rich widget', () {
+    test('a held word swells letter by letter, alike in both copies', () {
       final line = _line([_word('love', 1000, 3000)]);
       final spans = animatedKaraokeSpans(
         line: line,
@@ -284,10 +284,20 @@ void main() {
       expect(widget, isA<GestureDetector>());
       final translated = (widget as GestureDetector).child;
       expect(translated, isA<Transform>());
-      final inner = (translated as Transform).child;
-      expect(inner, isA<Text>());
-      final textSpan = (inner as Text).textSpan as TextSpan;
-      expect(textSpan.children?.length, 4);
+      // Swept like any other word: the bright copy clipped over the base.
+      final swept = (translated as Transform).child! as SizedBox;
+      final copies = (swept.child! as Stack).children;
+      final clipped = (copies[1] as ClipRect).child! as Align;
+      expect(clipped.widthFactor, closeTo(1 / 3, 0.001));
+      List<double?> sizes(Widget copy) => [
+        for (final letter in ((copy as Text).textSpan! as TextSpan).children!)
+          letter.style!.fontSize,
+      ];
+      final base = sizes(copies[0]);
+      expect(base, hasLength(4));
+      // The wave is on: the letters are not all at the line's size.
+      expect(base.any((size) => size! > 16.5), isTrue);
+      expect(sizes((clipped.child! as SizedBox).child!), base);
     });
   });
 }
