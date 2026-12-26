@@ -4,10 +4,10 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter/foundation.dart';
 import 'package:musync/core/utils/atomic_file.dart';
 import 'package:musync/core/services/debug_log.dart';
-import 'package:path_provider/path_provider.dart';
 
 /// What kind of service an entry speaks to.
 ///
@@ -232,7 +232,7 @@ class LyricsSourceStore {
   Future<File> _file() async {
     final locator = fileLocator;
     if (locator != null) return locator();
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await appDocumentsDirectory();
     return File('${dir.path}${Platform.pathSeparator}$_fileName');
   }
 

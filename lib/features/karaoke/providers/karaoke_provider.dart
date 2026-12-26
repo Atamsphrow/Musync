@@ -1,0 +1,587 @@
+/// PC : « Sans la voix » — l'instrumental à la place du morceau — et les
+/// paroles écrites à partir de la voix.
+library;
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
+import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics.dart';
+import 'package:musync/features/karaoke/data/karaoke_models.dart';
+import 'package:musync/features/karaoke/data/karaoke_names.dart';
+import 'package:musync/features/karaoke/engine/card_trial.dart';
+import 'package:musync/features/karaoke/engine/removal_progress.dart';
+import 'package:musync/features/karaoke/engine/worker_messages.dart';
+import 'package:musync/features/karaoke/providers/graphics_card.dart';
+import 'package:musync/features/karaoke/providers/karaoke_failures.dart';
+import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
+import 'package:musync/features/karaoke/providers/karaoke_state.dart';
+import 'package:musync/features/karaoke/providers/karaoke_work.dart';
+import 'package:musync/features/karaoke/providers/queue_plan.dart';
+import 'package:musync/features/karaoke/providers/song_keys.dart';
+import 'package:musync/features/library/data/models/song.dart';
+import 'package:musync/features/player/data/audio_player_service.dart';
+import 'package:musync/features/player/providers/lyrics_provider.dart';
+import 'package:musync/features/player/providers/player_provider.dart';
+import 'package:synchronized/synchronized.dart';
+
+export 'package:musync/features/karaoke/providers/karaoke_state.dart';
+
+final karaokeProvider = NotifierProvider<KaraokeNotifier, KaraokeState>(
+  KaraokeNotifier.new,
+);
+
+/// The song being played, if its file has lyrics that follow the music.
+final _providedProvider = Provider<Song?>((ref) {
+  final lyrics = ref.watch(currentLyricsProvider).valueOrNull;
+  return switch (lyrics?.synced) {
+    null || GeneratedLyrics() => null,
+    final own => own.isEmpty ? null : lyrics?.song,
+  };
+});
+
+/// How many models are there, and which can be counted on: those that are
+/// there or on their way.
+typedef _Supply = ({int ready, bool hasVoice, bool hasLyrics});
+
+class KaraokeNotifier extends Notifier<KaraokeState> {
+  late AudioPlayerService _player;
+
+  /// Held while the work is changed.
+  final Lock _lock = Lock();
+  KaraokeWorkshop? _workshop;
+  KaraokeWork? _work;
+  bool _isClear = false;
+  bool _isDisposed = false;
+
+  /// What is left to do, the most urgent first.
+  List<KaraokeNeed> _needs = const [];
+
+  /// Work nobody asks for any more, but that may be asked for again: it goes
+  /// on for as long as its song is played.
+  KaraokeNeed? _kept;
+
+  /// What went wrong: not tried again until asked for again.
+  final Map<(Song, KaraokeTask), LyricsFailed> _failures = {};
+
+  /// The songs the user wants the lyrics of, in the language they chose, if
+  /// they did.
+  final Map<Song, String?> _asked = {};
+
+  /// Those they do not want the lyrics of.
+  final Set<Song> _declined = {};
+
+  /// The queue, when it is to be made ready ahead of time.
+  QueuePlan? _plan;
+
+  /// What taking the voice away takes of the work on a song, about.
+  static const double _voiceShare = 0.7;
+
+  @override
+  KaraokeState build() {
+    _player = ref.watch(audioPlayerServiceProvider);
+    JustAudioMediaKit.soundOf = _soundOf;
+    JustAudioMediaKit.pitchOf = _pitchOf;
+    // Once everything has changed: a provider read from inside a change may
+    // be the one being refreshed, which Riverpod does not allow.
+    ref
+      ..listen(currentSongProvider, (before, song) {
+        if (before?.filePath == song?.filePath) return;
+        _isClear = false;
+        scheduleMicrotask(_onSongChanged);
+      })
+      ..listen(_providedProvider, (_, song) {
+        scheduleMicrotask(() => _onProvided(song));
+      })
+      ..listen(karaokeModelsProvider.select(_supplyOf), (before, supply) {
+        scheduleMicrotask(() => _onSupplied(before, supply));
+      })
+      ..listen(songKeysProvider, (_, _) {
+        scheduleMicrotask(JustAudioMediaKit.soundChanged);
+      });
+    final subscriptions = [
+      _player.playerStateStream.listen((_) => _onMoved()),
+      _player.positionDiscontinuityStream.listen((_) => _onMoved()),
+    ];
+    ref.onDispose(() {
+      _isDisposed = true;
+      JustAudioMediaKit.soundOf = null;
+      JustAudioMediaKit.pitchOf = null;
+      for (final subscription in subscriptions) {
+        unawaited(subscription.cancel());
+      }
+      unawaited(_work?.stop());
+      _work = null;
+    });
+    return const KaraokeState();
+  }
+
+  static _Supply _supplyOf(AsyncValue<Map<KaraokeModel, ModelStatus>> models) {
+    final statuses = models.valueOrNull ?? const {};
+    bool isComing(KaraokeModel model) =>
+        statuses[model] is ModelReady || statuses[model] is ModelDownloading;
+    return (
+      ready: statuses.values.whereType<ModelReady>().length,
+      hasVoice: isComing(.voice),
+      hasLyrics: isComing(.lightLyrics) || isComing(.preciseLyrics),
+    );
+  }
+
+  /// Takes the voice away, or gives it back at once. The model has to be
+  /// there, or on its way.
+  void toggle() {
+    _failures.clear();
+    _declined.clear();
+    final work = _work;
+    final isPlayed = work != null && work.song == _player.currentSong;
+    _kept = state.isOn && isPlayed ? work.need : null;
+    state = KaraokeState(isOn: !state.isOn);
+    _refresh();
+    unawaited(_schedule());
+  }
+
+  /// Tries again what went wrong for the song being played.
+  void retry() {
+    final song = _player.currentSong;
+    _failures.removeWhere((need, _) => need.$1 == song);
+    _refresh();
+    unawaited(_schedule());
+  }
+
+  /// Has the lyrics of [song] written, even if it has some already. One of
+  /// the models that write them has to be there, or on its way.
+  void writeLyrics(Song song, {String? language}) {
+    _failures.removeWhere((need, _) => need.$1 == song);
+    _declined.remove(song);
+    _asked[song] = language;
+    _refresh();
+    unawaited(_schedule());
+  }
+
+  /// Stops writing the lyrics of [song], or leaves it at what went wrong.
+  void cancelLyrics(Song song) {
+    _failures.remove((song, KaraokeTask.lyrics));
+    _asked.remove(song);
+    _declined.add(song);
+    _kept = null;
+    unawaited(_schedule());
+  }
+
+  /// Deletes the lyrics Musync wrote for [song], for good.
+  Future<void> removeLyrics(Song song) async {
+    cancelLyrics(song);
+    final workshop = await ref.read(karaokeWorkshopProvider.future);
+    await workshop.dropLyrics(song);
+    if (!_isDisposed) ref.invalidate(currentLyricsProvider);
+  }
+
+  /// Has the queue made ready for the karaoke ahead of time, one song after
+  /// the other. The model has to be there, or on its way.
+  void prepareQueue() {
+    _failures.clear();
+    _plan = QueuePlan.of(_player.queue, from: _player.currentIndex);
+    _refresh();
+    unawaited(_schedule());
+  }
+
+  /// Leaves the queue at what is ready.
+  void stopPreparing() {
+    _plan = null;
+    _refresh();
+    unawaited(_schedule());
+  }
+
+  /// Deletes the instrumentals made so far, but those being listened to or
+  /// worked on.
+  Future<void> clearInstrumentals() async {
+    final workshop = await ref.read(karaokeWorkshopProvider.future);
+    await _lock.synchronized(() async {
+      workshop.instrumentals.clear(
+        kept: [
+          ?_work?.song,
+          if (state.isOn) ...[?_player.currentSong, ?_player.nextSong],
+        ],
+      );
+    });
+    _refresh();
+  }
+
+  /// What the player hears [path] through.
+  String? _soundOf(String path) {
+    final cache = _workshop?.instrumentals;
+    if (!state.isOn || cache == null) return null;
+    final current = _player.currentSong;
+    if (current != null && _isAt(current, path)) {
+      return _isClear || cache.has(current)
+          ? cache.filesOf(current).instrumental.path
+          : null;
+    }
+    for (final song in _player.queue) {
+      if (!_isAt(song, path)) continue;
+      return cache.has(song) ? cache.filesOf(song).instrumental.path : null;
+    }
+    return null;
+  }
+
+  /// How many times higher than recorded it plays [path].
+  double _pitchOf(String path) =>
+      state.isOn ? ref.read(songKeysProvider.notifier).pitchOf(path) : 1;
+
+  static bool _isAt(Song song, String path) =>
+      plainPath(song.filePath) == plainPath(path);
+
+  void _onSongChanged() {
+    if (_isDisposed) return;
+    _refresh();
+    _scheduleIfUseful();
+  }
+
+  /// Lyrics were found for [song] meanwhile, online for instance: nobody
+  /// would see those Musync wrote. With no song, there may be some to write.
+  void _onProvided(Song? song) {
+    if (_isDisposed) return;
+    if (song != null) {
+      _failures.remove((song, KaraokeTask.lyrics));
+      _asked.remove(song);
+    }
+    _refresh();
+    _scheduleIfUseful();
+  }
+
+  /// A model has come, or will not after all.
+  void _onSupplied(_Supply? before, _Supply supply) {
+    if (_isDisposed) return;
+    if (supply.ready > (before?.ready ?? 0)) _failures.clear();
+    if (!supply.hasVoice || !supply.hasLyrics) _asked.clear();
+    if (!supply.hasVoice) _plan = null;
+    if (!supply.hasVoice && state.isOn) state = const KaraokeState();
+    _refresh();
+    _scheduleIfUseful();
+  }
+
+  void _scheduleIfUseful() {
+    final isPreparing = !(_plan?.isOver ?? true);
+    if (state.isOn || _work != null || _asked.isNotEmpty || isPreparing) {
+      unawaited(_schedule());
+    }
+  }
+
+  void _onMoved() {
+    final work = _work;
+    if (work is! VoiceWork || work.song != _player.currentSong) return;
+    work.follow(
+      ListeningPosition(
+        _player.position,
+        DateTime.now(),
+        playing: _player.isPlaying,
+      ),
+    );
+    _refresh();
+  }
+
+  /// Says where things are, and has the player hear the right file.
+  void _refresh() {
+    if (_isDisposed) return;
+    final song = _player.currentSong;
+    final cache = _workshop?.instrumentals;
+    final isDone = song != null && cache != null && cache.has(song);
+    final progress = _removalOf(song);
+    final position = _player.position;
+    final isClear =
+        state.isOn &&
+        (isDone ||
+            (progress?.isClearFrom(position, already: _isClear) ?? false));
+    if (isClear && !_isClear && isDone) cache.touch(song);
+    _isClear = isClear;
+    JustAudioMediaKit.soundChanged();
+    state = KaraokeState(
+      isOn: state.isOn,
+      isVoiceGone: isClear,
+      progress: isDone ? null : progress?.done,
+      wait: isClear || !state.isOn
+          ? null
+          : progress?.waitFrom(position, playing: _player.isPlaying),
+      failure: _failures[(song, KaraokeTask.voice)]?.reason,
+      lyrics: song == null ? null : _stageOf(song),
+      preparation: _preparation,
+    );
+  }
+
+  QueuePreparation? get _preparation {
+    final plan = _plan;
+    if (plan == null) return null;
+    final work = _work;
+    final underWay = switch (work) {
+      _ when !plan.left.contains(work?.song) => 0.0,
+      VoiceWork(:final progress) => _voiceShare * (progress?.done ?? 0),
+      LyricsWork(:final listened) => _voiceShare + (1 - _voiceShare) * listened,
+      null => 0.0,
+    };
+    final QueuePlan(:ready, :failed, :total) = plan;
+    return (
+      ready: ready,
+      failed: failed,
+      total: total,
+      share: total == 0 ? 1 : (ready + failed + underWay) / total,
+    );
+  }
+
+  RemovalProgress? _removalOf(Song? song) => switch (_work) {
+    final VoiceWork work when work.song == song => work.progress,
+    _ => null,
+  };
+
+  LyricsStage? _stageOf(Song song) {
+    final isAsked = _asked.containsKey(song);
+    final failure =
+        _failures[(song, KaraokeTask.lyrics)] ??
+        (isAsked ? _failures[(song, KaraokeTask.voice)] : null);
+    if (failure != null) return failure;
+    final work = _work?.song == song ? _work : null;
+    final isTryingCard = work?.trying != null;
+    if (work is LyricsWork) {
+      return isTryingCard
+          ? const TryingOutCard()
+          : ListeningToVoice(work.listened);
+    }
+    final isNeeded = _needs.any(
+      (need) => need.song == song && need.task == .lyrics,
+    );
+    if (!isAsked && !isNeeded) return null;
+    final workshop = _workshop;
+    final isShort =
+        workshop != null &&
+        (workshop.lyricsModel == null ||
+            !workshop.canRemoveVoice && !workshop.instrumentals.has(song));
+    if (isShort) return const AwaitingModel();
+    if (isTryingCard) return const TryingOutCard();
+    return SeparatingVoice(_removalOf(song)?.done ?? 0);
+  }
+
+  /// Completes once the changes under way are made.
+  @visibleForTesting
+  Future<void> get settled => _lock.synchronized(() {});
+
+  /// Has the worker on what is the most urgent.
+  Future<void> _schedule() => _lock.synchronized(() async {
+    if (_isDisposed) return;
+    final workshop = await ref.read(karaokeWorkshopProvider.future);
+    if (_isDisposed) return;
+    _workshop = workshop;
+    final needs = await _needsNow(workshop);
+    if (_isDisposed) return;
+    _needs = needs;
+    final work = _work;
+    if (work != null) {
+      if (_isBest(work, needs)) return _refresh();
+      _work = null;
+      await work.stop();
+      _discardHalf(work.song, workshop);
+    }
+    _refresh();
+    if (needs.isNotEmpty) await _start(needs.first, workshop);
+  });
+
+  /// Whether [work] is to go on: it is only left for the song being played.
+  /// When nothing else is to be done, the card may as well be tried.
+  bool _isBest(KaraokeWork work, List<KaraokeNeed> needs) => needs.isEmpty
+      ? work.trying != null
+      : needs.contains(work.need) &&
+            (needs.first == work.need ||
+                needs.first.song != _player.currentSong);
+
+  /// Half of an instrumental is of no use.
+  static void _discardHalf(Song song, KaraokeWorkshop workshop) {
+    final cache = workshop.instrumentals;
+    if (!cache.has(song)) cache.remove(song);
+  }
+
+  /// What is to be done: for the song being played, for the next one, so that
+  /// nobody has to wait for it, for those the user asked for, then for the rest
+  /// of the queue if it is to be made ready.
+  Future<List<KaraokeNeed>> _needsNow(KaraokeWorkshop workshop) async {
+    final current = _player.currentSong;
+    final heard = state.isOn ? {?current, ?_player.nextSong} : const <Song>{};
+    return [
+      for (final song in {...heard, ..._asked.keys})
+        ...await _needsOf(song, workshop, isHeard: heard.contains(song)),
+      if (_work?.need case final need?
+          when need == _kept && need.song == current)
+        need,
+      ...await _plannedNeeds(workshop),
+    ];
+  }
+
+  /// What the next song of the plan needs. Those that need nothing more leave
+  /// it on the way.
+  Future<List<KaraokeNeed>> _plannedNeeds(KaraokeWorkshop workshop) async {
+    if (!workshop.canRemoveVoice) return const [];
+    while (_plan?.left.firstOrNull != null) {
+      final song = _plan!.left.first;
+      final needs = await _needsOf(song, workshop, isHeard: true);
+      if (needs.isNotEmpty) return needs;
+      final isReady = workshop.instrumentals.has(song);
+      // Not to be the first to go when room is made for the others.
+      if (isReady) workshop.instrumentals.touch(song);
+      _plan = _plan?.without(song, isReady: isReady);
+    }
+    return const [];
+  }
+
+  Future<List<KaraokeNeed>> _needsOf(
+    Song song,
+    KaraokeWorkshop workshop, {
+    required bool isHeard,
+  }) async {
+    final isAsked = _asked.containsKey(song);
+    final needsLyrics =
+        workshop.lyricsModel != null &&
+        !_failures.containsKey((song, KaraokeTask.lyrics)) &&
+        (isAsked ||
+            isHeard &&
+                !_declined.contains(song) &&
+                await workshop.lacksLyrics(song));
+    final isApart = workshop.instrumentals.has(song);
+    if (!isApart &&
+        (!workshop.canRemoveVoice ||
+            _failures.containsKey((song, KaraokeTask.voice)))) {
+      return [];
+    }
+    return [
+      if (!isApart && (isHeard || needsLyrics))
+        (song: song, task: .voice, language: null),
+      if (needsLyrics) (song: song, task: .lyrics, language: _asked[song]),
+    ];
+  }
+
+  Future<void> _start(KaraokeNeed need, KaraokeWorkshop workshop) async {
+    final KaraokeWork work;
+    try {
+      work = await workshop.start(
+        need,
+        heard: _player.currentSong,
+        onTick: _onMoved,
+      );
+    } on ProcessException catch (error) {
+      _fail(need, WorkFailed(.other, '$error'));
+      return _refresh();
+    }
+    if (_isDisposed) return work.stop();
+    _work = work;
+    work.events.listen((event) => _onEvent(work, event));
+    _refresh();
+    _onMoved();
+  }
+
+  void _onEvent(KaraokeWork work, WorkerEvent event) {
+    if (work != _work) return;
+    switch ((work, event)) {
+      case (final VoiceWork work, final InstrumentalOpened opened):
+        work.progress = RemovalProgress(opened);
+      case (final VoiceWork work, final SegmentDone done):
+        work.progress?.add(done);
+      case (final LyricsWork work, LyricsProgress(:final share)):
+        work.listened = share;
+      case (final LyricsWork work, LyricsWritten(:final lyrics)):
+        work.lyrics = lyrics;
+      case (_, TryingCard(:final card)):
+        work.trying = card;
+      case (_, CardTried(:final trial)):
+        work.trying = null;
+        unawaited(_card.record(work.model, trial));
+      case (_, WorkFinished()):
+        unawaited(_end(work));
+      case (_, final WorkFailed failure):
+        unawaited(_endFailed(work, failure));
+      case _:
+        break;
+    }
+    _refresh();
+  }
+
+  GraphicsCardNotifier get _card => ref.read(graphicsCardProvider.notifier);
+
+  /// The worker could not finish [work]. Because of the graphics card, it is
+  /// done again without it.
+  Future<void> _endFailed(KaraokeWork work, WorkFailed failure) async {
+    final trying = work.trying;
+    if (trying != null) {
+      await _card.record(
+        work.model,
+        // A card that does not answer would not answer the others either.
+        failure.cause == .stuck
+            ? CardTrial.none(error: failure.message)
+            : CardTrial.failed(trying, error: failure.message),
+      );
+    } else if (work.card?.trusted != null && _mayBeOfCard(failure.cause)) {
+      await _card.setAside(failure.message);
+    } else {
+      _fail(work.need, failure, model: work.model);
+    }
+    await _end(work);
+  }
+
+  static bool _mayBeOfCard(WorkFailure cause) => switch (cause) {
+    .model || .memory || .stuck || .other => true,
+    .song || .disk || .silence || .language => false,
+  };
+
+  /// The worker is done with [work], one way or the other: on to the next.
+  Future<void> _end(KaraokeWork work) async {
+    await _lock.synchronized(() async {
+      await work.stop();
+      if (work == _work) _work = null;
+      final workshop = _workshop;
+      if (workshop != null) await _keep(work, workshop);
+    });
+    await _schedule();
+  }
+
+  /// Keeps what [work] made, or deletes what is left of it.
+  Future<void> _keep(KaraokeWork work, KaraokeWorkshop workshop) async {
+    switch (work) {
+      case VoiceWork():
+        _discardHalf(work.song, workshop);
+      case LyricsWork(:final lyrics?, :final lines):
+        await workshop.lyrics.write(work.song, lines, lyrics);
+        _asked.remove(work.song);
+        if (!_isDisposed) ref.invalidate(currentLyricsProvider);
+      case LyricsWork():
+        break;
+    }
+  }
+
+  void _fail(KaraokeNeed need, WorkFailed failure, {KaraokeModel? model}) {
+    final (:song, :task, language: _) = need;
+    DebugLog.instance.error(
+      'Karaoké',
+      '${task == .voice ? 'Voix non retirée' : 'Paroles non écrites'} : '
+          '${song.filePath}',
+      error: failure.message,
+    );
+    _failures[(song, task)] = LyricsFailed(
+      failure.cause,
+      explainFailure(
+        failure.cause,
+        task,
+        memory: model == KaraokeModel.preciseLyrics ? '2,5' : '1,6',
+      ),
+    );
+    if (failure.cause == .model && model != null) {
+      unawaited(_checkModel(need, model));
+    }
+  }
+
+  Future<void> _checkModel(KaraokeNeed need, KaraokeModel model) async {
+    final models = ref.read(karaokeModelsProvider.notifier);
+    if (await models.verify(model) || _isDisposed) return;
+    _failures[(need.song, need.task)] = const LyricsFailed(
+      .model,
+      modelToDownloadAgain,
+    );
+    _refresh();
+  }
+}

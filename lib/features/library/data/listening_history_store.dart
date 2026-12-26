@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/core/utils/unreadable_file.dart';
 import 'package:path_provider/path_provider.dart';
 
 @immutable
@@ -61,11 +62,17 @@ class ListeningHistoryStore {
   /// Empty on any failure: a history that cannot be read costs the history,
   /// never playback.
   Future<Map<String, ListenEntry>> load() async {
+    File? file;
     try {
-      final file = await _file();
+      file = await _file();
       if (!await file.exists()) return const {};
       final raw = jsonDecode(await file.readAsString());
-      if (raw is! Map) return const {};
+      if (raw is! Map) {
+        // Set aside, or the next listen would save « one listen » over the
+        // whole history.
+        await setAsideUnreadable(file, 'Historique');
+        return const {};
+      }
       return {
         for (final entry in raw.entries)
           if (entry.key is String && ListenEntry.fromJson(entry.value) != null)
@@ -78,6 +85,7 @@ class ListeningHistoryStore {
         error: error,
         stackTrace: stack,
       );
+      if (file != null) await setAsideUnreadable(file, 'Historique', error);
       return const {};
     }
   }

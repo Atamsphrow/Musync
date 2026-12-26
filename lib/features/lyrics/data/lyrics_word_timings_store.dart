@@ -25,6 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/core/utils/unreadable_file.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// One stored entry: the words of one file's lyrics.
@@ -63,23 +64,42 @@ String lyricsWordsHash(SyncedLyrics synced) {
 ///
 /// Illisible = aucune parole mot à mot : le comportement d'avant, les
 /// lignes s'affichent sans karaoké.
-Map<String, _WordEntry> _chargerEntrees(String path) {
+///
+/// Rend aussi `unreadable` : le fichier existe mais n'est pas un store —
+/// l'appelant le met de côté (sur l'isolate principal, où vit le journal)
+/// avant que la prochaine sauvegarde ne l'écrase.
+///
+/// `readFailed` : le fichier n'a pas pu être lu (E/S), à ne pas renommer.
+({Map<String, _WordEntry> entries, bool unreadable, bool readFailed})
+_chargerEntrees(String path) {
   final loaded = <String, _WordEntry>{};
+  final file = File(path);
+  final String raw;
   try {
-    final file = File(path);
-    if (file.existsSync()) {
-      final decoded = jsonDecode(file.readAsStringSync());
-      if (decoded is Map) {
-        for (final entry in decoded.entries) {
-          final parsed = _entryFromJson(entry.value);
-          if (parsed != null) loaded['${entry.key}'] = parsed;
-        }
-      }
+    if (!file.existsSync()) {
+      return (entries: loaded, unreadable: false, readFailed: false);
     }
-  } catch (_) {
-    // Voir la doc de la fonction.
+    raw = file.readAsStringSync();
+  } on FileSystemException {
+    return (entries: loaded, unreadable: true, readFailed: true);
   }
-  return loaded;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      return (entries: loaded, unreadable: true, readFailed: false);
+    }
+    for (final entry in decoded.entries) {
+      final parsed = _entryFromJson(entry.value);
+      if (parsed != null) loaded['${entry.key}'] = parsed;
+    }
+    return (entries: loaded, unreadable: false, readFailed: false);
+  } catch (_) {
+    return (
+      entries: <String, _WordEntry>{},
+      unreadable: true,
+      readFailed: false,
+    );
+  }
 }
 
 _WordEntry? _entryFromJson(Object? raw) {
@@ -122,7 +142,11 @@ class LyricsWordTimingsStore {
 
   LyricsWordTimingsStore({this.root});
 
-  static const String _fileName = 'lyrics_word_timings.json';
+  static const String _fileName = fileName;
+
+  /// The store's file, in the support directory — named for the settings
+  /// export, which carries it.
+  static const String fileName = 'lyrics_word_timings.json';
 
   Map<String, _WordEntry>? _entries; // path -> entry
 
@@ -143,15 +167,28 @@ class LyricsWordTimingsStore {
   }
 
   Future<Map<String, _WordEntry>> _loadFromDisk() async {
+    final generation = _generation;
     final sw = Stopwatch()..start();
     Map<String, _WordEntry> loaded;
     try {
-      final path = (await _file()).path;
+      final file = await _file();
+      ({Map<String, _WordEntry> entries, bool unreadable, bool readFailed})
+      result;
       try {
-        loaded = await compute(_chargerEntrees, path);
+        result = await compute(_chargerEntrees, file.path);
       } catch (_) {
         // Pas d'isolate de fond disponible : même travail, sur place.
-        loaded = _chargerEntrees(path);
+        result = _chargerEntrees(file.path);
+      }
+      loaded = result.entries;
+      if (result.unreadable) {
+        await setAsideUnreadable(
+          file,
+          'Paroles',
+          result.readFailed
+              ? FileSystemException('Lecture impossible', file.path)
+              : null,
+        );
       }
     } catch (_) {
       loaded = <String, _WordEntry>{};
@@ -161,6 +198,7 @@ class LyricsWordTimingsStore {
       'store mots : chargé en ${sw.elapsedMilliseconds}ms '
       '(${loaded.length} morceau(x), lecture + parse hors UI)',
     );
+    if (generation != _generation) return _load(); // Reloaded meanwhile.
     _loading = null;
     return _entries = loaded;
   }
@@ -173,10 +211,23 @@ class LyricsWordTimingsStore {
   /// lyrics without words, and their saves must never kill karaoke.
   /// Persisted by [save].
   Future<void> saveWords(String filePath, SyncedLyrics synced) async {
+    final entries = await _load();
+    final previous = entries[filePath];
+    // Lines saved without their words (an editor save after one line was
+    // retyped) keep the stored words that still fit them: a save only
+    // replaces what it carries, it never wipes the other lines.
+    final kept = previous == null
+        ? const <int, List<LyricWord>>{}
+        : _matchByContent(synced, previous.lines);
     final lines = <int, List<LyricWord>>{};
     for (var i = 0; i < synced.lines.length; i++) {
       final line = synced.lines[i];
-      if (line.words.isEmpty || line.timestamp == null) continue;
+      if (line.timestamp == null) continue;
+      if (line.words.isEmpty) {
+        final stored = kept[i];
+        if (stored != null) lines[i] = stored;
+        continue;
+      }
       lines[i] = [
         for (final word in line.words)
           LyricWord(
@@ -188,11 +239,10 @@ class LyricsWordTimingsStore {
       ];
     }
     if (lines.isEmpty) return;
-    (await _load())[filePath] = (
-      hash: lyricsWordsHash(synced),
-      lines: lines,
-    );
+    final isNew = !entries.containsKey(filePath);
+    entries[filePath] = (hash: lyricsWordsHash(synced), lines: lines);
     _dirty = true;
+    if (isNew) revision.value++;
   }
 
   /// The [synced] lyrics with their stored words attached, when an entry
@@ -208,12 +258,18 @@ class LyricsWordTimingsStore {
     try {
       final entry = (await _load())[filePath];
       if (entry == null) return synced;
-      if (entry.hash != lyricsWordsHash(synced)) return synced;
+      // Same text everywhere: by index, as stored. Otherwise each line
+      // finds its own words by content, so editing one line (here or in
+      // another app), inserting one, or deleting one costs only that
+      // line's karaoke — not the whole song's.
+      final byLine = entry.hash == lyricsWordsHash(synced)
+          ? entry.lines
+          : _matchByContent(synced, entry.lines);
       var changed = false;
       final lines = <LyricLine>[];
       for (var i = 0; i < synced.lines.length; i++) {
         final line = synced.lines[i];
-        final stored = entry.lines[i];
+        final stored = byLine[i];
         if (stored == null || stored.isEmpty || line.timestamp == null) {
           lines.add(line);
           continue;
@@ -239,6 +295,70 @@ class LyricsWordTimingsStore {
     }
   }
 
+  /// Bumped whenever the set of songs with words may have changed (a save,
+  /// a move, a reload), so the library's « Mot à mot » filter follows.
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  /// The paths of every song that has word timings.
+  Future<Set<String>> pathsWithWords() async =>
+      (await _load()).keys.toSet();
+
+  /// Forgets what is in memory, so the next read comes from disk: after a
+  /// settings import wrote the file, the old cache must neither be shown nor
+  /// saved back over the imported words.
+  void reload() {
+    _generation++;
+    revision.value++;
+    _entries = null;
+    _loading = null;
+    _dirty = false;
+  }
+
+  /// Bumped by [reload]: a load already in flight when the import wrote the
+  /// file must not put the old words back when it lands.
+  int _generation = 0;
+
+  /// The words of a file that moved: the app renamed or moved [oldPath] to
+  /// [newPath]. The moved entry wins over anything [newPath] already had.
+  Future<void> movePath(String oldPath, String newPath) async {
+    if (oldPath == newPath) return;
+    final entries = await _load();
+    final moved = entries.remove(oldPath);
+    if (moved == null) return;
+    entries[newPath] = moved;
+    _dirty = true;
+    revision.value++;
+    await save();
+  }
+
+  /// One entry of an imported file, checked and rebuilt — or null when it
+  /// is not one. Bounded, so a hand-edited bundle cannot fill the storage:
+  /// at most [maxLines] lines, [maxWordsPerLine] words per line, and word
+  /// texts of [maxWordLength] characters.
+  static Map<String, Object?>? sanitizeEntryJson(
+    Object? raw, {
+    int maxLines = 2000,
+    int maxWordsPerLine = 300,
+    int maxWordLength = 200,
+  }) {
+    final entry = _entryFromJson(raw);
+    if (entry == null) return null;
+    final lines = <int, List<LyricWord>>{};
+    for (final line in entry.lines.entries) {
+      if (lines.length >= maxLines) break;
+      final words = [
+        for (final word in line.value.take(maxWordsPerLine))
+          if (word.text.length <= maxWordLength &&
+              !word.start.isNegative &&
+              !word.duration.isNegative)
+            word,
+      ];
+      if (words.isNotEmpty) lines[line.key] = words;
+    }
+    if (lines.isEmpty) return null;
+    return _entryToJson((hash: entry.hash, lines: lines));
+  }
+
   /// Écrit le store (atomiquement) s'il a changé.
   Future<void> save() async {
     if (!_dirty) return;
@@ -248,22 +368,7 @@ class LyricsWordTimingsStore {
       await AtomicFile.writeString(
         await _file(),
         jsonEncode({
-          for (final e in entries.entries)
-            e.key: {
-              'hash': e.value.hash,
-              'lines': {
-                for (final line in e.value.lines.entries)
-                  '${line.key}': [
-                    for (final word in line.value)
-                      {
-                        'offsetMs': word.start.inMilliseconds,
-                        'durationMs': word.duration.inMilliseconds,
-                        'text': word.text,
-                        'isBackground': word.isBackground,
-                      },
-                  ],
-              },
-            },
+          for (final e in entries.entries) e.key: _entryToJson(e.value),
         }),
       );
     } catch (_) {
@@ -273,6 +378,22 @@ class LyricsWordTimingsStore {
   }
 }
 
+Map<String, Object?> _entryToJson(_WordEntry entry) => {
+  'hash': entry.hash,
+  'lines': {
+    for (final line in entry.lines.entries)
+      '${line.key}': [
+        for (final word in line.value)
+          {
+            'offsetMs': word.start.inMilliseconds,
+            'durationMs': word.duration.inMilliseconds,
+            'text': word.text,
+            'isBackground': word.isBackground,
+          },
+      ],
+  },
+};
+
 /// Le store partagé, injecté dans le dépôt et le lecteur.
 ///
 /// Une seule instance pour toute l'app : le store met ses entrées en
@@ -281,3 +402,54 @@ class LyricsWordTimingsStore {
 final lyricsWordTimingsStoreProvider = Provider<LyricsWordTimingsStore>(
   (ref) => LyricsWordTimingsStore(),
 );
+
+/// [text] without any whitespace: the key a line and its words share. Words
+/// fit a line when their texts, glued, are the line's text without its
+/// spaces — so a spacing fix (« Per co cet » → « Percocet ») keeps them,
+/// and any real change of wording does not.
+String _contentKey(String text) => text.replaceAll(RegExp(r'\s+'), '');
+
+/// The keys [words] can match a line by: all of them glued, and the lead
+/// vocal alone — a source may leave the backing vocals out of the line text.
+Set<String> wordsContentKeys(List<LyricWord> words) => {
+  _contentKey(words.map((w) => w.text).join()),
+  _contentKey(words.where((w) => !w.isBackground).map((w) => w.text).join()),
+}..remove('');
+
+/// Whether [words] still spell [text] (see [wordsContentKeys]).
+bool wordsFitText(List<LyricWord> words, String text) =>
+    words.isNotEmpty && wordsContentKeys(words).contains(_contentKey(text));
+
+/// The stored word lists of [stored] (by old line index) placed on the lines
+/// of [synced] whose text they still fit, by new line index.
+///
+/// In order, each stored list used once: a chorus sung twice gets its words
+/// twice, in the order they were stored, and a line whose text changed gets
+/// none — it falls back to line-by-line, never to someone else's words.
+Map<int, List<LyricWord>> _matchByContent(
+  SyncedLyrics synced,
+  Map<int, List<LyricWord>> stored,
+) {
+  final available = <String, List<List<LyricWord>>>{};
+  final indexes = stored.keys.toList()..sort();
+  for (final index in indexes) {
+    final words = stored[index]!;
+    if (words.isEmpty) continue;
+    for (final key in wordsContentKeys(words)) {
+      (available[key] ??= []).add(words);
+    }
+  }
+  final used = <List<LyricWord>>{};
+  final matched = <int, List<LyricWord>>{};
+  for (var i = 0; i < synced.lines.length; i++) {
+    final line = synced.lines[i];
+    if (line.timestamp == null) continue;
+    final candidates = available[_contentKey(line.text)];
+    if (candidates == null) continue;
+    final pick = candidates.where((w) => !used.contains(w)).firstOrNull;
+    if (pick == null) continue;
+    used.add(pick);
+    matched[i] = pick;
+  }
+  return matched;
+}

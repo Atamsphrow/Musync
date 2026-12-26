@@ -26,6 +26,15 @@ abstract final class Id3Encoding {
   /// UTF-16 terminates on a null *pair*, the single-byte encodings on one null.
   static int terminatorLength(int encoding) =>
       (encoding == utf16WithBom || encoding == utf16BigEndian) ? 2 : 1;
+
+  /// An empty text and its terminator, as a frame's empty description.
+  ///
+  /// With [utf16WithBom] even an empty text begins with its byte order: FFmpeg,
+  /// hence many players, refuses the whole frame without it.
+  static List<int> emptyText(int encoding) => [
+    ...Id3Tag.encodeText('', encoding),
+    ...List.filled(terminatorLength(encoding), 0),
+  ];
 }
 
 /// One frame with its 10-byte header stripped off.

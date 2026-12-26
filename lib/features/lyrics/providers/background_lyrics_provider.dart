@@ -96,14 +96,22 @@ class BackgroundLyricsService {
   /// library-wide sweep must not hammer it.
   static const _searchGap = Duration(seconds: 2);
 
-  BackgroundLyricsService(this._ref);
+  /// [isOnline]: whether the lyrics can be searched for.
+  BackgroundLyricsService(this._ref, {Future<bool> Function()? isOnline})
+    : _isOnline = isOnline ?? _hasInternet;
+
+  final Future<bool> Function() _isOnline;
 
   void start() {
     if (_started) return;
     _started = true;
-    _ref.listen<Song?>(currentSongProvider, (previous, next) {
-      _onSongChanged(previous, next);
-    });
+    _ref
+      ..listen<Song?>(currentSongProvider, _onSongChanged)
+      ..listen(isPlayingProvider, (_, isPlaying) {
+        // Once everything has changed: a provider read from inside a change
+        // may be the one being refreshed, which Riverpod does not allow.
+        if (isPlaying) scheduleMicrotask(_onPlaying);
+      });
     _onSongChanged(null, _ref.read(currentSongProvider));
     // The whole-library sweep, once per launch, WiFi only. It used to
     // start the moment the library was ready — which is also the moment
@@ -161,6 +169,15 @@ class BackgroundLyricsService {
     unawaited(_prefetchNext());
   }
 
+  /// The song was there already, paused — the last one of the day before —
+  /// or took a while to start: nobody was listening to it when it came, so
+  /// it was not searched for.
+  void _onPlaying() {
+    final song = _ref.read(currentSongProvider);
+    if (song == null || _attempted.contains(song.filePath)) return;
+    unawaited(_maybeFetch(song));
+  }
+
   /// Prefetches the next track's lyrics, so they are already there when it
   /// starts. Sur n'importe quelle connexion — comme la recherche du morceau
   /// en cours : une recherche coûte pareil ici qu'au démarrage du morceau,
@@ -186,7 +203,7 @@ class BackgroundLyricsService {
   Future<void> _prefetchTrack(Song next) async {
     try {
       // Hors ligne, rien à faire — même porte que pour le morceau en cours.
-      if (!await _hasInternet()) return;
+      if (!await _isOnline()) return;
       // Searched at a previous launch and confirmed absent: believed for a
       // fortnight (see SweepMemory) instead of re-queried.
       if (await _sweepMemory.recentlyMissed(
@@ -238,7 +255,7 @@ class BackgroundLyricsService {
     if (pendingPrefetch != null) await pendingPrefetch;
     // The connectivity probe and the local status read run together: neither
     // waits for the other, so the pre-check costs a single round trip.
-    final onlineFuture = _hasInternet();
+    final onlineFuture = _isOnline();
     final statusFuture = _ref
         .read(lyricsStatusScannerProvider)
         .statusOf(song.filePath)
@@ -305,7 +322,7 @@ class BackgroundLyricsService {
   /// not search them a second time (and does not show its snackbar either).
   Future<void> fetchForShared(List<Song> songs) async {
     if (songs.isEmpty) return;
-    if (!await _hasInternet()) {
+    if (!await _isOnline()) {
       DebugLog.instance.info(
         'Paroles auto',
         'Partage : hors ligne, les recherches attendront le balayage.',
@@ -313,7 +330,7 @@ class BackgroundLyricsService {
       return;
     }
     for (final song in songs) {
-      if (!await _hasInternet()) break;
+      if (!await _isOnline()) break;
       // Re-read the status: the file may have gained synced lyrics since the
       // share was routed (an edit, or the per-track fetch winning the race).
       final status = await _ref
@@ -481,7 +498,7 @@ class BackgroundLyricsService {
   ///
   /// No new dependency for this: resolving the host we are about to call is
   /// the most honest connectivity check there is.
-  Future<bool> _hasInternet() async {
+  static Future<bool> _hasInternet() async {
     try {
       final addresses = await InternetAddress.lookup(
         'lrclib.net',

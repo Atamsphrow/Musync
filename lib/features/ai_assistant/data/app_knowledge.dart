@@ -50,9 +50,9 @@ const List<HelpArticle> appKnowledge = [
       'musicolet',
     },
     text: 'Tire la liste de la bibliothèque vers le bas (pull-to-refresh) : '
-        'ça relance l’analyse — tags et paroles sont relus depuis les '
-        'fichiers. C’est la seule façon de forcer Musync à reprendre des '
-        'modifications faites par un autre lecteur (ex. Musicolet).',
+        'la liste est relue, et seuls les fichiers modifiés depuis (par un '
+        'autre lecteur, ex. Musicolet) voient leurs tags et paroles relus — '
+        'c’est rapide.',
   ),
   HelpArticle(
     keywords: {
@@ -62,6 +62,22 @@ const List<HelpArticle> appKnowledge = [
         '› Sources) : LRCLIB par défaut, plus tes propres instances '
         'auto-hébergées ou miroirs compatibles avec son API. Le collage '
         'direct garde le texte exactement tel quel.',
+  ),
+  HelpArticle(
+    keywords: {
+      'vers', 'oublié', 'retrouver', 'chercher par paroles',
+      'recherche paroles', 'phrase', 'titre oublié',
+    },
+    text: 'Pour retrouver un morceau dont tu as oublié le titre ou '
+        'l’artiste, tape un bout de ses paroles (4 lettres au moins) dans '
+        'la barre de recherche : les morceaux trouvés par un vers arrivent '
+        'après ceux trouvés par le titre, avec le vers affiché. Ça ne marche '
+        'que pour les morceaux qui ont déjà des paroles dans leur fichier ; '
+        'la première recherche prend quelques secondes. Quand je cherche les '
+        'paroles en ligne et ne trouve rien de sûr, je reformule moi-même la '
+        'recherche (titre officiel, sans « feat. », autre orthographe), mais '
+        'seulement dans les sources de paroles configurées, pas sur tout le '
+        'web.',
   ),
   HelpArticle(
     keywords: {

@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/id3/id3_reader.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics_store.dart';
 import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/data/karaoke_words.dart';
@@ -28,8 +31,7 @@ import 'package:musync/features/settings/providers/playback_settings_provider.da
 /// Deliberately NOT autoDispose: an autoDispose stream watched from a
 /// FutureProvider can dispose and recreate itself across the FutureProvider's
 /// rebuild, re-yielding and rebuilding in a loop. One stat every two seconds
-/// for the app's lifetime is negligible; the container's disposal still stops
-/// it in tests.
+/// for the app's lifetime is negligible.
 ///
 /// The stat is the file's mtime + size in one call. The lyrics frames are
 /// only re-read when that stat moves (see [lyricsContentHash]): walking the
@@ -38,6 +40,10 @@ import 'package:musync/features/settings/providers/playback_settings_provider.da
 final _currentSongMtimeProvider = StreamProvider<int>((ref) async* {
   final song = ref.watch(currentSongProvider);
   if (song == null) return;
+  // Cancelling an async* stream only stops it at its next yield, which may
+  // never come: every song played would leave its poll running behind it.
+  var isCurrent = true;
+  ref.onDispose(() => isCurrent = false);
 
   /// (mtime, size) of the file, (-1, -1) when it cannot be stat'ed.
   Future<(int, int)> fileStat() async {
@@ -85,6 +91,7 @@ final _currentSongMtimeProvider = StreamProvider<int>((ref) async* {
   var lastHash = await lyricsHash();
   var lastSidecar = await sidecarMtime();
   await for (final _ in Stream.periodic(const Duration(seconds: 2))) {
+    if (!isCurrent) return;
     // Foreground only: in the background this poll (a file stat, a
     // lyrics-frame read, two sidecar checks every 2 s) buys nothing —
     // refreshLyricsOnForeground re-reads everything on resume anyway.
@@ -156,6 +163,9 @@ final currentLyricsProvider =
       // provider whenever another app rewrites the tag, so what is shown is
       // always what is on disk right now.
       ref.watch(_currentSongMtimeProvider);
+      final generatedStore = isDesktop
+          ? ref.watch(generatedLyricsStoreProvider.future)
+          : null;
       // Chrono « Perf » (chasse au figement à la réouverture) : une ligne
       // ici à la REMONTÉE du lecteur veut dire que ce provider s'est
       // relancé (flux mtime, invalidation) au lieu de servir son cache.
@@ -181,9 +191,16 @@ final currentLyricsProvider =
         'mots ${sw.elapsedMilliseconds - tagsMs}ms, '
         '${synced?.lines.length ?? 0} ligne(s) synchro',
       );
+      // On a PC, those Musync made stand in for the ones the file lacks.
+      final generated = synced?.isNotEmpty ?? false
+          ? null
+          : await (await generatedStore)?.read(
+              currentSong,
+              sungLinesOf(lyrics.unsynced?.text),
+            );
       return (
         song: currentSong,
-        synced: synced,
+        synced: generated?.lyrics ?? synced,
         unsynced: lyrics.unsynced,
       );
     });

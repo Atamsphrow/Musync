@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:musync/features/player/ui/open_player.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +21,7 @@ import 'package:musync/core/router/app_router.dart';
 import 'package:musync/core/theme/app_theme.dart';
 import 'package:musync/core/theme/artwork_scheme_provider.dart';
 import 'package:musync/core/utils/duration_format.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/ui/widgets/song_artwork.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
@@ -32,7 +35,7 @@ import 'package:musync/features/settings/data/lyrics_appearance.dart';
 import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
 import 'package:musync/features/settings/providers/backup_provider.dart';
 import 'package:musync/features/player/data/artwork_bytes_cache.dart';
-import 'package:musync/features/player/data/audio_player_service.dart';
+import 'package:musync/features/lock_lyrics/lock_lyrics_screen.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/widgets/player_controls.dart';
 import 'package:musync/features/player/ui/widgets/marquee_text.dart';
@@ -70,8 +73,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// The floating bubble hides while this screen is visible: it already
   /// shows the synced lyrics itself.
+  ///
+  /// Published right after the current frame's build: the route callbacks
+  /// arrive in the middle of it, where a provider must not change.
   void _publishPlayerVisible(bool visible) {
-    _playerVisible?.state = visible;
+    final target = _playerVisible;
+    scheduleMicrotask(() {
+      if (target != null && target.mounted) target.state = visible;
+    });
   }
 
   @override
@@ -224,9 +233,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
-  /// Glissement horizontal sur la zone pochette/paroles :
-  /// vers la droite la file d'attente en cours (suit le doigt), vers la
-  /// gauche les files d'attente. Mêmes destinations que le menu ⋮.
+  /// Glissement horizontal sur la zone pochette/paroles : vers la droite,
+  /// la file d'attente en cours (suit le doigt). Vers la gauche, plus rien :
+  /// les files d'attente enregistrées s'ouvrent depuis le menu ⋯ Plus.
   void _onHorizontalSwipe(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0;
     if (_queueDragDx > 0 || _queueController.value > 0) {
@@ -236,8 +245,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       } else {
         _closeQueue();
       }
-    } else if (velocity <= -_queueSwipeVelocity) {
-      showQueuesSheet(context);
     }
     _queueDragDx = 0;
   }
@@ -388,27 +395,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is! SongRouteArgs) return;
 
-    if (ref.read(currentSongProvider) != args.song) {
-      // Fire-and-forget, but a corrupt or missing file must not fail
-      // silently: surface it instead of opening a mute player.
-      ref
-          .read(audioPlayerServiceProvider)
-          .playSong(args.song, queue: args.queue, index: args.index)
-          .catchError((Object e) {
-            if (mounted) {
-              // Says whether the file is gone or only unreadable: « corrupt »
-              // was the only message, even for a track deleted since the
-              // last scan — which a refresh fixes and a re-encode does not.
-              ScaffoldMessenger.of(context).showOnly(
-                SnackBar(
-                  content: Text(
-                    PlaybackFailure.of(args.song, canSkip: false).message,
-                  ),
-                ),
-              );
-            }
-          });
-    }
+    startSong(context, ref, args);
     // The floating bubble hides while this screen is visible (RouteAware
     // callbacks below publish the changes). subscribe() does not replay the
     // push, so the already-here route is published explicitly.
@@ -510,8 +497,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         // child fills. The inner panes keep their own gestures —
                         // a vertical scroll still scrolls, a tap still taps; only
                         // horizontal drags reach here: right pulls the queue
-                        // panel in (it follows the finger), left flings open
-                        // the queues sheet.
+                        // panel in (it follows the finger); left does nothing.
                         behavior: HitTestBehavior.opaque,
                         onHorizontalDragStart: _onQueueDragStart,
                         onHorizontalDragUpdate: _onQueueDragUpdate,
@@ -533,9 +519,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                             // resolved before its parent's.
                             behavior: HitTestBehavior.opaque,
                             onTap: tapOnLyrics,
-                            child: _LyricsPane(song: song),
+                            child: LyricsPane(song: song),
                           )
-                        : _ArtworkPane(
+                        : ArtworkPane(
                             song: song,
                             key: const ValueKey('artwork'),
                             // Always available: every track's cover opens its words.
@@ -548,7 +534,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               ),
               if (song != null) _SongTitle(song: song),
               const SizedBox(height: 8),
-              _SeekBar(song: song),
+              PlayerSeekBar(song: song),
               const SizedBox(height: 4),
               const PlayerControls(),
               const SizedBox(height: 8),
@@ -723,12 +709,14 @@ class _TopBar extends ConsumerWidget {
             ),
           ),
           // iOS : pas de fenêtre flottante par-dessus les autres applis.
-          if (hasSynced && !Platform.isIOS) const LyricsBubbleButton(),
-          IconButton(
-            icon: const Icon(Icons.open_in_new),
-            tooltip: 'Ouvrir dans Musicolet',
-            onPressed: song == null ? null : () => _share(context, song!),
-          ),
+          if (hasSynced && !Platform.isIOS && !isDesktop)
+            const LyricsBubbleButton(),
+          if (!isDesktop)
+            IconButton(
+              icon: const Icon(Icons.open_in_new),
+              tooltip: 'Ouvrir dans Musicolet',
+              onPressed: song == null ? null : () => _share(context, song!),
+            ),
           IconButton(
             isSelected: showLyrics,
             icon: const Icon(Icons.lyrics_outlined),
@@ -788,7 +776,7 @@ Future<void> _share(BuildContext context, Song song) async {
   }
 }
 
-class _ArtworkPane extends ConsumerWidget {
+class ArtworkPane extends ConsumerWidget {
   final Song? song;
 
   /// Reveals the lyrics. Null only while there is no track to show any for.
@@ -799,7 +787,7 @@ class _ArtworkPane extends ConsumerWidget {
   final GestureDragUpdateCallback? onVerticalDragUpdate;
   final GestureDragEndCallback? onVerticalDragEnd;
 
-  const _ArtworkPane({
+  const ArtworkPane({
     super.key,
     required this.song,
     this.onTap,
@@ -817,6 +805,9 @@ class _ArtworkPane extends ConsumerWidget {
         child: GestureDetector(
           onTap: onTap,
           onLongPress: song == null
+              ? null
+              : () => _showArtworkMenu(context, ref),
+          onSecondaryTap: song == null
               ? null
               : () => _showArtworkMenu(context, ref),
           onVerticalDragUpdate: onVerticalDragUpdate,
@@ -843,7 +834,7 @@ class _ArtworkPane extends ConsumerWidget {
                     // took ~300 ms, so opening the player showed the
                     // placeholder, then a blank, then the cover popping
                     // in. Playback warms the cache ahead of time.
-                    : _CachedArtwork(
+                    : CachedArtwork(
                         cache:
                             ref.read(audioPlayerServiceProvider).artworkBytes,
                         song: song!,
@@ -1002,7 +993,7 @@ class _ArtworkPane extends ConsumerWidget {
         insetPadding: const EdgeInsets.all(16),
         child: AspectRatio(
           aspectRatio: 1,
-          child: _CachedArtwork(
+          child: CachedArtwork(
             cache: cache,
             song: target,
             fit: BoxFit.contain,
@@ -1022,8 +1013,9 @@ class _ArtworkPane extends ConsumerWidget {
 /// the player opens. While a not-yet-cached cover loads, the previous
 /// track's cover stays up (the old `keepOldArtwork` behaviour), or the
 /// placeholder when there is nothing to keep.
-class _CachedArtwork extends StatefulWidget {
-  const _CachedArtwork({
+class CachedArtwork extends StatefulWidget {
+  const CachedArtwork({
+    super.key,
     required this.cache,
     required this.song,
     required this.fit,
@@ -1036,10 +1028,10 @@ class _CachedArtwork extends StatefulWidget {
   final Widget placeholder;
 
   @override
-  State<_CachedArtwork> createState() => _CachedArtworkState();
+  State<CachedArtwork> createState() => _CachedArtworkState();
 }
 
-class _CachedArtworkState extends State<_CachedArtwork> {
+class _CachedArtworkState extends State<CachedArtwork> {
   /// What is on screen now: kept while the next track's cover loads, so
   /// the pane never blanks between tracks.
   Uint8List? _displayed;
@@ -1052,7 +1044,7 @@ class _CachedArtworkState extends State<_CachedArtwork> {
   }
 
   @override
-  void didUpdateWidget(_CachedArtwork oldWidget) {
+  void didUpdateWidget(CachedArtwork oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.cache, widget.cache)) {
       oldWidget.cache.revision.removeListener(_onCacheRevision);
@@ -1102,12 +1094,15 @@ class _CachedArtworkState extends State<_CachedArtwork> {
 
 /// Karaoke pane. Empty and error states send the user to the online search
 /// rather than leaving them on a blank screen (plan §3.2).
-class _LyricsPane extends ConsumerWidget {
+class LyricsPane extends ConsumerWidget {
   final Song? song;
 
   // No key: the AnimatedSwitcher keys the GestureDetector wrapping this pane,
   // since that is the child it actually swaps.
-  const _LyricsPane({required this.song});
+  const LyricsPane({super.key, required this.song, this.fontSize});
+
+  /// See [SyncedLyricsView.fontSize].
+  final double? fontSize;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1116,10 +1111,11 @@ class _LyricsPane extends ConsumerWidget {
 
     void searchOnline() {
       if (song == null) return;
-      Navigator.pushNamed(
+      openSongScreen(
         context,
+        ref,
         AppRoutes.lyricsSearch,
-        arguments: SongRouteArgs(song: song!),
+        SongRouteArgs(song: song!),
       );
     }
 
@@ -1171,8 +1167,10 @@ class _LyricsPane extends ConsumerWidget {
           return SyncedLyricsView(
             lyrics: synced,
             onSearchOnline: searchOnline,
-            song: song,
+            // A line is moved in the file, which does not have these.
+            song: synced is GeneratedLyrics ? null : song,
             unsynced: pair.unsynced,
+            fontSize: fontSize,
           );
         }
 
@@ -1180,7 +1178,11 @@ class _LyricsPane extends ConsumerWidget {
         // no timing to follow.
         final plain = pair.unsynced;
         if (plain != null && plain.isNotEmpty) {
-          return _PlainLyrics(text: plain.text, onSearchOnline: searchOnline);
+          return _PlainLyrics(
+            text: plain.text,
+            onSearchOnline: searchOnline,
+            fontSize: fontSize,
+          );
         }
 
         // Nothing embedded at all — the empty state of SyncedLyricsView is the
@@ -1199,7 +1201,13 @@ class _PlainLyrics extends ConsumerWidget {
   final String text;
   final VoidCallback onSearchOnline;
 
-  const _PlainLyrics({required this.text, required this.onSearchOnline});
+  final double? fontSize;
+
+  const _PlainLyrics({
+    required this.text,
+    required this.onSearchOnline,
+    this.fontSize,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1213,14 +1221,19 @@ class _PlainLyrics extends ConsumerWidget {
     };
     var style = textTheme.bodyLarge!;
     if (appearance.fontStyle == LyricsFontStyle.stylized) {
-      style = style.copyWith(fontFamily: 'serif');
+      style = style.copyWith(fontFamily: serifFontFamily);
     }
     if (appearance.italic) {
       style = style.copyWith(fontStyle: FontStyle.italic);
     }
     style = style.copyWith(
       color: scheme.onSurface,
-      fontSize: (style.fontSize ?? 16) * appearance.fontScale,
+      // Untimed lines cannot follow the music: read as a page, a little
+      // smaller than the line being sung would be.
+      fontSize:
+          (fontSize == null ? style.fontSize ?? 16 : fontSize! * 0.75) *
+          appearance.fontScale,
+      height: fontSize == null ? null : 1.55,
     );
 
     return Column(
@@ -1283,16 +1296,19 @@ class _SongTitle extends StatelessWidget {
 
 /// Seek bar that commits once, on release — see the note in the sync editor's
 /// copy: seeking per pixel makes the platform player stutter.
-class _SeekBar extends ConsumerStatefulWidget {
+class PlayerSeekBar extends ConsumerStatefulWidget {
   final Song? song;
 
-  const _SeekBar({required this.song});
+  /// The times on each side of the bar instead of under it (PC).
+  final bool inline;
+
+  const PlayerSeekBar({super.key, required this.song, this.inline = false});
 
   @override
-  ConsumerState<_SeekBar> createState() => _SeekBarState();
+  ConsumerState<PlayerSeekBar> createState() => _PlayerSeekBarState();
 }
 
-class _SeekBarState extends ConsumerState<_SeekBar> {
+class _PlayerSeekBarState extends ConsumerState<PlayerSeekBar> {
   double? _dragValue;
 
   @override
@@ -1326,35 +1342,62 @@ class _SeekBarState extends ConsumerState<_SeekBar> {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 
+    final slider = Semantics(
+            label: 'Position de lecture',
+            child: Slider(
+              value: value,
+              // TalkBack read a bare percentage (« 47 % »): the time, as
+              // the labels under the bar show it.
+              semanticFormatterCallback: (v) =>
+                  '${formatClock(Duration(milliseconds: v.toInt()))} '
+                  'sur ${formatClock(duration)}',
+              // A zero max would make Slider throw before the duration
+              // arrives.
+              max: max <= 0 ? 1 : max,
+              onChanged: max <= 0
+                  ? null
+                  : (v) => setState(() => _dragValue = v),
+              onChangeEnd: (v) {
+                final service = ref.read(audioPlayerServiceProvider);
+                unawaited(
+                  PlayerControls.run(
+                    () => service.seekTo(Duration(milliseconds: v.toInt())),
+                  ),
+                );
+                setState(() => _dragValue = null);
+              },
+            ),
+          );
+    final elapsed = Text(
+      formatClock(Duration(milliseconds: value.toInt())),
+      style: labelStyle,
+    );
+    final total = Text(formatClock(duration), style: labelStyle);
+    if (widget.inline) {
+      return Row(
+        children: [
+          SizedBox(width: 44, child: Align(
+            alignment: Alignment.centerRight,
+            child: elapsed,
+          )),
+          Expanded(child: SizedBox(height: 28, child: slider)),
+          SizedBox(width: 44, child: total),
+        ],
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         children: [
-          Slider(
-            value: value,
-            // A zero max would make Slider throw before the duration arrives.
-            max: max <= 0 ? 1 : max,
-            onChanged: max <= 0 ? null : (v) => setState(() => _dragValue = v),
-            onChangeEnd: (v) {
-              final service = ref.read(audioPlayerServiceProvider);
-              unawaited(
-                PlayerControls.run(
-                  () => service.seekTo(Duration(milliseconds: v.toInt())),
-                ),
-              );
-              setState(() => _dragValue = null);
-            },
-          ),
+          slider,
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  formatClock(Duration(milliseconds: value.toInt())),
-                  style: labelStyle,
-                ),
-                Text(formatClock(duration), style: labelStyle),
+                elapsed,
+                total,
               ],
             ),
           ),
@@ -1534,6 +1577,13 @@ class _PlayerActions extends ConsumerWidget {
                       subtitle: Text(timerSubtitle),
                       onTap: () => go(() => showSleepTimerSheet(context)),
                     ),
+                    if (!isDesktop)
+                      ListTile(
+                        leading: const Icon(Icons.nightlight_outlined),
+                        title: const Text('Veille paroles'),
+                        onTap: () =>
+                            go(() => unawaited(openLockLyrics(context))),
+                      ),
                     ListTile(
                       leading: const Icon(Icons.playlist_play),
                       title: const Text('Files d’attente enregistrées'),
@@ -1548,7 +1598,7 @@ class _PlayerActions extends ConsumerWidget {
                         ),
                         onTap: () => go(
                           () => unawaited(
-                            _markLyricsMismatch(context, ref, target),
+                            markLyricsMismatch(context, ref, target),
                           ),
                         ),
                       ),
@@ -1670,7 +1720,7 @@ class _ActionButton extends StatelessWidget {
 /// Si le morceau est déjà marqué, retire juste la marque (sans rien
 /// retélécharger). L'annulation de la suppression restaure les
 /// paroles ET retire la marque.
-Future<void> _markLyricsMismatch(
+Future<void> markLyricsMismatch(
   BuildContext context,
   WidgetRef ref,
   Song song,
@@ -1733,9 +1783,23 @@ Future<void> _markLyricsMismatch(
       // puis marquer) qui fait tenir l'ensemble.
       await repository.embedLyrics(song.filePath);
     } catch (e) {
-      if (canUndo) await backups.discardLatest(song.filePath);
+      // Torn in place: keep the backup (it is in the tag history), and
+      // say so instead of « nothing happened ».
+      final torn = canUndo && writeMayHaveChangedFile(e);
+      if (torn) {
+        await backups.markWritten(song.filePath);
+      } else if (canUndo) {
+        await backups.discardLatest(song.filePath);
+      }
       messenger.showOnly(
-        SnackBar(content: Text('Suppression impossible : $e')),
+        SnackBar(
+          content: Text(
+            torn
+                ? 'Suppression interrompue : le fichier a pu changer. '
+                      'L’état précédent reste restaurable.'
+                : 'Suppression impossible : $e',
+          ),
+        ),
       );
       return;
     }

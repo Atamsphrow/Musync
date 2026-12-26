@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:musync/features/desktop/floating/floating_lyrics_window.dart';
+import 'package:musync/features/desktop/ui/desktop_shell.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:workmanager/workmanager.dart';
 
+import 'core/platform/desktop.dart';
+import 'core/platform/desktop_backends.dart';
+import 'core/platform/desktop_binding.dart';
 import 'core/router/app_router.dart';
 import 'features/lyrics/ui/batch_screen.dart';
 import 'core/services/audio_backend_check.dart';
@@ -19,11 +24,16 @@ import 'core/services/error_capture.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/artwork_scheme_provider.dart';
 import 'features/bubble/providers/bubble_provider.dart';
+import 'features/bubble/providers/notification_bubble_button.dart';
 import 'features/bubble/ui/lyrics_bubble.dart';
+import 'features/karaoke/engine/karaoke_worker.dart';
 import 'features/player/data/audio_player_service.dart';
 import 'features/player/providers/lyrics_provider.dart';
 import 'features/settings/providers/lyrics_appearance_provider.dart';
+import 'core/ui/keyboard_focus_guard.dart';
+import 'features/player/providers/notification_lyric_line.dart';
 import 'features/player/providers/player_provider.dart';
+import 'features/settings/providers/playback_settings_provider.dart';
 import 'features/ai_assistant/data/automation_runner.dart';
 import 'features/lyrics/providers/background_lyrics_provider.dart';
 import 'features/library/providers/favorites_provider.dart';
@@ -58,6 +68,7 @@ Future<void> _openBatchReview() async {
 }
 
 Future<void> _start() async {
+  if (isDesktop) DesktopBinding();
   WidgetsFlutterBinding.ensureInitialized();
 
   // Headless lyrics sweep (WorkManager): the OS can wake the dispatcher with
@@ -103,9 +114,64 @@ Future<void> _start() async {
   // cannot be reached.
   ErrorWidget.builder = (details) => _BuildFailure(details: details);
 
-  // Must run before any AudioPlayer is constructed: this installs the
-  // background handler behind the media notification, the lock-screen controls
-  // and playback once the app leaves the foreground.
+  // Must run before any AudioPlayer is constructed.
+  if (isDesktop) {
+    startDesktopBackends();
+  } else {
+    await _startMediaNotification();
+  }
+
+  // The player is built HERE, not on first use.
+  //
+  // This is the fix for the notification that never appeared. `AudioPlayer`
+  // resolves `JustAudioPlatform.instance` when it is constructed and then holds
+  // the platform player it was given. Built lazily from the widget tree, it was
+  // constructed long after startup — and by then the Activity attaching to
+  // audio_service's cached FlutterEngine has re-run the plugin registrant,
+  // which sets `JustAudioPlatform.instance` back to the plain
+  // `MethodChannelJustAudio`. The player then talked straight to just_audio,
+  // played flawlessly, and never told audio_service anything. No notification,
+  // no error, nothing in any log.
+  //
+  // Constructed here it is pinned to the wrapper while the wrapper is
+  // demonstrably installed, and nothing that happens to that static afterwards
+  // can unwrap it.
+  final audioService = AudioPlayerService();
+  if (!isDesktop) AudioBackendCheck.report('la construction du lecteur');
+
+  // A banner left over from before the app was backgrounded reads as stuck: its
+  // countdown does not run while the engine is paused.
+  WidgetsBinding.instance.addObserver(SnackBarLifecycle());
+
+  // Draw behind the system bars; their icon brightness comes from the theme
+  // (see AppTheme.fromScheme).
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+
+  runApp(
+    ProviderScope(
+      overrides: [
+        // The pre-built player, so the provider hands out the pinned one rather
+        // than making its own later.
+        audioPlayerServiceProvider.overrideWith((ref) {
+          ref.onDispose(() => unawaited(audioService.dispose()));
+          return audioService;
+        }),
+      ],
+      // A provider that throws does not crash anything — it settles into an
+      // error state and the screen renders the exception as text. Which is the
+      // right behaviour, and exactly why none of it ever reached the Journal:
+      // nothing was uncaught, so nothing was reported. A failed library scan or
+      // an unreadable settings file was a line of text on screen and nowhere
+      // else.
+      observers: const [LoggingProviderObserver()],
+      child: const MusyncApp(),
+    ),
+  );
+}
+
+/// Installs the background handler behind the media notification, the
+/// lock-screen controls and playback once the app leaves the foreground.
+Future<void> _startMediaNotification() async {
   try {
     await JustAudioBackground.init(
       androidNotificationChannelId: 'com.atamsphrow.musync.playback',
@@ -143,53 +209,6 @@ Future<void> _start() async {
       stackTrace: stack,
     );
   }
-
-  // The player is built HERE, not on first use.
-  //
-  // This is the fix for the notification that never appeared. `AudioPlayer`
-  // resolves `JustAudioPlatform.instance` when it is constructed and then holds
-  // the platform player it was given. Built lazily from the widget tree, it was
-  // constructed long after startup — and by then the Activity attaching to
-  // audio_service's cached FlutterEngine has re-run the plugin registrant,
-  // which sets `JustAudioPlatform.instance` back to the plain
-  // `MethodChannelJustAudio`. The player then talked straight to just_audio,
-  // played flawlessly, and never told audio_service anything. No notification,
-  // no error, nothing in any log.
-  //
-  // Constructed here it is pinned to the wrapper while the wrapper is
-  // demonstrably installed, and nothing that happens to that static afterwards
-  // can unwrap it.
-  final audioService = AudioPlayerService();
-  AudioBackendCheck.report('la construction du lecteur');
-
-  // A banner left over from before the app was backgrounded reads as stuck: its
-  // countdown does not run while the engine is paused.
-  WidgetsBinding.instance.addObserver(SnackBarLifecycle());
-
-  // Draw behind the system bars; their icon brightness comes from the theme
-  // (see AppTheme.fromScheme).
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-
-  runApp(
-    ProviderScope(
-      overrides: [
-        // The pre-built player, so the provider hands out the pinned one rather
-        // than making its own later.
-        audioPlayerServiceProvider.overrideWith((ref) {
-          ref.onDispose(() => unawaited(audioService.dispose()));
-          return audioService;
-        }),
-      ],
-      // A provider that throws does not crash anything — it settles into an
-      // error state and the screen renders the exception as text. Which is the
-      // right behaviour, and exactly why none of it ever reached the Journal:
-      // nothing was uncaught, so nothing was reported. A failed library scan or
-      // an unreadable settings file was a line of text on screen and nowhere
-      // else.
-      observers: const [LoggingProviderObserver()],
-      child: const MusyncApp(),
-    ),
-  );
 }
 
 class MusyncApp extends ConsumerStatefulWidget {
@@ -210,9 +229,11 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
   Brightness _platformBrightness =
       WidgetsBinding.instance.platformDispatcher.platformBrightness;
 
-  /// The brightness the app last rendered at: the artwork prewarm below
-  /// must compute the scheme the player will actually ask for.
-  Brightness _brightness = Brightness.dark;
+  /// The brightness the app renders at: the artwork prewarm below must
+  /// compute the scheme the player will actually ask for. Set in initState
+  /// — the prewarm's first call runs there, before any build — and kept in
+  /// step by [build].
+  late Brightness _brightness;
 
   @override
   void didChangePlatformBrightness() {
@@ -260,18 +281,35 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
     ref.read(favoritesReconcilerProvider);
     // Widget d'écran d'accueil (Android) : morceau en cours et commandes.
     startHomeWidgetBridge(ref);
+    // Notification : le bouton de la bulle de paroles à la place de Stop.
+    startNotificationBubbleButton(ref);
+    // La ligne en cours dans la notification (Paramètres › Lecture).
+    startNotificationLyricLine(ref);
+    // Fondu entre morceaux : le réglage suit le lecteur, chargé ou modifié.
+    ref.listenManual(playbackSettingsProvider, (_, settings) {
+      ref.read(audioPlayerServiceProvider).trackFade = settings.trackFade;
+    }, fireImmediately: true);
     // Ouverture du lecteur sans à-coup : le schéma de couleurs dérivé de
     // la pochette est calculé dès que le morceau change, pas au moment où
     // l'écran monte. Quand il arrivait en pleine transition, tout l'écran
     // se re-thémait d'un coup et l'agrandissement semblait se figer à
     // mi-course. La luminosité de la requête est celle de l'app (réglage
     // Apparence › Thème), comme dans l'écran de lecture.
-    // `fireImmediately` couvre le morceau déjà en cours au démarrage.
+    // `fireImmediately` couvre le morceau déjà en cours au démarrage : la
+    // luminosité est donc résolue ici, avant le premier build (le réglage
+    // chargé plus tard, ou un changement de thème, relance le préchauffage
+    // depuis build).
+    _brightness = _resolveBrightness();
     ref.listenManual(currentSongProvider, (previous, next) {
       if (next == null) return;
       unawaited(warmArtworkScheme(ref, next.id, _brightness));
     }, fireImmediately: true);
   }
+
+  Brightness _resolveBrightness() => effectiveBrightness(
+    ref.read(lyricsAppearanceProvider).themePreference,
+    _platformBrightness,
+  );
 
   @override
   void dispose() {
@@ -295,6 +333,8 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
         // Another app may have rewritten the current file's tag while we were
         // away (Musicolet, a tag editor): re-read the lyrics if it did.
         refreshLyricsOnForeground(ref);
+        // L'autorisation « par-dessus » a pu être donnée entre-temps.
+        unawaited(refreshNotificationBubbleButton(ref));
       }
     }
   }
@@ -312,7 +352,18 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
       lyricsAppearanceProvider.select((a) => a.themePreference),
     );
     final brightness = effectiveBrightness(preference, _platformBrightness);
-    _brightness = brightness;
+    if (brightness != _brightness) {
+      _brightness = brightness;
+      // The stored theme landed (or the user or the system changed it):
+      // the scheme warmed so far is for the other brightness.
+      final song = ref.read(currentSongProvider);
+      if (song != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || brightness != _brightness) return;
+          unawaited(warmArtworkScheme(ref, song.id, brightness));
+        });
+      }
+    }
 
     return DynamicColorBuilder(
       builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
@@ -351,10 +402,23 @@ class _MusyncAppState extends ConsumerState<MusyncApp>
                 ? ThemeMode.dark
                 : ThemeMode.light,
             initialRoute: AppRoutes.library,
-            onGenerateRoute: AppRouter.generateRoute,
-            navigatorObservers: [appRouteObserver],
-            scaffoldMessengerKey: appMessengerKey,
+            // On a PC the window itself is the home page: the screens open
+            // inside it, in its own navigator (see DesktopShell).
+            onGenerateRoute: isDesktop
+                ? (settings) => MaterialPageRoute<void>(
+                    settings: settings,
+                    builder: (_) => const DesktopShell(),
+                  )
+                : AppRouter.generateRoute,
+            navigatorObservers: [if (!isDesktop) appRouteObserver],
             navigatorKey: appNavigatorKey,
+            // No field keeps its focus once the keyboard is gone.
+            builder: (context, child) => PassingMessenger(
+              key: appMessengerKey,
+              child: KeyboardFocusGuard(
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
           ),
         );
       },
@@ -437,3 +501,13 @@ class _BuildFailure extends StatelessWidget {
 // this file, and the pragma keeps it from being stripped from release builds.
 @pragma('vm:entry-point')
 void overlayMain() => runApp(const LyricsBubbleApp());
+
+// Same thing for the floating lyrics on Windows, by name too: see
+// windows/runner/lyrics_window.cpp.
+@pragma('vm:entry-point')
+void lyricsWindowMain() => runApp(const FloatingLyricsApp());
+
+// And for the process that takes the voice out of a song, without a window:
+// see windows/runner/karaoke_worker.cpp.
+@pragma('vm:entry-point')
+void karaokeWorkerMain() => unawaited(runKaraokeWorker());

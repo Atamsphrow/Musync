@@ -5,6 +5,7 @@ library;
 
 import 'dart:io' show Platform;
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/bubble/ui/lyrics_bubble_button.dart';
@@ -50,12 +51,14 @@ class AppearanceTab extends ConsumerWidget {
               update(appearance.copyWith(themePreference: s.first)),
           showSelectedIcon: false,
         ),
-        const SizedBox(height: 4),
-        Text(
-          'La bulle flottante reste sombre : elle s’affiche par-dessus les '
-          'autres applications.',
-          style: textTheme.bodySmall,
-        ),
+        if (!isDesktop) ...[
+          const SizedBox(height: 4),
+          Text(
+            'La bulle flottante reste sombre : elle s’affiche par-dessus les '
+            'autres applications.',
+            style: textTheme.bodySmall,
+          ),
+        ],
         const Divider(height: 32),
         Text('Taille du texte', style: textTheme.titleSmall),
         const SizedBox(height: 8),
@@ -105,8 +108,8 @@ class AppearanceTab extends ConsumerWidget {
         Text('Style de police', style: textTheme.titleSmall),
         const SizedBox(height: 8),
         SegmentedButton<LyricsFontStyle>(
-          segments: const [
-            ButtonSegment(
+          segments: [
+            const ButtonSegment(
               value: LyricsFontStyle.normal,
               icon: Text('Abc', style: TextStyle(fontSize: 18)),
             ),
@@ -117,7 +120,7 @@ class AppearanceTab extends ConsumerWidget {
                 style: TextStyle(
                   fontSize: 18,
                   fontStyle: FontStyle.italic,
-                  fontFamily: 'serif',
+                  fontFamily: serifFontFamily,
                 ),
               ),
             ),
@@ -236,7 +239,7 @@ class AppearanceTab extends ConsumerWidget {
           showSelectedIcon: false,
         ),
         // iOS : la bulle flottante n'existe pas sur iPhone.
-        if (!Platform.isIOS) ...[
+        if (!Platform.isIOS && !isDesktop) ...[
           const Divider(height: 32),
           const _BubbleSetting(),
         ],
@@ -256,7 +259,7 @@ class _BubbleSetting extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Bulle de paroles flottante',
+          'Bulle flottante (Paroles partout)',
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 12),

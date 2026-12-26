@@ -1,4 +1,5 @@
-/// Settings › Bibliothèque : ce que le scan de la bibliothèque doit sauter.
+/// Settings › Bibliothèque : l'entretien des fichiers, et ce que le scan de
+/// la bibliothèque doit sauter.
 ///
 /// Dossiers entiers et fichiers individuels, dans deux sections. L'ajout ou
 /// le retrait d'une entrée invalide `songListProvider` — le rescan est
@@ -9,9 +10,13 @@ import 'dart:async' show unawaited;
 
 import 'dart:io' show Platform;
 
+import 'package:musync/features/library/ui/music_folders_section.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/library/ui/cover_art_screen.dart';
+import 'package:musync/features/library/ui/tag_cleanup_screen.dart';
 
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/library/data/excluded_dirs_store.dart';
@@ -32,6 +37,37 @@ class LibraryTab extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
               children: [
                 if (Platform.isIOS) const _IosImportHelp(),
+                if (isDesktop) const MusicFoldersSection(),
+                const _SectionHeader(title: 'Entretien'),
+                ListTile(
+                  leading: const Icon(Icons.cleaning_services_outlined),
+                  title: const Text('Nettoyer titres et artistes'),
+                  subtitle: const Text(
+                    'Retirer « (Official Video) », « (256k) »… et '
+                    'retrouver l’artiste — à valider avant d’écrire',
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const TagCleanupScreen(),
+                    ),
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.image_search_outlined),
+                  title: const Text('Pochettes manquantes'),
+                  subtitle: const Text(
+                    'Chercher en ligne (Deezer, iTunes) la pochette des '
+                    'morceaux qui n’en ont pas — à valider avant d’intégrer',
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CoverArtScreen(),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
                 const _SectionHeader(title: 'Dossiers exclus'),
                 if (value.isEmpty)
                   const _EmptyLine(text: 'Aucun dossier exclu.')
@@ -76,7 +112,7 @@ class LibraryTab extends ConsumerWidget {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _addDirectory(context, ref),
         icon: const Icon(Icons.create_new_folder_outlined),
-        label: const Text('Ajouter un dossier'),
+        label: Text(isDesktop ? 'Exclure un dossier' : 'Ajouter un dossier'),
       ),
     );
   }
@@ -298,7 +334,9 @@ Future<String?> _askForPath(BuildContext context) async {
             // The manual fallback is reachable on iOS too (the picker
             // is desktop-only there), where an Android storage path
             // does not exist: show a folder name instead.
-            hintText: Platform.isIOS
+            hintText: Platform.isWindows
+                ? r'C:\Users\moi\Music\MonDossier'
+                : Platform.isIOS
                 ? 'MonDossier'
                 : '/storage/emulated/0/MonDossier',
           ),

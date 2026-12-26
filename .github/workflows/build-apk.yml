@@ -4,9 +4,16 @@ name: Build APK
 # de compilation (le développement se fait sur la copie locale).
 on:
   workflow_dispatch:
+    inputs:
+      cible:
+        description: Que fabriquer ?
+        type: choice
+        options: [android, windows]
+        default: android
 
 jobs:
   build:
+    if: inputs.cible != 'windows'
     runs-on: ubuntu-latest
 
     steps:
@@ -78,3 +85,107 @@ jobs:
         with:
           name: musync-apk-arm64
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+
+  # Dans ce fichier et non dans le sien : GitHub ne lance à la demande que
+  # les workflows déjà présents sur la branche par défaut.
+  windows:
+    if: inputs.cible == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.6"
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # La suite complète tourne avec l'APK ; ici, ce qui dépend de Windows
+      # (chemins avec \, fichiers ouverts, dossiers).
+      - name: Run desktop tests
+        run: flutter test test/desktop_library_test.dart test/desktop_ui_test.dart test/desktop_window_test.dart test/library_watcher_test.dart test/karaoke_lyrics_queue_test.dart test/karaoke_models_test.dart
+
+      - name: Build Windows app
+        run: flutter build windows --release
+
+      # La lecture et le karaoké avec les vrais moteurs, qui n'existent qu'une
+      # fois l'app construite. Sans son : la machine de GitHub n'a pas de
+      # sortie audio. Le vrai musync.exe fait les calculs du karaoké.
+      - name: Test the audio engines
+        shell: pwsh
+        run: |
+          $release = Resolve-Path build/windows/x64/runner/Release
+          $env:MUSYNC_LIBMPV = "$release\libmpv-2.dll"
+          $env:MUSYNC_ORT = "$release\onnxruntime.dll"
+          $env:MUSYNC_EXE = "$release\musync.exe"
+          # La machine de GitHub n'a pas de vraie carte graphique : celle que
+          # Windows imite, si le module la voit.
+          $env:MUSYNC_WEBGPU = "$release\onnxruntime_providers_webgpu.dll"
+          $env:ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER = '1'
+          $env:ORT_DISABLE_TELEMETRY = '1'
+          flutter test --concurrency=1 test/desktop_audio_engine_test.dart test/karaoke_engine_test.dart test/karaoke_card_test.dart test/karaoke_work_test.dart test/karaoke_provider_test.dart
+
+      # Sans ces fichiers, un PC neuf refuse de lancer l'app (« VCRUNTIME140_1
+      # .dll introuvable »).
+      - name: Add the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $release = 'build/windows/x64/runner/Release'
+          foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:SystemRoot/System32/$dll" $release -ErrorAction Stop
+          }
+
+      # Avant les essais : si l'un échoue, l'app reste téléchargeable.
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: musync-windows-x64
+          path: build/windows/x64/runner/Release
+
+      # L'app est lancée pour de vrai avec un morceau : elle doit démarrer,
+      # le trouver et ne signaler aucune panne du moteur audio.
+      - name: Start the app
+        shell: pwsh
+        run: ./tool/windows_smoke_test.ps1
+
+      # La machine de GitHub ne l'a pas toujours.
+      - name: Get Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --version=6.7.1 -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup introuvable' }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      # Installé pour de vrai, puis retiré : le raccourci, « Ouvrir avec » et
+      # le ménage à la fin.
+      - name: Build and try the installer
+        shell: pwsh
+        run: |
+          $version = (Select-String '^version: ([\d.]+)' pubspec.yaml).Matches[0].Groups[1].Value
+          & $env:ISCC /Qp "/DAppVersion=$version" windows/installer/musync.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installateur non construit' }
+          ./tool/windows_installer_test.ps1 "build/windows/installer/Musync-$version-setup.exe"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-essai
+          path: smoke/
+          if-no-files-found: ignore
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: musync-windows-installateur
+          path: build/windows/installer/*.exe
+          if-no-files-found: error

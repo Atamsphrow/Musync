@@ -56,6 +56,31 @@ class PlaybackSettingsNotifier extends Notifier<PlaybackSettings> {
     }
   }
 
+  /// Remplace le réglage entier par [next] (les interrupteurs de
+  /// Paramètres › Lecture), et l'enregistre.
+  Future<void> update(PlaybackSettings next) async {
+    if (next == state) return;
+    state = next;
+    try {
+      await ref.read(playbackSettingsStoreProvider).save(next);
+    } catch (_) {
+      // Vrai dans l'app ; perdu au prochain lancement seulement.
+    }
+  }
+
+  /// Règle le fondu entre morceaux, en secondes (0 : désactivé).
+  Future<void> setTrackFade(int seconds) async {
+    final next = state.copyWith(
+      trackFadeSeconds: seconds.clamp(0, PlaybackSettings.maxTrackFadeSeconds),
+    );
+    if (next == state) return;
+    state = next;
+    try {
+      await ref.read(playbackSettingsStoreProvider).save(next);
+    } catch (_) {
+      // Même politique que le décalage : vrai dans l'app, perdu au relancement.
+    }
+  }
 }
 
 /// Just the offset, so a widget watching it does not rebuild when an unrelated

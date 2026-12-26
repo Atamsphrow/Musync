@@ -243,17 +243,21 @@ void main() {
       expect(line.copyWith(text: 'Autre').romanization, line.romanization);
       expect(
         line,
-        isNot(const LyricLine(
-          timestamp: Duration(milliseconds: 1000),
-          text: '夜空中最亮的星',
-        )),
+        isNot(
+          const LyricLine(
+            timestamp: Duration(milliseconds: 1000),
+            text: '夜空中最亮的星',
+          ),
+        ),
       );
       expect(
         line.hashCode,
-        isNot(const LyricLine(
-          timestamp: Duration(milliseconds: 1000),
-          text: '夜空中最亮的星',
-        ).hashCode),
+        isNot(
+          const LyricLine(
+            timestamp: Duration(milliseconds: 1000),
+            text: '夜空中最亮的星',
+          ).hashCode,
+        ),
       );
     });
   });
@@ -298,15 +302,25 @@ void main() {
         voice: 2,
       );
       expect(line.copyWith(text: 'Autre').voice, 2);
-      expect(line, isNot(const LyricLine(
-        timestamp: Duration(milliseconds: 1000),
-        text: 'Réponse',
-        voice: 1,
-      )));
-      expect(line.hashCode, isNot(const LyricLine(
-        timestamp: Duration(milliseconds: 1000),
-        text: 'Réponse',
-      ).hashCode));
+      expect(
+        line,
+        isNot(
+          const LyricLine(
+            timestamp: Duration(milliseconds: 1000),
+            text: 'Réponse',
+            voice: 1,
+          ),
+        ),
+      );
+      expect(
+        line.hashCode,
+        isNot(
+          const LyricLine(
+            timestamp: Duration(milliseconds: 1000),
+            text: 'Réponse',
+          ).hashCode,
+        ),
+      );
     });
 
     test('hasDuet : deux voix distinctes, sinon non', () {
@@ -357,14 +371,21 @@ void main() {
     });
   });
 
-  LyricWord w(int s, int d, String t) =>
-      LyricWord(start: Duration(milliseconds: s), duration: Duration(milliseconds: d), text: t);
+  LyricWord w(int s, int d, String t) => LyricWord(
+    start: Duration(milliseconds: s),
+    duration: Duration(milliseconds: d),
+    text: t,
+  );
 
   final syllables = LyricLine(
     timestamp: const Duration(milliseconds: 14870),
     text: 'would never try',
-    words: [w(17055, 342, 'would'), w(17397, 294, 'nev'),
-            w(17691, 242, 'er'), w(17933, 323, 'try')],
+    words: [
+      w(17055, 342, 'would'),
+      w(17397, 294, 'nev'),
+      w(17691, 242, 'er'),
+      w(17933, 323, 'try'),
+    ],
   );
 
   group('karaokeWordSeparators', () {
@@ -372,42 +393,58 @@ void main() {
       expect(karaokeWordSeparators(syllables), [' ', '', ' ']);
     });
     test('ligne normale : espaces', () {
-      final l = LyricLine(timestamp: Duration.zero, text: 'a b c',
-          words: [w(0, 1, 'a'), w(1, 1, 'b'), w(2, 1, 'c')]);
+      final l = LyricLine(
+        timestamp: Duration.zero,
+        text: 'a b c',
+        words: [w(0, 1, 'a'), w(1, 1, 'b'), w(2, 1, 'c')],
+      );
       expect(karaokeWordSeparators(l), [' ', ' ']);
     });
     test("ponctuation : I'll et virgule", () {
-      final l = LyricLine(timestamp: Duration.zero, text: "I'll go, now",
-          words: [w(0, 1, "I'll"), w(1, 1, 'go,'), w(2, 1, 'now')]);
+      final l = LyricLine(
+        timestamp: Duration.zero,
+        text: "I'll go, now",
+        words: [w(0, 1, "I'll"), w(1, 1, 'go,'), w(2, 1, 'now')],
+      );
       expect(karaokeWordSeparators(l), [' ', ' ']);
     });
     test('mots ≠ texte → null', () {
-      final l = LyricLine(timestamp: Duration.zero, text: 'hello world',
-          words: [w(0, 1, 'hello'), w(1, 1, 'there')]);
+      final l = LyricLine(
+        timestamp: Duration.zero,
+        text: 'hello world',
+        words: [w(0, 1, 'hello'), w(1, 1, 'there')],
+      );
       expect(karaokeWordSeparators(l), isNull);
     });
     test('mots ne couvrant pas tout le texte → null', () {
-      final l = LyricLine(timestamp: Duration.zero, text: 'a b c',
-          words: [w(0, 1, 'a'), w(1, 1, 'b')]);
+      final l = LyricLine(
+        timestamp: Duration.zero,
+        text: 'a b c',
+        words: [w(0, 1, 'a'), w(1, 1, 'b')],
+      );
       expect(karaokeWordSeparators(l), isNull);
     });
   });
 
   // « never » est une seule unité (« nev » + « er » collés) : un seul span,
   // et un tap dessus cherche le début de l'unité, pas du fragment.
-  test('karaokeWordSpans : « never » sans espace parasite + tap sur l\'unité', () {
-    Duration? seeked;
-    final spans = karaokeWordSpans(
-      line: syllables, wordIndex: 1,
-      sungStyle: const TextStyle(), unsungStyle: const TextStyle(),
-      onWordTap: (p) => seeked = p,
-    );
-    expect(spans.map((s) => s.text).join(), 'would never try');
-    final never = spans.firstWhere((s) => s.text == 'never');
-    (never.recognizer! as TapGestureRecognizer).onTap!();
-    expect(seeked, const Duration(milliseconds: 17397));
-  });
-
+  test(
+    'karaokeWordSpans : « never » sans espace parasite + tap sur l\'unité',
+    () {
+      Duration? seeked;
+      final spans = karaokeWordSpans(
+        line: syllables,
+        wordIndex: 1,
+        sungStyle: const TextStyle(),
+        unsungStyle: const TextStyle(),
+        onWordTap: (p) => seeked = p,
+      );
+      expect(spans.map((s) => s.text).join(), 'would never try');
+      final never = spans.firstWhere((s) => s.text == 'never');
+      (never.recognizer! as TapGestureRecognizer).onTap!();
+      expect(seeked, const Duration(milliseconds: 17397));
+    },
+  );
 
   group('animatedKaraokeSpans', () {
     // Position avant la ligne + wordIndex -1 : aucun mot courant, aucun
@@ -481,11 +518,7 @@ void main() {
       // 'never', 'try' reste du texte.
       expect(spans[2], isA<WidgetSpan>());
       expect(spans.whereType<WidgetSpan>(), hasLength(2));
-      expect(
-        spans.whereType<TextSpan>().map((s) => s.text).join(),
-        '  try',
-      );
+      expect(spans.whereType<TextSpan>().map((s) => s.text).join(), '  try');
     });
   });
-
 }

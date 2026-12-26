@@ -3,6 +3,7 @@ library;
 
 import 'dart:io' show Platform;
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/ai_assistant/data/ai_tool.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -246,6 +247,11 @@ class ToggleBubbleTool extends AiTool {
     AiToolContext ctx,
     Map<String, Object?> args,
   ) async {
+    if (isDesktop) {
+      return AiToolResult.fail(
+        'La bulle flottante n’existe pas encore sur ordinateur.',
+      );
+    }
     if (Platform.isIOS) {
       return AiToolResult.fail(
         'Non disponible sur iPhone : iOS n’autorise pas les fenêtres '

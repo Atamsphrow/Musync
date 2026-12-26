@@ -154,7 +154,62 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onDestroy() {
         batchReviewHandler.removeCallbacks(batchReviewRetry)
+        unregisterUnlockReceiver()
         super.onDestroy()
+    }
+
+    /// Une version de Musync affichait les paroles sur l'écran éteint : son
+    /// canal de notification resterait sinon dans les réglages du téléphone.
+    private fun removeScreenOffChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE)
+            as NotificationManager
+        manager.deleteNotificationChannel(REMOVED_SCREEN_OFF_CHANNEL)
+    }
+
+    /// Veille paroles : fires when the user unlocks the phone.
+    private var unlockReceiver: android.content.BroadcastReceiver? = null
+
+    private fun setShowOverLock(on: Boolean) {
+        // Show-when-locked only, never turn-screen-on: the mode is always
+        // started with the screen on, and turning it on would fight the
+        // power button.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(on)
+        } else {
+            @Suppress("DEPRECATION")
+            val flag = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+            if (on) window.addFlags(flag) else window.clearFlags(flag)
+        }
+        // Keep-screen-on stays with ScreenAwake (counted, Dart side): the
+        // lyrics pane may hold it too.
+        if (on) registerUnlockReceiver() else unregisterUnlockReceiver()
+    }
+
+    private fun registerUnlockReceiver() {
+        if (unlockReceiver != null) return
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                screenChannel?.invokeMethod("unlocked", null)
+            }
+        }
+        unlockReceiver = receiver
+        val filter = android.content.IntentFilter(Intent.ACTION_USER_PRESENT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, filter)
+        }
+    }
+
+    private fun unregisterUnlockReceiver() {
+        val receiver = unlockReceiver ?: return
+        unlockReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (e: IllegalArgumentException) {
+            // Already gone.
+        }
     }
 
     /// Records a crash on the Android side, which Dart structurally cannot see.
@@ -222,13 +277,7 @@ class MainActivity : AudioServiceActivity() {
         // Home-screen widget: Dart pushes the playing track, the widget's
         // buttons call back. On this engine — the one audio_service keeps
         // with the playback — so the widget keeps working with the UI closed.
-        WidgetBridge.attach(
-            MethodChannel(
-                flutterEngine.dartExecutor.binaryMessenger,
-                WidgetBridge.CHANNEL,
-            ),
-            this,
-        )
+        WidgetBridge.attach(flutterEngine, this)
 
         // Keep-screen-on for the lyrics displays (player lyrics pane;
         // the floating bubble sets the same flag on its own overlay
@@ -255,9 +304,41 @@ class MainActivity : AudioServiceActivity() {
                     }
                     result.success(null)
                 }
+                // Veille paroles : la page s'affiche par-dessus l'écran
+                // verrouillé (comme un réveil ou un appel), et le
+                // déverrouillage est signalé à Dart pour la fermer.
+                "setShowOverLock" -> {
+                    val on = call.argument<Boolean>("on") ?: false
+                    runOnUiThread { setShowOverLock(on) }
+                    result.success(null)
+                }
+                "isLocked" -> {
+                    val keyguard = getSystemService(Context.KEYGUARD_SERVICE)
+                        as android.app.KeyguardManager
+                    result.success(keyguard.isKeyguardLocked)
+                }
+                // Depuis la notification : ramène Musync devant, par-dessus
+                // le verrouillage s'il le faut (setShowOverLock d'abord).
+                "bringToFront" -> {
+                    runOnUiThread {
+                        try {
+                            startActivity(
+                                Intent(this, MainActivity::class.java).addFlags(
+                                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                        Intent.FLAG_ACTIVITY_NEW_TASK,
+                                ),
+                            )
+                        } catch (e: Exception) {
+                            // Lancement refusé (arrière-plan) : rien de plus.
+                        }
+                    }
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
+
+        removeScreenOffChannel()
 
         schedulerChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -694,9 +775,14 @@ class MainActivity : AudioServiceActivity() {
             // Tapping the notification must land on the batch review screen,
             // not just reopen the app wherever it was.
             openIntent.putExtra("musync_open_batch", true)
+            // Its own request code: the launcher intent filterEquals the
+            // widget's « open the app » one and the alarm clock's show
+            // intent, so on a shared code each FLAG_UPDATE_CURRENT
+            // refresh of theirs would strip this extra — and the tap would
+            // open the library instead of the batch review.
             val pending = PendingIntent.getActivity(
                 this,
-                0,
+                BATCH_NOTIFICATION_REQUEST_CODE,
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -947,11 +1033,18 @@ class MainActivity : AudioServiceActivity() {
         // Identifiant stable réservé au dialogue d'autorisation MediaStore.
         private const val WRITE_ACCESS_REQUEST_CODE = 0x4D53
 
+        /// PendingIntent de la notification « recherche terminée ». Distinct
+        /// de 0 (montre du réveil) et du code « ouvrir l'app » du widget :
+        /// les trois portent le même intent de lancement au sens de
+        /// filterEquals, et un code partagé partage aussi les extras.
+        private const val BATCH_NOTIFICATION_REQUEST_CODE = 0x4D42
+
         const val MEDIA_STORE_CHANNEL = "com.atamsphrow.musync/media_store"
 
         const val SCHEDULER_CHANNEL = "com.atamsphrow.musync/scheduler"
 
         const val SCREEN_CHANNEL = "com.atamsphrow.musync/screen"
+        private const val REMOVED_SCREEN_OFF_CHANNEL = "musync_screen_off_lyrics"
 
         /// Miroir natif des automatisations, relu par [BootReceiver] au boot.
         /// Clés par action : `rc_<id>`, `trigger_<id>`, `label_<id>`,

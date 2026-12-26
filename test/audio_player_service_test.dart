@@ -266,4 +266,50 @@ void main() {
       expect(failure.message, contains('ce morceau'));
     });
   });
+
+  group('ancre de seek périmée (pause / reprise)', () {
+    final now = DateTime(2026, 12, 1, 12);
+    bool stale({
+      int? prevIndex = 0,
+      int? eventIndex = 0,
+      int expectedMs = 95000,
+      int eventMs = 40000,
+      List<int> targets = const [40000],
+      DateTime? lastSeek,
+    }) => AudioPlayerService.shouldCorrectStaleSeekAnchor(
+      prevIndex: prevIndex,
+      eventIndex: eventIndex,
+      expected: Duration(milliseconds: expectedMs),
+      eventUpdatePosition: Duration(milliseconds: eventMs),
+      recentSeekTargets: [for (final t in targets) Duration(milliseconds: t)],
+      lastServiceSeekAt: lastSeek,
+      now: now,
+    );
+
+    test('l\'ancien seek rapporté au lieu de la vraie position : corrigé', () {
+      // Ligne touchée à 0:40, lecture jusqu'à 1:35, pause : la plateforme
+      // annonce 0:40.
+      expect(stale(), isTrue);
+    });
+
+    test('un vrai saut (notification, autre position) n\'est pas touché', () {
+      expect(stale(eventMs: 120000), isFalse);
+    });
+
+    test('petit écart : du bruit, pas une ancre périmée', () {
+      expect(stale(expectedMs: 40800), isFalse);
+    });
+
+    test('notre propre seek en cours : jamais corrigé', () {
+      expect(
+        stale(lastSeek: now.subtract(const Duration(milliseconds: 500))),
+        isFalse,
+      );
+    });
+
+    test('changement de morceau : relève d\'une autre règle', () {
+      expect(stale(eventIndex: 1), isFalse);
+    });
+  });
 }
+

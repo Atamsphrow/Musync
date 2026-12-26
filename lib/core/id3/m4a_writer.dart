@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:musync/core/utils/swap_file.dart';
 import 'package:musync/core/id3/audio_container.dart';
 import 'package:musync/core/id3/tag_metadata.dart';
 
@@ -102,7 +103,7 @@ class M4aWriter {
       await temp.writeAsBytes(newBytes, flush: true);
       final written = await temp.readAsBytes();
       _verifyTempFile(written, text);
-      await temp.rename(file.path);
+      await swapInto(temp, file.path);
     } catch (e) {
       if (await temp.exists()) {
         try {
@@ -457,7 +458,7 @@ class M4aWriter {
       await temp.writeAsBytes(newBytes, flush: true);
       final written = await temp.readAsBytes();
       _verifyMetadata(written, metadata, existing);
-      await temp.rename(file.path);
+      await swapInto(temp, file.path);
     } catch (e) {
       if (await temp.exists()) {
         try {

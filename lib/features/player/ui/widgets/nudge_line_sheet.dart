@@ -106,14 +106,10 @@ class _NudgeSession {
     if (index < 0 || index >= _synced.lines.length) return null;
     final line = _synced.lines[index];
     final timestamp = line.timestamp;
+    final nudgedLine = line.shifted(delta);
+    final next = nudgedLine.timestamp;
     // Untimed lines never reach SyncedLyrics, but never trust it blindly.
-    if (timestamp == null) return null;
-    // Floored at zero, like SyncedLyrics.offsetAll.
-    final next = timestamp + delta < Duration.zero
-        ? Duration.zero
-        : timestamp + delta;
-    if (next == timestamp) return null;
-    final nudgedLine = line.copyWith(timestamp: next);
+    if (timestamp == null || next == null || next == timestamp) return null;
     // The constructor re-sorts, so re-locate the line by identity instead of
     // trusting the old index.
     final nudged = SyncedLyrics([

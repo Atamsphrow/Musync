@@ -79,6 +79,10 @@ class SongRouteArgs {
   /// Voir [initialTitle].
   final String? initialArtist;
 
+  /// The name [queue] is saved under among the queues (« Synchronisées »,
+  /// « Mot à mot juice », « Récents »…) when it starts playing.
+  final String? queueName;
+
   const SongRouteArgs({
     required this.song,
     this.queue,
@@ -88,6 +92,7 @@ class SongRouteArgs {
     this.fromLineIndex,
     this.initialTitle,
     this.initialArtist,
+    this.queueName,
   });
 }
 

@@ -102,7 +102,8 @@ void main() {
         'autoResumeAfterCall': false,
       });
       expect(s.lyricsOffsetMs, 10);
-      expect(s.toJson(), {'lyricsOffsetMs': 10});
+      expect(s.toJson()['lyricsOffsetMs'], 10);
+      expect(s.toJson().keys, isNot(contains('alarmFadeIn')));
     });
   });
   group('the store', () {

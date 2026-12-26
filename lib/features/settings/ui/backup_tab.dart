@@ -9,9 +9,12 @@ import 'package:flutter/material.dart';
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:musync/core/id3/safe_tag_writer.dart';
 import 'package:musync/core/id3/tag_backup.dart';
+import 'package:musync/core/id3/tag_edit_journal.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/services/media_store.dart';
+import 'package:musync/features/library/providers/tag_edit_undo.dart';
 import 'package:musync/features/lyrics/providers/tag_change_provider.dart';
 import 'package:musync/features/settings/providers/backup_provider.dart';
 
@@ -21,6 +24,8 @@ class BackupTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final backupsAsync = ref.watch(tagBackupsProvider);
+    final batches =
+        ref.watch(tagEditBatchesProvider).valueOrNull ?? const <TagEditBatch>[];
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -49,8 +54,10 @@ class BackupTab extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    backups.isEmpty
+                    backups.isEmpty && batches.isEmpty
                         ? 'Aucune écriture enregistrée.'
+                        : backups.isEmpty
+                        ? 'Aucune écriture de paroles enregistrée.'
                         : '${backups.length} morceau(x) restaurable(s), '
                               '${_totalSize(all)}.',
                     style: textTheme.bodySmall?.copyWith(
@@ -59,7 +66,7 @@ class BackupTab extends ConsumerWidget {
                   ),
                 ),
                 TextButton.icon(
-                  onPressed: backups.isEmpty
+                  onPressed: backups.isEmpty && batches.isEmpty
                       ? null
                       : () => _confirmClear(context, ref),
                   icon: const Icon(Icons.delete_sweep_outlined, size: 18),
@@ -70,16 +77,23 @@ class BackupTab extends ConsumerWidget {
           ),
           const Divider(height: 1),
           Expanded(
-            child: backups.isEmpty
-                ? const SizedBox.shrink()
-                : ListView.separated(
-                    itemCount: backups.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, index) => _BackupTile(
-                      backup: backups[index],
-                      steps: steps[backups[index].filePath] ?? 1,
-                    ),
-                  ),
+            child: ListView.separated(
+              itemCount: batches.length + backups.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                if (index < batches.length) {
+                  return TagEditBatchTile(
+                    key: ValueKey(batches[index].id),
+                    batch: batches[index],
+                  );
+                }
+                final backup = backups[index - batches.length];
+                return _BackupTile(
+                  backup: backup,
+                  steps: steps[backup.filePath] ?? 1,
+                );
+              },
+            ),
           ),
         ],
         );
@@ -118,7 +132,7 @@ class _BackupTile extends ConsumerWidget {
         style: textTheme.bodyMedium,
       ),
       subtitle: Text(
-        '${_when(backup.writtenAt)} · ${(backup.tagBytes / 1024).round()} Ko'
+        '${_whenText(backup.writtenAt)} · ${(backup.tagBytes / 1024).round()} Ko'
         '${steps > 1 ? ' · $steps étapes' : ''}',
         style: textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
       ),
@@ -129,12 +143,115 @@ class _BackupTile extends ConsumerWidget {
       ),
     );
   }
+}
 
-  static String _when(DateTime time) {
-    final local = time.toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(local.day)}/${two(local.month)} '
-        '${two(local.hour)}:${two(local.minute)}';
+String _whenText(DateTime time) {
+  final local = time.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(local.day)}/${two(local.month)} '
+      '${two(local.hour)}:${two(local.minute)}';
+}
+
+/// Un lot de titres ou de pochettes, annulable en entier.
+class TagEditBatchTile extends ConsumerStatefulWidget {
+  final TagEditBatch batch;
+
+  const TagEditBatchTile({super.key, required this.batch});
+
+  @override
+  ConsumerState<TagEditBatchTile> createState() => _TagEditBatchTileState();
+}
+
+class _TagEditBatchTileState extends ConsumerState<TagEditBatchTile> {
+  /// « 3 / 40 » pendant l'annulation.
+  String? _progress;
+
+  Future<void> _undo() async {
+    final messenger = ScaffoldMessenger.of(context);
+    // Tenu par l'application : quitter l'écran n'arrête pas l'annulation.
+    final undo = ref.read(tagEditUndoProvider);
+    final count = widget.batch.edits.length;
+    final titles = widget.batch.kind == TagEditKind.titles;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          titles
+              ? 'Rétablir les anciens titres ?'
+              : 'Retirer les pochettes ajoutées ?',
+        ),
+        content: Text(
+          '$count morceau${count > 1 ? 'x' : ''} '
+          'du ${_whenText(widget.batch.date)}. Un morceau modifié depuis est '
+          'laissé tel quel. L’audio n’est pas touché.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(titles ? 'Rétablir' : 'Retirer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _progress = '…');
+    if (!await ensureBatchWriteAccess()) {
+      messenger.showOnly(const SnackBar(content: Text(kBatchWriteDenied)));
+      if (mounted) setState(() => _progress = null);
+      return;
+    }
+    try {
+      final summary = await undo.run(
+        widget.batch,
+        onProgress: (done, total) {
+          if (mounted) setState(() => _progress = '$done / $total');
+        },
+      );
+      messenger.showOnly(SnackBar(content: Text(summary.message)));
+    } on Exception catch (error) {
+      DebugLog.instance.error(
+        'Annulation',
+        'Lot non rétabli',
+        error: error,
+      );
+      messenger.showOnly(
+        const SnackBar(content: Text('Annulation impossible.')),
+      );
+    } finally {
+      if (mounted) setState(() => _progress = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final count = widget.batch.edits.length;
+    final titles = widget.batch.kind == TagEditKind.titles;
+    return ListTile(
+      leading: Icon(
+        titles ? Icons.cleaning_services_outlined : Icons.image_outlined,
+      ),
+      title: Text(
+        titles
+            ? 'Titres et artistes : $count morceau${count > 1 ? 'x' : ''}'
+            : 'Pochettes : $count morceau${count > 1 ? 'x' : ''}',
+        style: textTheme.bodyMedium,
+      ),
+      subtitle: Text(
+        _progress ?? _whenText(widget.batch.date),
+        style: textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+      ),
+      trailing: IconButton(
+        icon: const Icon(Icons.settings_backup_restore),
+        tooltip: 'Rétablir tout le lot',
+        onPressed: _progress == null ? _undo : null,
+      ),
+    );
   }
 }
 
@@ -157,7 +274,7 @@ Future<void> _restore(
       content: Text(
         'Les paroles actuelles de « ${backup.displayName} » seront remplacées '
         'par celles d\'avant l\'écriture du '
-        '${_BackupTile._when(backup.writtenAt)}.\n\n'
+        '${_whenText(backup.writtenAt)}.\n\n'
         'L\'audio n\'est pas touché.',
       ),
       actions: [
@@ -237,8 +354,8 @@ Future<void> _confirmClear(BuildContext context, WidgetRef ref) async {
     builder: (context) => AlertDialog(
       title: const Text('Tout oublier ?'),
       content: const Text(
-        'Les sauvegardes seront supprimées. Les paroles déjà écrites dans vos '
-        'fichiers ne changent pas — vous perdez seulement la possibilité de '
+        'Les sauvegardes seront supprimées. Les paroles, titres et pochettes '
+        'déjà écrits dans vos fichiers ne changent pas — vous perdez seulement la possibilité de '
         'revenir en arrière.',
       ),
       actions: [
@@ -256,5 +373,7 @@ Future<void> _confirmClear(BuildContext context, WidgetRef ref) async {
   if (confirmed != true) return;
 
   await ref.read(tagBackupStoreProvider).clear();
+  await ref.read(tagEditJournalProvider).clear();
   ref.invalidate(tagBackupsProvider);
+  ref.invalidate(tagEditBatchesProvider);
 }

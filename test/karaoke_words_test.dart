@@ -13,7 +13,11 @@ LyricWord _w(String text, int startMs, int durMs, {bool bg = false}) =>
     );
 
 LyricLine _l(int ms, String text, [List<LyricWord> words = const []]) =>
-    LyricLine(timestamp: Duration(milliseconds: ms), text: text, words: words);
+    LyricLine(
+      timestamp: Duration(milliseconds: ms),
+      text: text,
+      words: words,
+    );
 
 /// Back to back, in order, each starting where the previous one ends.
 void _expectContiguous(List<LyricWord> words) {
@@ -70,7 +74,10 @@ void main() {
           _w('world', 800, 700),
         ]),
       ]);
-      final line = prepareKaraokeWords(synced, estimateUntimed: false).lines.single;
+      final line = prepareKaraokeWords(
+        synced,
+        estimateUntimed: false,
+      ).lines.single;
       expect(line.words.map((w) => w.text), ['Hello', 'big', 'world']);
       expect(line.words.map((w) => w.start.inMilliseconds), [0, 500, 800]);
       expect(karaokeWordSeparators(line), [' ', ' ']);
@@ -81,8 +88,10 @@ void main() {
       final synced = SyncedLyrics([
         _l(1000, 'Hello big world', [_w('Hello big world', 1000, 3200)]),
       ]);
-      final words =
-          prepareKaraokeWords(synced, estimateUntimed: false).lines.single.words;
+      final words = prepareKaraokeWords(
+        synced,
+        estimateUntimed: false,
+      ).lines.single.words;
       expect(words.map((w) => w.text), ['Hello', 'big', 'world']);
       // Weights 6, 4, 6 (letters + 1) over 3200 ms.
       expect(words.map((w) => w.duration.inMilliseconds), [1200, 800, 1200]);
@@ -109,8 +118,10 @@ void main() {
       final synced = SyncedLyrics([
         _l(0, 'oh yeah', [_w('oh yeah', 0, 1000, bg: true)]),
       ]);
-      final words =
-          prepareKaraokeWords(synced, estimateUntimed: false).lines.single.words;
+      final words = prepareKaraokeWords(
+        synced,
+        estimateUntimed: false,
+      ).lines.single.words;
       expect(words.every((w) => w.isBackground), isTrue);
     });
 
@@ -118,7 +129,10 @@ void main() {
       final synced = SyncedLyrics([
         _l(0, '我爱你', [_w('我', 0, 300), _w('爱', 300, 300), _w('你', 600, 300)]),
       ]);
-      final line = prepareKaraokeWords(synced, estimateUntimed: false).lines.single;
+      final line = prepareKaraokeWords(
+        synced,
+        estimateUntimed: false,
+      ).lines.single;
       expect(karaokeWordUnits(line).map((u) => u.text), ['我', '爱', '你']);
     });
 
@@ -126,8 +140,10 @@ void main() {
       final synced = SyncedLyrics([
         _l(0, '我爱你', [_w('我爱你', 0, 900)]),
       ]);
-      final words =
-          prepareKaraokeWords(synced, estimateUntimed: false).lines.single.words;
+      final words = prepareKaraokeWords(
+        synced,
+        estimateUntimed: false,
+      ).lines.single.words;
       expect(words.map((w) => w.text), ['我', '爱', '你']);
       expect(words.map((w) => w.duration.inMilliseconds), [300, 300, 300]);
     });
@@ -143,9 +159,14 @@ void main() {
     });
 
     test('ligne suivie d’une pause : rythme chanté ordinaire', () {
-      final synced = SyncedLyrics([_l(0, 'Hello world'), _l(8000, 'Next line')]);
-      final words =
-          prepareKaraokeWords(synced, estimateUntimed: true).lines.first.words;
+      final synced = SyncedLyrics([
+        _l(0, 'Hello world'),
+        _l(8000, 'Next line'),
+      ]);
+      final words = prepareKaraokeWords(
+        synced,
+        estimateUntimed: true,
+      ).lines.first.words;
       expect(words.map((w) => w.text), ['Hello', 'world']);
       // Weights 6 + 6, at 130 ms each: 1560 ms, well before the next line.
       expect(words.first.start, Duration.zero);
@@ -158,8 +179,10 @@ void main() {
         _l(10000, 'one two three four five six seven'),
         _l(11000, 'Next'),
       ]);
-      final words =
-          prepareKaraokeWords(synced, estimateUntimed: true).lines.first.words;
+      final words = prepareKaraokeWords(
+        synced,
+        estimateUntimed: true,
+      ).lines.first.words;
       expect(words, hasLength(7));
       expect(words.first.start, const Duration(milliseconds: 10000));
       // 90 % of the 1000 ms to the next line.
@@ -169,8 +192,10 @@ void main() {
 
     test('ligne courte : jamais moins d’une seconde', () {
       final synced = SyncedLyrics([_l(0, 'Oh'), _l(9000, 'Next')]);
-      final word =
-          prepareKaraokeWords(synced, estimateUntimed: true).lines.first.words.single;
+      final word = prepareKaraokeWords(
+        synced,
+        estimateUntimed: true,
+      ).lines.first.words.single;
       expect(word.duration, kEstimatedMinLineTime);
     });
 
@@ -191,8 +216,10 @@ void main() {
       final synced = SyncedLyrics([
         _l(0, 'Hello world', [_w('Bonjour', 200, 400), _w('monde', 600, 800)]),
       ]);
-      final words =
-          prepareKaraokeWords(synced, estimateUntimed: true).lines.single.words;
+      final words = prepareKaraokeWords(
+        synced,
+        estimateUntimed: true,
+      ).lines.single.words;
       expect(words.map((w) => w.text), ['Hello', 'world']);
       expect(words.first.start, const Duration(milliseconds: 200));
       expect(_endMs(words.last), 1400);

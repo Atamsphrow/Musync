@@ -24,11 +24,17 @@ class NamedQueue {
   /// have been persisted while the list was longer.
   final int currentIndex;
 
+  /// Saved by itself when a list was played (« Synchronisées », « Récents »…),
+  /// not created by the user: only these are pruned to the last
+  /// `kMaxAutoQueues`.
+  final bool auto;
+
   const NamedQueue({
     required this.id,
     required this.name,
     List<Song>? songs,
     this.currentIndex = 0,
+    this.auto = false,
   }) : songs = songs ?? const [];
 
   int get length => songs.length;
@@ -44,33 +50,47 @@ class NamedQueue {
   /// Where playback should resume when this queue is activated.
   int get resumeIndex => songs.isEmpty ? 0 : currentIndex.clamp(0, songs.length - 1);
 
-  NamedQueue copyWith({String? id, String? name, List<Song>? songs, int? currentIndex}) {
+  NamedQueue copyWith({
+    String? id,
+    String? name,
+    List<Song>? songs,
+    int? currentIndex,
+    bool? auto,
+  }) {
     return NamedQueue(
       id: id ?? this.id,
       name: name ?? this.name,
       songs: songs ?? this.songs,
       currentIndex: currentIndex ?? this.currentIndex,
+      auto: auto ?? this.auto,
     );
   }
 
-  Map<String, dynamic> toJson() => {
+  /// [withSongs] false: everything but the songs, stored apart.
+  Map<String, dynamic> toJson({bool withSongs = true}) => {
         'id': id,
         'name': name,
         'currentIndex': currentIndex,
-        'songs': [for (final s in songs) _songToJson(s)],
+        if (auto) 'auto': true,
+        if (withSongs) 'songs': songsToJson(),
       };
 
+  List<Map<String, dynamic>> songsToJson() =>
+      [for (final s in songs) _songToJson(s)];
+
+  static List<Song> songsFromJson(Object? raw) => [
+        if (raw is List)
+          for (final song in raw)
+            if (song is Map<String, dynamic>) _songFromJson(song),
+      ];
+
   factory NamedQueue.fromJson(Map<String, dynamic> json) {
-    final rawSongs = json['songs'];
     return NamedQueue(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
       currentIndex: (json['currentIndex'] as num?)?.toInt() ?? 0,
-      songs: [
-        if (rawSongs is List)
-          for (final raw in rawSongs)
-            if (raw is Map<String, dynamic>) _songFromJson(raw),
-      ],
+      auto: json['auto'] == true,
+      songs: songsFromJson(json['songs']),
     );
   }
 

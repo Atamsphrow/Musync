@@ -4,9 +4,12 @@
 /// l'app appellent — l'assistant ne fait rien que l'UI ne sache déjà faire.
 library;
 
+import 'dart:async';
+
 import 'package:just_audio/just_audio.dart';
 import 'package:musync/features/ai_assistant/data/ai_tool.dart';
 import 'package:musync/features/player/data/volume_fade.dart';
+import 'package:musync/features/player/providers/named_queue_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 
 class PlayTool extends AiTool {
@@ -19,7 +22,9 @@ class PlayTool extends AiTool {
   String get description =>
       'Lance ou reprend la lecture. Avec "query", cherche le morceau dans la '
       'bibliothèque et le joue (premier résultat, la file devient les '
-      'résultats). Sans "query", reprend simplement la lecture en cours.';
+      'résultats) ; sans titre ni artiste correspondant, "query" est cherché '
+      'dans les paroles (« la chanson qui dit … » : passe le vers). Sans '
+      '"query", reprend simplement la lecture en cours.';
 
   @override
   Map<String, Object?> get parametersSchema => {
@@ -59,16 +64,35 @@ class PlayTool extends AiTool {
       if (service.currentSong == null) {
         return AiToolResult.fail('Rien en cours de lecture.');
       }
-      await service.play(fadeIn: fadeIn);
+      await awaitPlaybackStart(service.play(fadeIn: fadeIn));
       return AiToolResult.ok('Lecture reprise.');
     }
-    final matches = matchSongs(await librarySongs(ctx.ref), q);
+    final songs = await librarySongs(ctx.ref);
+    var matches = matchSongs(songs, verseQuery(q));
+    String? verse;
+    if (matches.isEmpty) {
+      // Rien par le titre ou l'artiste : peut-être un vers dont on se
+      // souvient — la même recherche que la barre de la bibliothèque.
+      final byLyrics = await lyricsMatches(ctx.ref, songs, q);
+      matches = byLyrics.keys.toList();
+      if (matches.isNotEmpty) verse = byLyrics[matches.first];
+    }
     if (matches.isEmpty) {
       return AiToolResult.fail('Aucun morceau trouvé pour « $q ».');
     }
     final first = matches.first;
-    await service.playSong(first, queue: matches, index: 0, fadeIn: fadeIn);
-    return AiToolResult.ok('Lecture de ${songLabel(first)}.');
+    // Kept among the queues under what was asked for.
+    unawaited(
+      ctx.ref.read(namedQueuesProvider.notifier).remember(q, matches),
+    );
+    await awaitPlaybackStart(
+      service.playSong(first, queue: matches, index: 0, fadeIn: fadeIn),
+    );
+    return AiToolResult.ok(
+      verse == null || verse.isEmpty
+          ? 'Lecture de ${songLabel(first)}.'
+          : 'Lecture de ${songLabel(first)} (paroles : « $verse »).',
+    );
   }
 }
 
@@ -250,3 +274,18 @@ class CycleRepeatTool extends AiTool {
     return AiToolResult.ok('Répétition : $label.');
   }
 }
+
+/// Waits for [playback] to *start*, not to end.
+///
+/// just_audio's play() completes only when playback stops, so awaiting it
+/// held the tool — and the alarm that ran it, whose advance waits on the
+/// tool — for the whole length of the music. A failure to load still
+/// surfaces: it comes within [window]. Past it, the music is playing and a
+/// later error is the player's to report.
+Future<void> awaitPlaybackStart(
+  Future<void> playback, {
+  Duration window = const Duration(seconds: 3),
+}) => Future.any([
+  playback,
+  Future<void>.delayed(window),
+]);

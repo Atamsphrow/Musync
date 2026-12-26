@@ -11,6 +11,8 @@ library;
 
 import 'dart:io';
 
+import 'package:musync/core/utils/swap_file.dart';
+
 abstract final class AudioFileReplace {
   /// Suffix of the sibling temp written next to the target.
   static const String stageSuffix = '.musync.tmp';
@@ -25,7 +27,7 @@ abstract final class AudioFileReplace {
     try {
       if (await stage.exists()) await stage.delete();
       await work.copy(stage.path);
-      await stage.rename(target.path);
+      await swapInto(stage, target.path);
     } catch (_) {
       await deleteQuietly(stage);
       rethrow;

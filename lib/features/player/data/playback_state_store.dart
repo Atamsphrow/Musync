@@ -16,8 +16,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/utils/atomic_file.dart';
-import 'package:path_provider/path_provider.dart';
 
 /// The persisted playback state. All fields have safe defaults, so a missing
 /// or half-written file reads as "nothing to restore" rather than throwing.
@@ -66,7 +66,7 @@ class PlaybackStateStore {
   Future<File> _file() async {
     final locator = fileLocator;
     if (locator != null) return locator();
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await appDocumentsDirectory();
     return File('${dir.path}${Platform.pathSeparator}$_fileName');
   }
 

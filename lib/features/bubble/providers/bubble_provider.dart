@@ -20,6 +20,7 @@ import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/bubble/data/bubble_payload.dart';
 import 'package:musync/features/bubble/data/bubble_sizing.dart';
@@ -33,6 +34,13 @@ import 'package:musync/features/settings/providers/lyrics_appearance_provider.da
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum BubbleStart { started, permissionDenied, failed }
+
+
+/// Pure: whether the bubble may open now. Only once the current track's
+/// synced lyrics are confirmed — unknown (still loading) is not enough.
+/// A decision to close is never held back.
+bool bubbleMayOpen({required bool shouldShow, required bool? hasSyncedLyrics}) =>
+    !shouldShow || hasSyncedLyrics == true;
 
 class BubbleState {
   final bool active;
@@ -164,6 +172,7 @@ class LyricsBubbleController extends Notifier<BubbleState> {
   }
 
   Future<void> _hydrate() async {
+    if (isDesktop) return; // No overlay window there.
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getInt(_prefsKey);
@@ -213,6 +222,16 @@ class LyricsBubbleController extends Notifier<BubbleState> {
     return next;
   }
 
+  /// Whether Android lets the bubble show over other apps — asked without
+  /// opening any settings page.
+  Future<bool> permissionGranted() async {
+    try {
+      return await FlutterOverlayWindow.isPermissionGranted();
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> stop() {
     final next = _toggleQueue.then((_) => _stopNow());
     _toggleQueue = next.then((_) {}, onError: (_) {});
@@ -260,6 +279,7 @@ class LyricsBubbleController extends Notifier<BubbleState> {
   /// (backgrounded engine, lost message), which would leave the Lecture en
   /// cours toggle on for a bubble that is gone.
   Future<void> reconcile() async {
+    if (isDesktop) return; // No overlay window there.
     // An in-flight open/close is not yet reflected by the native query.
     final since = _overlayUpSince;
     if (since != null &&
@@ -341,11 +361,17 @@ class LyricsBubbleController extends Notifier<BubbleState> {
     // still holds the previous track's value, and without this the bubble
     // would sit frozen on the old song's last line.
     _feeds.add(
-      ref.listen(currentSongProvider, (previous, _) {
+      ref.listen<Song?>(currentSongProvider, (previous, next) {
+        // The same track with new tags or a new path is not a new track:
+        // no tail of a previous one to guard against, just new text.
+        if (previous?.id == next?.id) {
+          _forcePush();
+          return;
+        }
         // Arm the stale-tail guard: until the platform confirms the new
         // track (its position restarts near zero), a sample up at the old
         // duration is the previous track's tail, not the new song.
-        _prevTailMs = (previous as Song?)?.duration;
+        _prevTailMs = previous?.duration;
         _prevTailArmedAtMs = DateTime.now().millisecondsSinceEpoch;
         _forcePush();
       }),
@@ -458,7 +484,8 @@ class LyricsBubbleController extends Notifier<BubbleState> {
   /// with nothing to say is just in the way, so a confirmed lyrics-less song
   /// hides the bubble instead of parking it on the idle note.
   void _syncOverlayVisibility() {
-    if (_hasSyncedLyrics() == false) {
+    final synced = _hasSyncedLyrics();
+    if (synced == false) {
       if (_overlayUp) {
         _overlayUp = false;
         _overlayUpSince = null;
@@ -472,6 +499,13 @@ class LyricsBubbleController extends Notifier<BubbleState> {
     final backgrounded = !ref.read(appForegroundProvider);
     final shouldShow = state.active && _playing && backgrounded;
     if (shouldShow == _overlayUp) return;
+    // Opening waits for the lyrics: at the start of a track they are still
+    // loading, and opening then closing once they turn out plain flashed
+    // the « Paroles flottantes affichées » notification for under a second.
+    // Closing never waits.
+    if (!bubbleMayOpen(shouldShow: shouldShow, hasSyncedLyrics: synced)) {
+      return;
+    }
     _overlayUp = shouldShow;
     if (!shouldShow) _overlayUpSince = null;
     // Journaled on purpose: a bubble that never comes back after a resume

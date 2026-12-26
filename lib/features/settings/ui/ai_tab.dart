@@ -2,6 +2,7 @@
 library;
 import 'dart:async' show scheduleMicrotask, unawaited;
 import 'dart:io' show Platform;
+import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/services/debug_log.dart';
@@ -27,7 +28,7 @@ class AiTab extends ConsumerWidget {
           padding: const EdgeInsets.only(bottom: 88),
           children: [
             // iOS : pas d'alarmes exactes ni de déclencheur écouteurs.
-            if (!Platform.isIOS) const _AutomationsSection(),
+            if (!Platform.isIOS && !isDesktop) const _AutomationsSection(),
             const _InstructionCard(),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
@@ -1094,5 +1095,16 @@ Future<void> _confirmAutomationDelete(
       ],
     ),
   );
-  if (confirmed == true) await onConfirm();
+  if (confirmed != true) return;
+  try {
+    await onConfirm();
+  } on AutomationSaveException catch (error) {
+    // Rien n'a été supprimé : le dire, au lieu de laisser croire que
+    // l'alarme a disparu alors qu'elle sonnera.
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+    }
+  }
 }

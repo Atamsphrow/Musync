@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
@@ -95,8 +96,9 @@ String? voicePrefix(LyricLine line, bool hasDuet) =>
 TextSpan? romanizationSpan(
   LyricLine line,
   LyricsAppearance appearance,
-  Color dimColor,
-) {
+  Color dimColor, {
+  double fontSize = 12,
+}) {
   final romanization = line.romanization;
   if (!appearance.showRomanization) return null;
   if (romanization == null || romanization.trim().isEmpty) return null;
@@ -104,7 +106,7 @@ TextSpan? romanizationSpan(
   return TextSpan(
     text: '\n$romanization',
     style: TextStyle(
-      fontSize: 12 * appearance.fontScale,
+      fontSize: fontSize * appearance.fontScale,
       color: dimColor,
       fontStyle: FontStyle.italic,
       fontWeight: FontWeight.w400,
@@ -127,12 +129,19 @@ class SyncedLyricsView extends ConsumerStatefulWidget {
   /// nudge rewrites the timings.
   final UnsyncedLyrics? unsynced;
 
+  /// Text size before the user's own « Taille du texte ». Null: the phone's.
+  ///
+  /// When set (the PC views), the line being sung also stays at the middle of
+  /// the view from the first to the last one.
+  final double? fontSize;
+
   const SyncedLyricsView({
     super.key,
     required this.lyrics,
     this.onSearchOnline,
     this.song,
     this.unsynced,
+    this.fontSize,
   });
 
   @override
@@ -145,7 +154,7 @@ class SyncedLyricsView extends ConsumerStatefulWidget {
 TextStyle _lyricsTextStyle(TextStyle? base, LyricsAppearance appearance) {
   var style = base!;
   if (appearance.fontStyle == LyricsFontStyle.stylized) {
-    style = style.copyWith(fontFamily: 'serif');
+    style = style.copyWith(fontFamily: serifFontFamily);
   }
   if (appearance.italic) {
     style = style.copyWith(fontStyle: FontStyle.italic);
@@ -176,6 +185,19 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
   List<double> _offsets = const [];
   Object? _extentsKey;
 
+  bool get _large => widget.fontSize != null;
+
+  /// Size of the small texts beside a line: romanization, voice marker.
+  double get _smallSize => _large ? widget.fontSize! * 0.58 : 12;
+
+  TextStyle _baseStyle(TextTheme textTheme) => _large
+      ? textTheme.bodyLarge!.copyWith(
+          fontSize: widget.fontSize,
+          height: 1.3,
+          letterSpacing: -0.2,
+        )
+      : textTheme.bodyLarge!;
+
   double _extentAt(int index) =>
       index < _extents.length ? _extents[index] : _minLineExtent;
 
@@ -203,20 +225,27 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
             if (prefix != null)
               TextSpan(
                 text: '$prefix · ',
-                style: const TextStyle(
-                  fontSize: 12,
+                style: TextStyle(
+                  fontSize: _smallSize,
                   fontWeight: FontWeight.w600,
                 ),
               ),
             TextSpan(text: line.text),
-            ?romanizationSpan(line, appearance, dimColor),
+            ?romanizationSpan(
+              line,
+              appearance,
+              dimColor,
+              fontSize: _smallSize,
+            ),
           ],
         ),
         textAlign: textAlign,
         textDirection: TextDirection.ltr,
         textScaler: textScaler,
       )..layout(maxWidth: width);
-      final measured = painter.height + _lineVerticalPadding;
+      final measured =
+          painter.height +
+          (_large ? widget.fontSize! * 0.8 : _lineVerticalPadding);
       painter.dispose();
       final extent = measured > _minLineExtent ? measured : _minLineExtent;
       offsets.add(running);
@@ -285,6 +314,11 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     super.dispose();
   }
 
+  /// Empty room above the first line and below the last, so that they too can
+  /// be read at the middle of a large view.
+  double _edgeRoom(double viewportHeight) =>
+      _large ? viewportHeight * 0.42 : 0;
+
   void _centerLine(int index, double viewportHeight) {
     if (_lastCenteredIndex == index) return;
     if (!_scrollController.hasClients) return;
@@ -300,7 +334,11 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     final offset = index < _offsets.length
         ? _offsets[index]
         : index * _minLineExtent;
-    final target = offset + (_extentAt(index) / 2) - (viewportHeight / 2);
+    final target =
+        _edgeRoom(viewportHeight) +
+        offset +
+        (_extentAt(index) / 2) -
+        (viewportHeight / 2);
 
     final sw = _centerLogged ? null : (Stopwatch()..start());
 
@@ -365,7 +403,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           // The row's horizontal padding (24 on each side) comes off.
           width: (constraints.maxWidth - 48).clamp(1.0, double.infinity).toDouble(),
           style: _lyricsTextStyle(
-            textTheme.bodyLarge,
+            _baseStyle(textTheme),
             appearance,
           ).copyWith(fontWeight: FontWeight.w700),
           textAlign: textAlign,
@@ -385,6 +423,9 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
         final list = ListView.builder(
           controller: _scrollController,
+          padding: EdgeInsets.symmetric(
+            vertical: _edgeRoom(constraints.maxHeight),
+          ),
           itemCount: widget.lyrics.length,
           itemExtentBuilder: (index, _) => _extentAt(index),
           itemBuilder: (context, index) {
@@ -422,19 +463,24 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
             final prefix = voicePrefix(line, widget.lyrics.hasDuet);
             // The romanization under the line, when the line has one.
             final romanization =
-                romanizationSpan(line, appearance, dimColor);
+                romanizationSpan(
+                  line,
+                  appearance,
+                  dimColor,
+                  fontSize: _smallSize,
+                );
 
             // The sung and unsung word styles, shared by the static and
             // the animated rendering of the line.
             final sungStyle = _lyricsTextStyle(
-              textTheme.bodyLarge,
+              _baseStyle(textTheme),
               appearance,
             ).copyWith(
               color: color,
               fontWeight: FontWeight.w700,
             );
             final unsungStyle = _lyricsTextStyle(
-              textTheme.bodyLarge,
+              _baseStyle(textTheme),
               appearance,
             ).copyWith(
               color: dimColor,
@@ -445,7 +491,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                 : TextSpan(
                     text: '$prefix · ',
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: _smallSize,
                       color: dimColor,
                       fontWeight: FontWeight.w600,
                     ),
@@ -532,7 +578,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                     // lag. The scroll below keeps its 250 ms — that one is
                     // motion, and motion is allowed to be smooth.
                     duration: const Duration(milliseconds: 120),
-                    style: _lyricsTextStyle(textTheme.bodyLarge, appearance)
+                    style: _lyricsTextStyle(_baseStyle(textTheme), appearance)
                         .copyWith(
                       color: color,
                       fontWeight:
@@ -556,7 +602,14 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                 if (notification.dragDetails != null) _pauseFollow();
                 return false;
               },
-              child: list,
+              // The mouse wheel is a hand on the list too, but starts a scroll
+              // without drag details.
+              child: Listener(
+                onPointerSignal: (event) {
+                  if (event is PointerScrollEvent) _pauseFollow();
+                },
+                child: _large ? _LargeLyricsFrame(child: list) : list,
+              ),
             ),
             Positioned(
               left: 0,
@@ -581,6 +634,34 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
       },
     );
   }
+}
+
+/// The lines of a large view melt into its top and bottom edges, without the
+/// scrollbar a PC would draw across them.
+class _LargeLyricsFrame extends StatelessWidget {
+  const _LargeLyricsFrame({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (bounds) => const LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        Colors.transparent,
+        Colors.black,
+        Colors.black,
+        Colors.transparent,
+      ],
+      stops: [0, 0.14, 0.86, 1],
+    ).createShader(bounds),
+    child: ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: child,
+    ),
+  );
 }
 
 class _EmptyLyrics extends StatelessWidget {
