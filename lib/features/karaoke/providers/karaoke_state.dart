@@ -17,7 +17,7 @@ class KaraokeState {
     this.preparation,
   });
 
-  /// « Sans la voix » is asked for, for this song and the next ones.
+  /// « Karaoké » is asked for, for this song and the next ones.
   final bool isOn;
 
   /// The instrumental is what is heard.

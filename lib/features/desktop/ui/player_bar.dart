@@ -197,13 +197,13 @@ class _Tools extends ConsumerWidget {
           null,
         ],
         MenuAction(
-          Icons.voice_over_off_outlined,
-          ref.read(karaokeProvider).isOn ? 'Remettre la voix' : 'Sans la voix',
+          Icons.mic_external_on_outlined,
+          ref.read(karaokeProvider).isOn ? 'Arrêter le karaoké' : 'Karaoké',
           () => unawaited(toggleVoice(context, ref)),
         ),
         MenuAction(
           Icons.fullscreen,
-          'Karaoké plein écran',
+          '${ref.read(singingModeProvider)} en plein écran',
           ref.read(fullScreenProvider.notifier).toggle,
         ),
         if (floating.isAvailable)

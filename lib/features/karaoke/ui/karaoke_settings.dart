@@ -32,9 +32,10 @@ class KaraokeSettings extends ConsumerWidget {
               Text('Karaoké', style: textTheme.titleSmall),
               const SizedBox(height: 2),
               Text(
-                'Le bouton « Sans la voix » joue l’instrumental à la place du '
-                'morceau. S’il n’a pas de paroles synchronisées, Musync peut '
-                'aussi les écrire en écoutant la voix. Tout se fait sur cet '
+                'Le bouton « Karaoké » (touche K) joue l’instrumental à la '
+                'place du morceau, et prépare le suivant pendant ce temps. '
+                'S’il n’y a pas de paroles synchronisées, Musync peut aussi '
+                'les écrire en écoutant la voix. Tout se fait sur cet '
                 'ordinateur.',
                 style: textTheme.bodySmall,
               ),
@@ -138,7 +139,7 @@ class _InstrumentalsTile extends ConsumerWidget {
       context,
       title: 'Supprimer les instrumentaux ?',
       text:
-          'Musync les refera quand vous écouterez ces morceaux sans la voix. '
+          'Musync les refera quand vous écouterez ces morceaux en karaoké. '
           'Vos fichiers et les paroles ne changent pas.',
       action: 'Supprimer',
     );

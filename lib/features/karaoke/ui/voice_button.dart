@@ -1,4 +1,4 @@
-/// PC : le bouton « Sans la voix », et où en est le morceau.
+/// PC : le bouton « Karaoké », et où en est le morceau.
 library;
 
 import 'dart:async';
@@ -25,7 +25,7 @@ final voiceStatusProvider = Provider<VoiceStatus>((ref) {
   );
   final isPlaying = ref.watch(currentSongProvider.select((it) => it != null));
   VoiceStatus idle(String text) => (text: text, isBusy: false, share: null);
-  if (!karaoke.isOn) return idle('Sans la voix (V)');
+  if (!karaoke.isOn) return idle('Karaoké (K)');
   if (model case ModelDownloading(:final received, :final isCut)) {
     final share = received / KaraokeModel.voice.size;
     return (
@@ -36,9 +36,11 @@ final voiceStatusProvider = Provider<VoiceStatus>((ref) {
       share: received == 0 ? null : share,
     );
   }
-  if (karaoke.isVoiceGone) return idle('Remettre la voix (V)');
+  if (karaoke.isVoiceGone) return idle('Arrêter le karaoké (K)');
   if (karaoke.failure case final failure?) return idle(failure);
-  if (!isPlaying) return idle('Les morceaux seront joués sans la voix');
+  if (!isPlaying) {
+    return idle('Karaoké activé : les morceaux seront joués sans la voix');
+  }
   final wait = karaoke.wait;
   return (
     text: wait == null
@@ -75,8 +77,8 @@ class VoiceButton extends ConsumerWidget {
                   foregroundColor: color,
                 )
               : null,
-          icon: const Icon(Icons.voice_over_off_outlined),
-          selectedIcon: const Icon(Icons.voice_over_off),
+          icon: const Icon(Icons.mic_external_on_outlined),
+          selectedIcon: const Icon(Icons.mic_external_on),
           tooltip: text,
           onPressed: () => unawaited(toggleVoice(context, ref)),
         ),
@@ -92,17 +94,29 @@ class VoiceButton extends ConsumerWidget {
   }
 }
 
-/// How long before the voice goes, for the full screen: nothing else tells
-/// there.
-class VoiceCountdown extends ConsumerWidget {
-  const VoiceCountdown({super.key});
+/// What the full screen is for: the karaoke, or to sing along with the voice.
+final singingModeProvider = Provider<String>(
+  (ref) =>
+      ref.watch(karaokeProvider.select((it) => it.isOn)) ? 'Karaoké' : 'Sing',
+);
+
+/// What is under way, for the full screen, where nothing else tells: the
+/// karaoke, how long before the voice goes, or the song as it is.
+class SingingMode extends ConsumerWidget {
+  const SingingMode({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final (:text, :isBusy, share: _) = ref.watch(voiceStatusProvider);
-    if (!isBusy) return const SizedBox.shrink();
+    final staysWithVoice = ref.watch(
+      karaokeProvider.select((it) => !it.isOn || it.failure != null),
+    );
     return Text(
-      text,
+      isBusy
+          ? text
+          : staysWithVoice
+          ? 'Sing (avec la voix)'
+          : 'Karaoké',
       style: Theme.of(context).textTheme.bodyLarge?.copyWith(
         color: Theme.of(context).colorScheme.onSurfaceVariant,
         fontFeatures: const [FontFeature.tabularFigures()],

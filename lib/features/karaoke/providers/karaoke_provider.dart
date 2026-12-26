@@ -1,4 +1,4 @@
-/// PC : « Sans la voix » — l'instrumental à la place du morceau — et les
+/// PC : « Karaoké » — l'instrumental à la place du morceau — et les
 /// paroles écrites à partir de la voix.
 library;
 

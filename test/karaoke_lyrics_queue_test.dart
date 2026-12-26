@@ -435,7 +435,7 @@ void main() {
     expect(workers.single.isRunning, isTrue);
     await removeVoice();
     expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
-    // Without « Sans la voix », nothing is left to do.
+    // Without « Karaoké », nothing is left to do.
     karaoke().toggle();
     await settle();
     expect(workers.last.isRunning, isFalse);

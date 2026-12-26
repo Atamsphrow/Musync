@@ -1,5 +1,5 @@
-/// PC : sous les paroles, tant que « Sans la voix » est demandé — où en est la
-/// voix, la tonalité, et l'instrumental à garder.
+/// PC : sous les paroles, tant que le karaoké est activé — où en est la voix,
+/// la tonalité, et l'instrumental à garder.
 library;
 
 import 'dart:async';
@@ -26,7 +26,7 @@ class VoiceStrip extends ConsumerWidget {
     if (!isOn) return const SizedBox.shrink();
     final song = ref.watch(currentSongProvider);
     final text = isVoiceGone
-        ? 'Sans la voix'
+        ? 'Karaoké'
         : ref.watch(voiceStatusProvider.select((status) => status.text));
     return KaraokeStrip(
       child: Row(

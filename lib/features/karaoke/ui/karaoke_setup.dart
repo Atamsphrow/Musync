@@ -157,7 +157,7 @@ class _KaraokeSetupState extends ConsumerState<KaraokeSetup> {
     final size = wanted.fold(0, (sum, model) => sum + model.size);
     return AlertDialog(
       title: Text(switch (widget.wish) {
-        VoiceRemoval() => 'Enlever la voix des morceaux',
+        VoiceRemoval() => 'Karaoké',
         LyricsWriting() => 'Écrire les paroles à l’écoute',
       }),
       content: SizedBox(

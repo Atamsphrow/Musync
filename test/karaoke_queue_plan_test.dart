@@ -174,7 +174,7 @@ void main() {
       expect(worked(), player.songs[1].filePath);
     });
 
-    test('celui qu’on écoute sans la voix passe avant', () async {
+    test('celui qu’on écoute en karaoké passe avant', () async {
       installModel(folder, KaraokeModel.voice);
       karaoke().prepareQueue();
       await settle();

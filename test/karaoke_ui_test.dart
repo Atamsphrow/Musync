@@ -193,10 +193,10 @@ void main() {
     await settle(tester);
   }
 
-  group('« Sans la voix »', () {
-    testWidgets('la touche V, le bouton et le menu', (tester) async {
+  group('« Karaoké »', () {
+    testWidgets('la touche K, le bouton et le menu', (tester) async {
       await open(tester);
-      await pressKey(tester, LogicalKeyboardKey.keyV);
+      await pressKey(tester, LogicalKeyboardKey.keyK);
       expect(karaoke.calls, ['toggle']);
       await tester.tap(find.byType(VoiceButton));
       await settle(tester);
@@ -204,11 +204,11 @@ void main() {
 
       await tester.tap(find.byTooltip('Plus d’actions'));
       await settle(tester);
-      await press(tester, 'Sans la voix');
+      await press(tester, 'Karaoké');
       expect(karaoke.calls, hasLength(3));
       await tester.tap(find.byTooltip('Plus d’actions'));
       await settle(tester);
-      expect(find.text('Remettre la voix'), findsOneWidget);
+      expect(find.text('Arrêter le karaoké'), findsOneWidget);
       await finish(tester);
     });
 
@@ -216,7 +216,7 @@ void main() {
       await open(tester);
       await tester.tap(find.byType(EditableText).first);
       await settle(tester);
-      await pressKey(tester, LogicalKeyboardKey.keyV);
+      await pressKey(tester, LogicalKeyboardKey.keyK);
       expect(karaoke.calls, isEmpty);
       await finish(tester);
     });
@@ -236,7 +236,7 @@ void main() {
         expect(shown.value ?? -1, ring);
       }
 
-      await check(const KaraokeState(), 'Sans la voix (V)', null);
+      await check(const KaraokeState(), 'Karaoké (K)', null);
       await check(const KaraokeState(isOn: true), 'La voix va partir', -1);
       await check(
         const KaraokeState(
@@ -258,7 +258,7 @@ void main() {
       );
       await check(
         const KaraokeState(isOn: true, isVoiceGone: true, progress: 0.6),
-        'Remettre la voix (V)',
+        'Arrêter le karaoké (K)',
         null,
       );
       await check(
@@ -284,7 +284,9 @@ void main() {
         player: FakePlayer(),
       );
       expect(
-        find.byTooltip('Les morceaux seront joués sans la voix'),
+        find.byTooltip(
+          'Karaoké activé : les morceaux seront joués sans la voix',
+        ),
         findsOneWidget,
       );
       expect(find.byType(LyricsStrip), findsNothing);
@@ -323,8 +325,8 @@ void main() {
       tester,
     ) async {
       await open(tester, statuses: _nothing);
-      await pressKey(tester, LogicalKeyboardKey.keyV);
-      expect(find.text('Enlever la voix des morceaux'), findsOneWidget);
+      await pressKey(tester, LogicalKeyboardKey.keyK);
+      expect(find.text('Karaoké'), findsOneWidget);
       expect(find.text('Télécharger (394 Mo)'), findsOneWidget);
       await press(tester, 'Ne pas les écrire');
       expect(find.text('Télécharger (169 Mo)'), findsOneWidget);
@@ -354,7 +356,7 @@ void main() {
 
     testWidgets('« Pas maintenant » ne change rien', (tester) async {
       await open(tester, statuses: _nothing);
-      await pressKey(tester, LogicalKeyboardKey.keyV);
+      await pressKey(tester, LogicalKeyboardKey.keyK);
       await press(tester, 'Pas maintenant');
       expect(find.byType(KaraokeSetup), findsNothing);
       expect(karaoke.calls, isEmpty);
@@ -364,7 +366,7 @@ void main() {
 
     testWidgets('« Arrêter » arrête tout', (tester) async {
       await open(tester, statuses: _nothing);
-      await pressKey(tester, LogicalKeyboardKey.keyV);
+      await pressKey(tester, LogicalKeyboardKey.keyK);
       await press(tester, 'Télécharger (394 Mo)');
       await press(tester, 'Arrêter');
       expect(models.calls.skip(2), [
@@ -377,7 +379,7 @@ void main() {
 
     testWidgets('fenêtre fermée, un message dit la suite', (tester) async {
       await open(tester, statuses: _nothing);
-      await pressKey(tester, LogicalKeyboardKey.keyV);
+      await pressKey(tester, LogicalKeyboardKey.keyK);
       await press(tester, 'Télécharger (394 Mo)');
       await press(tester, 'Continuer à écouter');
       expect(find.byType(KaraokeSetup), findsNothing);
@@ -399,7 +401,7 @@ void main() {
 
     testWidgets('« Réessayer » ne reprend que ce qui manque', (tester) async {
       await open(tester, statuses: _nothing);
-      await pressKey(tester, LogicalKeyboardKey.keyV);
+      await pressKey(tester, LogicalKeyboardKey.keyK);
       await press(tester, 'Télécharger (394 Mo)');
       models
         ..show(.voice, const ModelReady())
@@ -426,13 +428,13 @@ void main() {
           light: const ModelMissing(),
         ),
       );
-      await pressKey(tester, LogicalKeyboardKey.keyV);
+      await pressKey(tester, LogicalKeyboardKey.keyK);
       expect(find.text('0 % de 169 Mo'), findsOneWidget);
       expect(find.textContaining('Télécharger ('), findsNothing);
       expect(karaoke.calls, ['toggle']);
       // A second time, it is only looked at.
       await press(tester, 'Continuer à écouter');
-      await pressKey(tester, LogicalKeyboardKey.keyV);
+      await pressKey(tester, LogicalKeyboardKey.keyK);
       expect(find.text('0 % de 169 Mo'), findsOneWidget);
       expect(karaoke.calls, ['toggle']);
       await press(tester, 'Continuer à écouter');
@@ -704,6 +706,53 @@ void main() {
       karaoke.show(const KaraokeState());
       await settle(tester);
       expect(opacity(tester), 0);
+      await finish(tester);
+    });
+
+    testWidgets('dit quel mode est en cours, sans le changer', (tester) async {
+      await open(tester);
+      await pressKey(tester, LogicalKeyboardKey.f11);
+      Future<void> check(KaraokeState state, String mode) async {
+        karaoke.show(state);
+        await settle(tester);
+        expect(
+          find.descendant(
+            of: find.byType(KaraokeView),
+            matching: find.text(mode),
+          ),
+          findsOneWidget,
+        );
+      }
+
+      await check(const KaraokeState(), 'Sing (avec la voix)');
+      await check(const KaraokeState(isOn: true, isVoiceGone: true), 'Karaoké');
+      // Until the voice is gone, it is still there to sing along with.
+      await check(
+        const KaraokeState(isOn: true, failure: 'Ce fichier est illisible.'),
+        'Sing (avec la voix)',
+      );
+      expect(karaoke.calls, isEmpty);
+      await finish(tester);
+    });
+
+    testWidgets('s’appelle comme le mode en cours', (tester) async {
+      await open(tester);
+      Future<void> check(String name) async {
+        await tester.tap(find.byTooltip('Plus d’actions'));
+        await settle(tester);
+        expect(find.text('$name en plein écran'), findsOneWidget);
+        await pressKey(tester, LogicalKeyboardKey.escape);
+        await tester.tap(find.byTooltip('Agrandir les paroles'));
+        await settle(tester);
+        expect(find.byTooltip('$name en plein écran (F11)'), findsOneWidget);
+        await pressKey(tester, LogicalKeyboardKey.escape);
+      }
+
+      await check('Sing');
+      karaoke.show(const KaraokeState(isOn: true, isVoiceGone: true));
+      await settle(tester);
+      await check('Karaoké');
+      expect(karaoke.calls, isEmpty);
       await finish(tester);
     });
 

@@ -183,7 +183,7 @@ void main() {
     });
   });
 
-  group('karaoké plein écran', () {
+  group('en plein écran', () {
     double karaokeSize(WidgetTester tester) => tester
         .widget<SyncedLyricsView>(
           find.descendant(
@@ -223,7 +223,7 @@ void main() {
       await pumpWindows(tester);
       await tester.tap(find.byTooltip('Agrandir les paroles'));
       await settle(tester);
-      await tester.tap(find.byTooltip('Karaoké plein écran (F11)'));
+      await tester.tap(find.byTooltip('Sing en plein écran (F11)'));
       await settle(tester);
       expect(find.byType(KaraokeView), findsOneWidget);
       await press(tester, LogicalKeyboardKey.escape);
@@ -241,7 +241,7 @@ void main() {
       await mouse.addPointer(location: Offset.zero);
       for (final button in [
         'Agrandir les paroles',
-        'Karaoké plein écran (F11)',
+        'Sing en plein écran (F11)',
       ]) {
         final place = tester.getCenter(find.byTooltip(button));
         await mouse.moveTo(place);
@@ -413,7 +413,7 @@ void main() {
         ),
       );
       await settle(tester);
-      expect(find.text('Karaoké plein écran'), findsOneWidget);
+      expect(find.text('Sing en plein écran'), findsOneWidget);
       expect(find.text('Paroles flottantes'), findsNothing);
       await finish(tester);
     });

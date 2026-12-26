@@ -1,5 +1,5 @@
-/// PC : le karaoké plein écran — les paroles en très grand, et rien d'autre
-/// tant que la souris ne bouge pas.
+/// PC : le plein écran, en karaoké ou avec la voix — les paroles en très grand,
+/// et rien d'autre tant que la souris ne bouge pas.
 library;
 
 import 'dart:async';
@@ -275,7 +275,7 @@ class _Header extends ConsumerWidget {
           ] else
             const Spacer(),
           const SizedBox(width: 16),
-          const VoiceCountdown(),
+          const SingingMode(),
           const SizedBox(width: 12),
           if (ref.watch(karaokeProvider.select((it) => it.isOn))) ...[
             const KeyControl(iconSize: 28),

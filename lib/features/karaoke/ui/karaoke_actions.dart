@@ -1,6 +1,6 @@
-/// PC : « Sans la voix » et les paroles écrites à l'écoute, demandés d'où que
-/// ce soit — avec, la première fois, ce qu'il faut télécharger — et
-/// l'instrumental à garder.
+/// PC : le karaoké et les paroles écrites à l'écoute, demandés d'où que ce
+/// soit — avec, la première fois, ce qu'il faut télécharger — et l'instrumental
+/// à garder.
 library;
 
 import 'package:file_picker/file_picker.dart';

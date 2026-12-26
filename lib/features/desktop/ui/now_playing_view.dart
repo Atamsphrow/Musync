@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/ui/side_panel.dart';
+import 'package:musync/features/karaoke/ui/voice_button.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/player_screen.dart';
@@ -69,7 +70,8 @@ class NowPlayingView extends ConsumerWidget {
                 top: 16,
                 child: IconButton(
                   icon: const Icon(Icons.fullscreen),
-                  tooltip: 'Karaoké plein écran (F11)',
+                  tooltip:
+                      '${ref.watch(singingModeProvider)} en plein écran (F11)',
                   onPressed: ref.read(fullScreenProvider.notifier).toggle,
                 ),
               ),

@@ -18,7 +18,7 @@ import 'package:musync/features/player/ui/widgets/player_controls.dart';
 /// Listens to every key nothing inside [child] has used.
 ///
 /// Ctrl combinations and the multimedia keys work everywhere. The bare keys —
-/// Space, the arrows, M, V — only where the library or the large view shows,
+/// Space, the arrows, M, K — only where the library or the large view shows,
 /// and never while typing: an editor has its own use for them.
 class DesktopShortcuts extends ConsumerWidget {
   const DesktopShortcuts({
@@ -138,7 +138,7 @@ class DesktopShortcuts extends ConsumerWidget {
       return () =>
           unawaited(ref.read(desktopVolumeProvider.notifier).toggleMute());
     }
-    if (first && key == LogicalKeyboardKey.keyV) {
+    if (first && key == LogicalKeyboardKey.keyK) {
       return () => unawaited(toggleVoice(context, ref));
     }
     return null;

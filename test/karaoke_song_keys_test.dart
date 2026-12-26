@@ -1,4 +1,4 @@
-/// PC : la tonalité de chaque morceau — entendue sans la voix seulement,
+/// PC : la tonalité de chaque morceau — entendue en karaoké seulement,
 /// retrouvée la fois d'après, et réglée depuis les paroles.
 library;
 
@@ -23,7 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'desktop_shell_harness.dart';
 import 'helpers/karaoke_fakes.dart';
 
-/// « Sans la voix », asked for or not, with nothing done about it.
+/// « Karaoké », asked for or not, with nothing done about it.
 class _Karaoke extends KaraokeNotifier {
   _Karaoke({required this.isOn});
 
@@ -70,7 +70,7 @@ void main() {
     double heard(Song song) => JustAudioMediaKit.pitchOf!(song.filePath);
     Matcher higher(int semitones) => closeTo(math.pow(2, semitones / 12), 1e-9);
 
-    test('celle du morceau, sans la voix seulement', () async {
+    test('celle du morceau, en karaoké seulement', () async {
       final [first, second, ...] = player.songs;
       await keys().choose(first, 2);
       expect(shown(), 2);

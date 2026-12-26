@@ -1,4 +1,4 @@
-/// PC : « Sans la voix » — ce que le lecteur entend, et sur quel morceau
+/// PC : le mode « Karaoké » — ce que le lecteur entend, et sur quel morceau
 /// travaille le processus de calcul.
 library;
 

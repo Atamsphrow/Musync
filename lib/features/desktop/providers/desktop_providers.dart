@@ -20,8 +20,8 @@ final sidePanelProvider = StateProvider<SidePanel?>((ref) => SidePanel.lyrics);
 /// Whether the large now-playing view covers the library.
 final nowPlayingOpenProvider = StateProvider<bool>((ref) => false);
 
-/// Whether the full-screen karaoke covers the whole window — and, on Windows,
-/// the whole screen.
+/// Whether the lyrics cover the whole window — and, on Windows, the whole
+/// screen: for the karaoke when it is on, to sing with the voice otherwise.
 final fullScreenProvider = NotifierProvider<FullScreenNotifier, bool>(
   FullScreenNotifier.new,
 );

@@ -1,4 +1,4 @@
-/// PC : du premier appui sur « Sans la voix » à la voix partie et aux paroles
+/// PC : du premier appui sur « Karaoké » à la voix partie et aux paroles
 /// en train de s'écrire, avec la vraie file d'attente.
 library;
 
@@ -72,8 +72,8 @@ void main() {
     }
   }
 
-  Future<void> pressV(WidgetTester tester, Finder expected) async {
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+  Future<void> pressK(WidgetTester tester, Finder expected) async {
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     await waitFor(tester, expected);
   }
 
@@ -91,7 +91,7 @@ void main() {
     tester,
   ) async {
     await open(tester);
-    await pressV(tester, find.text('Télécharger (394 Mo)'));
+    await pressK(tester, find.text('Télécharger (394 Mo)'));
     await tester.tap(find.text('Télécharger (394 Mo)'));
     await waitFor(tester, find.text('Continuer à écouter'));
     expect(store.asked, [KaraokeModel.voice]);
@@ -107,7 +107,7 @@ void main() {
     await waitForWorkers(tester, 1);
     expect(workers.single.voiceJob.song, endsWith('0.mp3'));
     workers.single.open(count: 8);
-    await waitFor(tester, find.byTooltip('Remettre la voix (V)'));
+    await waitFor(tester, find.byTooltip('Arrêter le karaoké (K)'));
     expect(
       JustAudioMediaKit.soundOf?.call('/music/0.mp3'),
       workers.single.files.instrumental.path,
@@ -121,7 +121,7 @@ void main() {
     await waitFor(tester, find.text('50 %'));
     expect(find.text('Étape 2 sur 2 : Musync écoute la voix'), findsOneWidget);
 
-    await pressV(tester, find.byTooltip('Sans la voix (V)'));
+    await pressK(tester, find.byTooltip('Karaoké (K)'));
     expect(JustAudioMediaKit.soundOf?.call('/music/0.mp3'), isNull);
     expect(find.byType(KaraokeSetup), findsNothing);
     await tester.pump(const Duration(seconds: 10));
@@ -129,11 +129,11 @@ void main() {
 
   testWidgets('téléchargement arrêté : la voix reste', (tester) async {
     await open(tester);
-    await pressV(tester, find.text('Télécharger (394 Mo)'));
+    await pressK(tester, find.text('Télécharger (394 Mo)'));
     await tester.tap(find.text('Télécharger (394 Mo)'));
     await waitFor(tester, find.text('Arrêter'));
     await tester.tap(find.text('Arrêter'));
-    await waitFor(tester, find.byTooltip('Sans la voix (V)'));
+    await waitFor(tester, find.byTooltip('Karaoké (K)'));
     expect(store.asked, [KaraokeModel.voice]);
     expect(workers, isEmpty);
     await tester.pump(const Duration(seconds: 10));
