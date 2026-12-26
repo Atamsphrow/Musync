@@ -11,11 +11,15 @@ namespace {
 
 constexpr char kOption[] = "--karaoke-worker";
 
+// How long, in milliseconds, the Dart side has to end this process by itself.
+// Here rather than in the function: Visual C++ does not let a lambda use a
+// local constant it does not capture.
+constexpr DWORD kGrace = 5000;
+
 // Ends this process once Musync, which is |musync_id|, is gone, whatever it is
 // doing: a graphics card may never answer. The Dart side sees to it otherwise,
 // and has a while to.
 void EndWithMusync(DWORD musync_id) {
-  constexpr DWORD kGrace = 5000;
   const HANDLE musync = ::OpenProcess(SYNCHRONIZE, FALSE, musync_id);
   if (!musync) {
     return;
