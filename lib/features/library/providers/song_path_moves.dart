@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/karaoke/providers/karaoke_work.dart';
+import 'package:musync/features/karaoke/providers/song_keys.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
 import 'package:musync/features/library/providers/listening_history_provider.dart';
 import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
@@ -36,12 +37,14 @@ Future<void> _moveWordTimings(Ref ref, String oldPath, String newPath) async {
   }
 }
 
-/// On a PC, its instrumental and the lyrics Musync made for it.
+/// On a PC, its instrumental, the lyrics Musync made for it, and the key it is
+/// sung in.
 Future<void> _moveKaraoke(Ref ref, String oldPath, String newPath) async {
   try {
     final workshop = await ref.read(karaokeWorkshopProvider.future);
     workshop.instrumentals.movePath(oldPath, newPath);
     await workshop.lyrics.movePath(oldPath, newPath);
+    await ref.read(songKeysProvider.notifier).movePath(oldPath, newPath);
   } on Exception catch (error, stack) {
     DebugLog.instance.error(
       'Karaoké',

@@ -57,7 +57,14 @@ class JustAudioMediaKit extends JustAudioPlatform {
   /// Asked when a file is opened, and again at each [soundChanged].
   static String? Function(String path)? soundOf;
 
-  /// Has every player ask [soundOf] again for the file it is playing.
+  /// How many times higher than recorded to play a file (by its path), as
+  /// fast as before: 1 leaves its sound alone.
+  ///
+  /// Asked whenever [soundOf] is.
+  static double Function(String path)? pitchOf;
+
+  /// Has every player ask [soundOf] and [pitchOf] again for the file it is
+  /// playing.
   static void soundChanged() {
     final platform = JustAudioPlatform.instance;
     if (platform is! JustAudioMediaKit) return;

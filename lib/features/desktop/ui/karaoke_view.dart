@@ -10,6 +10,7 @@ import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/ui/framed_cover.dart';
 import 'package:musync/features/desktop/ui/side_panel.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
+import 'package:musync/features/karaoke/ui/key_control.dart';
 import 'package:musync/features/karaoke/ui/lyrics_strip.dart';
 import 'package:musync/features/karaoke/ui/voice_button.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -276,6 +277,10 @@ class _Header extends ConsumerWidget {
           const SizedBox(width: 16),
           const VoiceCountdown(),
           const SizedBox(width: 12),
+          if (ref.watch(karaokeProvider.select((it) => it.isOn))) ...[
+            const KeyControl(iconSize: 28),
+            const SizedBox(width: 8),
+          ],
           const VoiceButton(iconSize: 28),
           const SizedBox(width: 4),
           IconButton(

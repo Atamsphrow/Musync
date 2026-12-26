@@ -15,6 +15,7 @@ import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/karaoke/ui/karaoke_actions.dart';
 import 'package:musync/features/karaoke/ui/karaoke_setup.dart';
+import 'package:musync/features/karaoke/ui/karaoke_strip.dart';
 import 'package:musync/features/karaoke/ui/karaoke_texts.dart';
 import 'package:musync/features/karaoke/ui/song_language.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -47,36 +48,8 @@ class LyricsStrip extends ConsumerWidget {
       _ => _Offer(song: song, hasText: shown.unsynced?.isNotEmpty ?? false),
     };
     if (content == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      child: Material(
-        color: Theme.of(context).colorScheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48, maxWidth: 640),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-            child: content,
-          ),
-        ),
-      ),
-    );
+    return KaraokeStrip(child: content);
   }
-}
-
-class _Text extends StatelessWidget {
-  const _Text(this.text, {this.color});
-
-  final String text;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) => Text(
-    text,
-    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-      color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
-    ),
-  );
 }
 
 /// No lyrics that follow the music: Musync can see to it.
@@ -90,7 +63,7 @@ class _Offer extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => Row(
     children: [
       Expanded(
-        child: _Text(
+        child: KaraokeStripText(
           hasText
               ? 'Musync peut caler ce texte sur la voix, mot par mot.'
               : 'Musync peut écouter la voix et écrire les paroles.',
@@ -145,7 +118,7 @@ class _Progress extends ConsumerWidget {
             children: [
               Row(
                 children: [
-                  Expanded(child: _Text(text)),
+                  Expanded(child: KaraokeStripText(text)),
                   if (share != null) ...[
                     const SizedBox(width: 8),
                     Text(
@@ -187,7 +160,10 @@ class _Failure extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            _Text(failure.reason, color: Theme.of(context).colorScheme.error),
+            KaraokeStripText(
+              failure.reason,
+              color: Theme.of(context).colorScheme.error,
+            ),
             Wrap(
               children: switch (failure.cause) {
                 .language => [
@@ -288,7 +264,7 @@ class _Origin extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => Row(
     children: [
       Expanded(
-        child: _Text(switch (lyrics.source) {
+        child: KaraokeStripText(switch (lyrics.source) {
           .file => 'Texte du fichier, calé automatiquement',
           .heard => 'Paroles écrites à l’écoute : il peut y avoir des fautes',
           .heardInstead =>

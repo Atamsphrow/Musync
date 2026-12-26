@@ -291,7 +291,9 @@ void main() {
       await finish(tester);
     });
 
-    testWidgets('en plein écran, le temps qui reste est écrit', (tester) async {
+    testWidgets('le temps qui reste est écrit, en plein écran aussi', (
+      tester,
+    ) async {
       await open(
         tester,
         state: const KaraokeState(
@@ -300,9 +302,15 @@ void main() {
           wait: Duration(seconds: 9),
         ),
       );
-      expect(find.text('La voix part dans 9 s'), findsNothing);
-      await pressKey(tester, LogicalKeyboardKey.f11);
       expect(find.text('La voix part dans 9 s'), findsOneWidget);
+      await pressKey(tester, LogicalKeyboardKey.f11);
+      expect(
+        find.descendant(
+          of: find.byType(KaraokeView),
+          matching: find.text('La voix part dans 9 s'),
+        ),
+        findsOneWidget,
+      );
       karaoke.show(const KaraokeState(isOn: true, isVoiceGone: true));
       await settle(tester);
       expect(find.textContaining('La voix part'), findsNothing);
@@ -862,7 +870,13 @@ void main() {
     await open(tester, state: const KaraokeState(isOn: true));
     karaoke.show(const KaraokeState(isOn: true, failure: 'Illisible.'));
     await settle(tester);
-    expect(find.text('Illisible.'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text('Illisible.'),
+      ),
+      findsOneWidget,
+    );
     await press(tester, 'Réessayer');
     expect(karaoke.calls, ['retry']);
     await finish(tester);

@@ -355,6 +355,60 @@ void main() {
       });
     });
 
+    group('la hauteur d’un morceau', () {
+      double pitch() => (JustAudioPlatform.instance as JustAudioMediaKit)
+          .players
+          .single
+          .pitch;
+
+      tearDown(() => JustAudioMediaKit.pitchOf = null);
+
+      test('dès la première note, et pour ce morceau seulement', () async {
+        final asked = <String>[];
+        JustAudioMediaKit.pitchOf = (path) {
+          asked.add(path);
+          return path.endsWith('été 4.wav') ? 1.25 : 1;
+        };
+        unawaited(player.play());
+        await player.setAudioSource(
+          ConcatenatingAudioSource(children: songs([4, 1])),
+        );
+        await plays(0, 4);
+        expect(asked.first, '${folder.path}${Platform.pathSeparator}été 4.wav');
+        expect(pitch(), 1.25);
+        await plays(1, 1);
+        expect(pitch(), 1);
+        await player.seekToPrevious();
+        await plays(0, 4);
+        expect(pitch(), 1.25);
+        expect(errors, isEmpty);
+      });
+
+      test('changée en pleine lecture, le temps ne change pas', () async {
+        unawaited(player.play());
+        await player.setAudioSource(
+          ConcatenatingAudioSource(children: songs([21])),
+        );
+        await plays(0, 21);
+        await until(() => position() > 300, 'une position avancée');
+        for (final wanted in [1.5, 1.0]) {
+          JustAudioMediaKit.pitchOf = (_) => wanted;
+          JustAudioMediaKit.soundChanged();
+          expect(pitch(), wanted);
+          // The moment of the change is a slight jolt.
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          final (before, watch) = (position(), Stopwatch()..start());
+          await Future<void>.delayed(const Duration(milliseconds: 900));
+          expect(position(), closeTo(before + watch.elapsedMilliseconds, 120));
+        }
+        await until(
+          () => player.processingState == ProcessingState.completed,
+          'la fin du morceau',
+        );
+        expect(errors, isEmpty);
+      });
+    });
+
     test('en pause : prêt à la place demandée, et y reste', () async {
       final duration = await player
           .setAudioSource(

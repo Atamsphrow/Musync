@@ -20,6 +20,7 @@ import 'package:musync/features/karaoke/providers/karaoke_failures.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_state.dart';
 import 'package:musync/features/karaoke/providers/karaoke_work.dart';
+import 'package:musync/features/karaoke/providers/song_keys.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/data/audio_player_service.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
@@ -76,6 +77,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   KaraokeState build() {
     _player = ref.watch(audioPlayerServiceProvider);
     JustAudioMediaKit.soundOf = _soundOf;
+    JustAudioMediaKit.pitchOf = _pitchOf;
     // Once everything has changed: a provider read from inside a change may
     // be the one being refreshed, which Riverpod does not allow.
     ref
@@ -89,6 +91,9 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
       })
       ..listen(karaokeModelsProvider.select(_supplyOf), (before, supply) {
         scheduleMicrotask(() => _onSupplied(before, supply));
+      })
+      ..listen(songKeysProvider, (_, _) {
+        scheduleMicrotask(JustAudioMediaKit.soundChanged);
       });
     final subscriptions = [
       _player.playerStateStream.listen((_) => _onMoved()),
@@ -97,6 +102,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     ref.onDispose(() {
       _isDisposed = true;
       JustAudioMediaKit.soundOf = null;
+      JustAudioMediaKit.pitchOf = null;
       for (final subscription in subscriptions) {
         unawaited(subscription.cancel());
       }
@@ -196,6 +202,10 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     }
     return null;
   }
+
+  /// How many times higher than recorded it plays [path].
+  double _pitchOf(String path) =>
+      state.isOn ? ref.read(songKeysProvider.notifier).pitchOf(path) : 1;
 
   static bool _isAt(Song song, String path) =>
       plainPath(song.filePath) == plainPath(path);

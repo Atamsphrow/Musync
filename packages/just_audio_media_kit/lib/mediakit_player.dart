@@ -79,6 +79,14 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   /// The file the sound comes from when it is not the current file's own.
   String? _sound;
 
+  /// How many times higher than recorded the current file is played.
+  double _pitch = 1;
+
+  /// How much sound waits in mpv's output (its « audio-buffer »). It counts it
+  /// as [_pitch] times longer than it is: without this, the lyrics would be
+  /// late on a voice that was raised.
+  static const _awaitingOutput = Duration(milliseconds: 200);
+
   NativePlayer get _native => _player.platform! as NativePlayer;
 
   Media? get _currentMedia =>
@@ -107,7 +115,9 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         if (position > Duration.zero) _fileOpened();
         if (_setPosition != null) return;
         final start = _currentMedia?.start;
-        _position = start == null ? position : position - start;
+        _position =
+            (start == null ? position : position - start) +
+            _awaitingOutput * (_pitch - 1);
         if (_position < Duration.zero) _position = Duration.zero;
         _updatePlaybackEvent();
       }),
@@ -161,8 +171,9 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   /// mpv is about to open a file, and waits for this: from its first note,
   /// its sound comes from the right place.
   Future<void> _nameSound() async {
-    final sound =
-        _sound = JustAudioMediaKit.soundOf?.call(_plainPath(_get('path')));
+    final path = _plainPath(_get('path'));
+    _playAt(JustAudioMediaKit.pitchOf?.call(path) ?? 1);
+    final sound = _sound = JustAudioMediaKit.soundOf?.call(path);
     _command(['change-list', 'audio-files', 'clr', '']);
     if (sound != null) {
       _command(['change-list', 'audio-files', 'append', mpvPath(sound)]);
@@ -177,11 +188,17 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   @visibleForTesting
   String get soundFile => _get('current-tracks/audio/external-filename');
 
+  /// How many times higher than recorded mpv plays.
+  @visibleForTesting
+  double get pitch => _get('af').isEmpty ? 1 : double.parse(_get('speed'));
+
   /// See [JustAudioMediaKit.soundChanged].
   void soundChanged() {
     final media = _currentMedia;
     if (_deaf || !_fileLoaded || media == null) return;
-    final sound = JustAudioMediaKit.soundOf?.call(_filePath(media.uri));
+    final path = _filePath(media.uri);
+    _playAt(JustAudioMediaKit.pitchOf?.call(path) ?? 1);
+    final sound = JustAudioMediaKit.soundOf?.call(path);
     if (sound == _sound) return;
     _sound = sound;
     unawaited(_setCache());
@@ -196,6 +213,17 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     _command(_seekInPlace);
     // Closed as soon as it is of no use.
     _command(['audio-remove', borrowed]);
+  }
+
+  /// Plays the current file [pitch] times higher: that much faster, once a
+  /// filter has slowed it down as much. At 1, nothing is done to the sound.
+  void _playAt(double pitch) {
+    if (pitch == _pitch) return;
+    _pitch = pitch;
+    final isShifted = pitch != 1;
+    unawaited(_set('audio-pitch-correction', isShifted ? 'no' : 'yes'));
+    unawaited(_set('af', isShifted ? 'scaletempo:scale=${1 / pitch}' : ''));
+    unawaited(_set('speed', '$pitch'));
   }
 
   /// Without it, mpv takes a sound up again where it left it: seconds of

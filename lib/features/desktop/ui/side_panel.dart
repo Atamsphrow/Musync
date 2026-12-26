@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
 import 'package:musync/features/karaoke/ui/lyrics_strip.dart';
+import 'package:musync/features/karaoke/ui/voice_strip.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/player_screen.dart';
 import 'package:musync/features/player/ui/queue_screen.dart';
@@ -101,7 +102,7 @@ class PlayingPanelBody extends ConsumerWidget {
   final SidePanel panel;
   final double fontSize;
 
-  /// Whether [LyricsStrip] goes under the lyrics.
+  /// Whether [LyricsStrip] and [VoiceStrip] go under the lyrics.
   final bool withStrip;
 
   @override
@@ -115,6 +116,7 @@ class PlayingPanelBody extends ConsumerWidget {
       children: [
         Expanded(child: lyrics),
         const LyricsStrip(),
+        const VoiceStrip(),
       ],
     );
   }
