@@ -16,7 +16,7 @@ abstract final class AppInfo {
   /// another. A duplicated constant is only a problem if it can drift silently
   /// — so `app_info_test.dart` reads the pubspec and fails when the two
   /// disagree.
-  static const String version = '2.15.0';
+  static const String version = '2.16.0';
 
   static const String tagline =
       'Lecteur audio et éditeur de paroles synchronisées';

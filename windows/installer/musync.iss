@@ -1,7 +1,7 @@
 ﻿; L'installateur de Musync pour Windows (Inno Setup 6.3 ou plus récent).
 ;
 ;   flutter build windows --release
-;   iscc /DAppVersion=2.15.0 windows\installer\musync.iss
+;   iscc /DAppVersion=2.16.0 windows\installer\musync.iss
 ;
 ; Pour l'utilisateur seul, sans droits d'administrateur. La bibliothèque, les
 ; favoris et les réglages vivent ailleurs (%APPDATA%\com.atamsphrow) : ni une

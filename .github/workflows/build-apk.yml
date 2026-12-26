@@ -1,6 +1,6 @@
 name: Build APK
 
-# Branche de build pour Musync 2.15.0 : GitHub sert uniquement de machine
+# Branche de build pour Musync 2.16.0 : GitHub sert uniquement de machine
 # de compilation (le développement se fait sur la copie locale).
 on:
   workflow_dispatch:
