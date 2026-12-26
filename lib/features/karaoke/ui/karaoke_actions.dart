@@ -79,7 +79,7 @@ Future<void> saveInstrumental(
     if (saved == null) return;
     message =
         'Instrumental enregistré'
-        '${isRaised ? ' dans la tonalité du morceau' : ''} : '
+        '${isRaised ? ' dans sa tonalité d’origine' : ''} : '
         '${saved.toFilePath()}';
   } on Exception catch (error, stack) {
     DebugLog.instance.error(

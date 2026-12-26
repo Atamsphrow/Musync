@@ -116,15 +116,13 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('dans la tonalité du morceau, et c’est dit', (tester) async {
+  testWidgets('dans sa tonalité d’origine, et c’est dit', (tester) async {
     await show(tester, done);
     await tester.tap(find.byTooltip('Un demi-ton plus haut'));
     await settle(tester);
     await save(tester);
     expect(
-      find.textContaining(
-        'Instrumental enregistré dans la tonalité du morceau',
-      ),
+      find.textContaining('Instrumental enregistré dans sa tonalité d’origine'),
       findsOne,
     );
     await finish(tester);
