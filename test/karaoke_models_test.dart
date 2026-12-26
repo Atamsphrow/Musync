@@ -14,6 +14,7 @@ import 'package:musync/features/karaoke/data/model_store.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'desktop_shell_harness.dart';
 import 'helpers/karaoke_fakes.dart';
@@ -27,6 +28,7 @@ void main() {
   late ProviderContainer container;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     folder = Directory.systemTemp.createTempSync('karaoke');
     player = QueuePlayer(demoSongs(3));
     store = FakeModelStore(folder);
