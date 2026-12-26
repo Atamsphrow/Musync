@@ -8,12 +8,12 @@ on:
       cible:
         description: Que fabriquer ?
         type: choice
-        options: [android, windows, diagnostic]
+        options: [android, windows]
         default: android
 
 jobs:
   build:
-    if: inputs.cible == 'android'
+    if: inputs.cible != 'windows'
     runs-on: ubuntu-latest
 
     steps:
@@ -129,19 +129,7 @@ jobs:
           $env:MUSYNC_WEBGPU = "$release\onnxruntime_providers_webgpu.dll"
           $env:ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER = '1'
           $env:ORT_DISABLE_TELEMETRY = '1'
-          # Provisoire : les essais passent tous, mais la commande se termine en
-          # erreur. Un journal détaillé, ensemble puis un par un.
-          [void](New-Item -ItemType Directory -Force smoke)
-          $tests = 'desktop_audio_engine', 'karaoke_engine', 'karaoke_card', 'karaoke_work', 'karaoke_provider'
-          $files = $tests | ForEach-Object { "test/${_}_test.dart" }
-          flutter test --verbose --concurrency=1 @files *> smoke/essais-ensemble.log
-          Write-Host "ensemble : $LASTEXITCODE"
-          foreach ($test in $tests) {
-            flutter test --verbose "test/${test}_test.dart" *> "smoke/essais-$test.log"
-            Write-Host "$test : $LASTEXITCODE"
-            Get-Process musync, flutter_tester -ErrorAction SilentlyContinue | Format-Table | Out-String | Write-Host
-          }
-          exit 0
+          flutter test --concurrency=1 test/desktop_audio_engine_test.dart test/karaoke_engine_test.dart test/karaoke_card_test.dart test/karaoke_work_test.dart test/karaoke_provider_test.dart
 
       # Sans ces fichiers, un PC neuf refuse de lancer l'app (« VCRUNTIME140_1
       # .dll introuvable »).
@@ -201,58 +189,3 @@ jobs:
           name: musync-windows-installateur
           path: build/windows/installer/*.exe
           if-no-files-found: error
-
-  # Provisoire : pourquoi le calcul sur carte graphique plante sous Windows.
-  diagnostic_module:
-    if: inputs.cible == 'diagnostic'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    permissions:
-      actions: read
-      contents: read
-    env:
-      ORT_WEBGPU_EP_ALLOW_SOFTWARE_ADAPTER: '1'
-      ORT_DISABLE_TELEMETRY: '1'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Preparer
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ./.github/diag/plantages.ps1 -Preparer
-          gh run download 51913554028 --name musync-windows-x64 --dir app
-          Get-ChildItem app/*.dll | Format-Table Name, Length | Out-String | Write-Host
-
-      - name: Par Python, puis par musync.exe
-        shell: pwsh
-        run: |
-          python -m pip install --quiet onnxruntime==1.32.0 onnxruntime-ep-webgpu==0.6.0 numpy
-          foreach ($etapes in 'tout', 'arene', 'un', 'arene,un,chemin', 'fils', 'pile=2048', 'pile=1024', 'pile=512', 'pile=256') {
-            $nom = $etapes -replace '[,=]', '-'
-            python .github/diag/carte.py module $etapes > "diag/module-$nom.log" 2> "diag/module-$nom.err"
-            Write-Host "module $etapes : $LASTEXITCODE"
-            Get-Content "diag/module-$nom.log" | Select-Object -Last 3 | Write-Host
-          }
-          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-          python .github/diag/carte.py musync app $cdb > diag/musync.log 2> diag/musync.err
-          Get-Content diag/musync.log | Write-Host
-          Start-Sleep 60
-          Get-Content diag/pile.log | Select-Object -Last 400 | Write-Host
-          exit 0
-
-      - name: Rapport
-        if: always()
-        shell: pwsh
-        run: ./.github/diag/plantages.ps1
-
-      - name: Garder
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: diagnostic-module
-          path: diag/
-
-  # Provisoire : pourquoi le calcul sur carte graphique plante sous Windows.

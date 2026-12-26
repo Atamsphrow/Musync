@@ -128,13 +128,15 @@ install_from_package(onnxruntime
   LICENSES "onnxruntime/LICENSE" "onnxruntime/ThirdPartyNotices.txt")
 
 # What it takes to do so on a graphics card of any make, with Direct3D 12.
+# Not 0.6.0: when Windows is in developer mode, it wants a preview of Direct3D
+# in a folder of its own, and without it ends the whole program.
 install_from_package(onnxruntime-webgpu
-  URL "https://files.pythonhosted.org/packages/0e/12/25312b2220bdf969a6cdc937e0faad9d6456cadbd602e88bced36f1011af/onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl"
-  SHA256 00853e242f74f4b9072e1620bce9222547c2f988265eb674b5749680c8d62fb9
+  URL "https://files.pythonhosted.org/packages/7e/36/9935a5b7851099da3da81d9e04f3021bcc61a5a1039e6c098cf08e5c6607/onnxruntime_ep_webgpu-0.5.0-py3-none-win_amd64.whl"
+  SHA256 713b94e7b4ce5979a356e19b926ecba2c0d4ba24f857ef4bbb11c75c37cc5b61
   LIBRARIES "onnxruntime_ep_webgpu/onnxruntime_providers_webgpu.dll"
     "onnxruntime_ep_webgpu/dxcompiler.dll"
-  LICENSES "onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/LICENSE"
-    "onnxruntime_ep_webgpu-0.6.0.dist-info/licenses/ThirdPartyNotices.txt")
+  LICENSES "onnxruntime_ep_webgpu-0.5.0.dist-info/licenses/LICENSE"
+    "onnxruntime_ep_webgpu-0.5.0.dist-info/licenses/ThirdPartyNotices.txt")
 
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
