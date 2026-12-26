@@ -30,6 +30,11 @@ class VoiceRemoval extends KaraokeWish {
   bool hasModels(bool Function(KaraokeModel model) has) => has(.voice);
 }
 
+/// To take it away from the whole queue, ahead of time.
+class QueuePreparing extends VoiceRemoval {
+  const QueuePreparing();
+}
+
 class LyricsWriting extends KaraokeWish {
   const LyricsWriting(this.song, {this.language});
 
@@ -120,6 +125,8 @@ class _KaraokeSetupState extends ConsumerState<KaraokeSetup> {
   void _makeWish() {
     final karaoke = ref.read(karaokeProvider.notifier);
     switch (widget.wish) {
+      case QueuePreparing():
+        karaoke.prepareQueue();
       case VoiceRemoval():
         if (!ref.read(karaokeProvider).isOn) karaoke.toggle();
       case LyricsWriting(:final song, :final language):

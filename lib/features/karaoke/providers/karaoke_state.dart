@@ -14,6 +14,7 @@ class KaraokeState {
     this.wait,
     this.failure,
     this.lyrics,
+    this.preparation,
   });
 
   /// « Sans la voix » is asked for, for this song and the next ones.
@@ -37,7 +38,14 @@ class KaraokeState {
 
   /// What is being done for the lyrics, if anything.
   final LyricsStage? lyrics;
+
+  /// How far the queue has got, once it was asked to be made ready.
+  final QueuePreparation? preparation;
 }
+
+/// How many songs of the queue are ready and how many could not be, out of
+/// [total]; [share] of the whole work is done, from 0 to 1.
+typedef QueuePreparation = ({int ready, int failed, int total, double share});
 
 /// How far the writing of a song's lyrics has got.
 sealed class LyricsStage {

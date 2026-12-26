@@ -20,6 +20,7 @@ import 'package:musync/features/karaoke/providers/karaoke_failures.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_state.dart';
 import 'package:musync/features/karaoke/providers/karaoke_work.dart';
+import 'package:musync/features/karaoke/providers/queue_plan.dart';
 import 'package:musync/features/karaoke/providers/song_keys.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/data/audio_player_service.dart';
@@ -72,6 +73,12 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
 
   /// Those they do not want the lyrics of.
   final Set<Song> _declined = {};
+
+  /// The queue, when it is to be made ready ahead of time.
+  QueuePlan? _plan;
+
+  /// What taking the voice away takes of the work on a song, about.
+  static const double _voiceShare = 0.7;
 
   @override
   KaraokeState build() {
@@ -171,6 +178,22 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     if (!_isDisposed) ref.invalidate(currentLyricsProvider);
   }
 
+  /// Has the queue made ready for the karaoke ahead of time, one song after
+  /// the other. The model has to be there, or on its way.
+  void prepareQueue() {
+    _failures.clear();
+    _plan = QueuePlan.of(_player.queue, from: _player.currentIndex);
+    _refresh();
+    unawaited(_schedule());
+  }
+
+  /// Leaves the queue at what is ready.
+  void stopPreparing() {
+    _plan = null;
+    _refresh();
+    unawaited(_schedule());
+  }
+
   /// Deletes the instrumentals made so far, but those being listened to or
   /// worked on.
   Future<void> clearInstrumentals() async {
@@ -233,13 +256,15 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     if (_isDisposed) return;
     if (supply.ready > (before?.ready ?? 0)) _failures.clear();
     if (!supply.hasVoice || !supply.hasLyrics) _asked.clear();
+    if (!supply.hasVoice) _plan = null;
     if (!supply.hasVoice && state.isOn) state = const KaraokeState();
     _refresh();
     _scheduleIfUseful();
   }
 
   void _scheduleIfUseful() {
-    if (state.isOn || _work != null || _asked.isNotEmpty) {
+    final isPreparing = !(_plan?.isOver ?? true);
+    if (state.isOn || _work != null || _asked.isNotEmpty || isPreparing) {
       unawaited(_schedule());
     }
   }
@@ -281,6 +306,26 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
           : progress?.waitFrom(position, playing: _player.isPlaying),
       failure: _failures[(song, KaraokeTask.voice)]?.reason,
       lyrics: song == null ? null : _stageOf(song),
+      preparation: _preparation,
+    );
+  }
+
+  QueuePreparation? get _preparation {
+    final plan = _plan;
+    if (plan == null) return null;
+    final work = _work;
+    final underWay = switch (work) {
+      _ when !plan.left.contains(work?.song) => 0.0,
+      VoiceWork(:final progress) => _voiceShare * (progress?.done ?? 0),
+      LyricsWork(:final listened) => _voiceShare + (1 - _voiceShare) * listened,
+      null => 0.0,
+    };
+    final QueuePlan(:ready, :failed, :total) = plan;
+    return (
+      ready: ready,
+      failed: failed,
+      total: total,
+      share: total == 0 ? 1 : (ready + failed + underWay) / total,
     );
   }
 
@@ -355,7 +400,8 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   }
 
   /// What is to be done: for the song being played, for the next one, so that
-  /// nobody has to wait for it, then for those the user asked for.
+  /// nobody has to wait for it, for those the user asked for, then for the rest
+  /// of the queue if it is to be made ready.
   Future<List<KaraokeNeed>> _needsNow(KaraokeWorkshop workshop) async {
     final current = _player.currentSong;
     final heard = state.isOn ? {?current, ?_player.nextSong} : const <Song>{};
@@ -365,7 +411,24 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
       if (_work?.need case final need?
           when need == _kept && need.song == current)
         need,
+      ...await _plannedNeeds(workshop),
     ];
+  }
+
+  /// What the next song of the plan needs. Those that need nothing more leave
+  /// it on the way.
+  Future<List<KaraokeNeed>> _plannedNeeds(KaraokeWorkshop workshop) async {
+    if (!workshop.canRemoveVoice) return const [];
+    while (_plan?.left.firstOrNull != null) {
+      final song = _plan!.left.first;
+      final needs = await _needsOf(song, workshop, isHeard: true);
+      if (needs.isNotEmpty) return needs;
+      final isReady = workshop.instrumentals.has(song);
+      // Not to be the first to go when room is made for the others.
+      if (isReady) workshop.instrumentals.touch(song);
+      _plan = _plan?.without(song, isReady: isReady);
+    }
+    return const [];
   }
 
   Future<List<KaraokeNeed>> _needsOf(

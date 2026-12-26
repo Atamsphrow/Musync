@@ -112,33 +112,7 @@ class _Progress extends ConsumerWidget {
     };
     return Row(
       children: [
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(child: KaraokeStripText(text)),
-                  if (share != null) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      percentOf(share),
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 6),
-              LinearProgressIndicator(
-                value: share == 0 ? null : share,
-                borderRadius: BorderRadius.circular(2),
-                semanticsLabel: text,
-              ),
-            ],
-          ),
-        ),
+        Expanded(child: KaraokeStripProgress(text, share: share)),
         const SizedBox(width: 4),
         _CloseButton('Arrêter', song: song),
       ],

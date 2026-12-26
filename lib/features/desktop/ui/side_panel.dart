@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
 import 'package:musync/features/karaoke/ui/lyrics_strip.dart';
+import 'package:musync/features/karaoke/ui/queue_preparation.dart';
 import 'package:musync/features/karaoke/ui/voice_strip.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/player_screen.dart';
@@ -40,6 +41,7 @@ class DesktopSidePanel extends ConsumerWidget {
                       SidePanel.queue => QueueSummaryTitle(style: title),
                     },
                   ),
+                  if (panel == SidePanel.queue) const PrepareQueueButton(),
                   if (panel == SidePanel.lyrics) ...[
                     const _FloatingLyricsButton(),
                     IconButton(
@@ -107,7 +109,14 @@ class PlayingPanelBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (panel == SidePanel.queue) return const QueueListBody();
+    if (panel == SidePanel.queue) {
+      return const Column(
+        children: [
+          Expanded(child: QueueListBody()),
+          QueuePreparationStrip(),
+        ],
+      );
+    }
     final song = ref.watch(currentSongProvider);
     if (song == null) return const _NothingPlaying();
     final lyrics = LyricsPane(song: song, fontSize: fontSize);

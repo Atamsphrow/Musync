@@ -38,6 +38,14 @@ Future<void> writeLyrics(
   (karaoke) => karaoke.writeLyrics(song, language: language),
 );
 
+/// Has the queue made ready ahead of time.
+Future<void> prepareQueue(BuildContext context, WidgetRef ref) => _doOnceReady(
+  context,
+  ref,
+  const QueuePreparing(),
+  (karaoke) => karaoke.prepareQueue(),
+);
+
 /// Tries again what went wrong for the song being played.
 Future<void> retryKaraoke(
   BuildContext context,
