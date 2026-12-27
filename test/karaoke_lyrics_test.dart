@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:musync/features/karaoke/engine/going_in_circles.dart';
 import 'package:musync/features/karaoke/engine/mel_spectrogram.dart';
 import 'package:musync/features/karaoke/engine/pcm_file.dart';
 import 'package:musync/features/karaoke/engine/singer_following.dart';
@@ -215,6 +216,31 @@ void main() {
         expect(found(), isEmpty);
         expect(singing.isSung, isFalse);
       });
+    });
+  });
+
+  group('Whisper tourne en rond', () {
+    // A verse, then [line] again and again.
+    List<int> sung(List<int> line, int times) => [
+      for (var i = 0; i < 50; i++) 100 + i,
+      for (var i = 0; i < times; i++) ...line,
+    ];
+    const line = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+    test('quand il répète un mot sans fin', () {
+      expect(goesInCircles(sung([1], 31)), isFalse);
+      expect(goesInCircles(sung([1], 32)), isTrue);
+    });
+
+    test('quand il répète une ligne plus de trois fois', () {
+      expect(goesInCircles(sung(line, 3)), isFalse);
+      expect(goesInCircles(sung(line, 4)), isTrue);
+    });
+
+    test('mais pas quand il est passé à autre chose', () {
+      expect(goesInCircles([...sung(line, 4), 11]), isFalse);
+      expect(goesInCircles(sung(line, 0)), isFalse);
+      expect(goesInCircles([]), isFalse);
     });
   });
 

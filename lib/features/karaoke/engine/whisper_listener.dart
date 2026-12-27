@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:musync/features/karaoke/engine/going_in_circles.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
 import 'package:musync/features/karaoke/engine/singer_following.dart';
 import 'package:musync/features/karaoke/engine/whisper_model.dart';
@@ -13,12 +14,15 @@ import 'package:musync/features/karaoke/engine/whisper_vocabulary.dart';
 
 /// What Whisper wrote down, its times among the tokens.
 class HeardText {
-  const HeardText(this.tokens, this.certainty);
+  const HeardText(this.tokens, this.certainty, {this.isStuck = false});
 
   final List<int> tokens;
 
   /// The mean of its odds, as logarithms: 0 when it had no doubt.
   final double certainty;
+
+  /// Whether it was interrupted because it went round in circles.
+  final bool isStuck;
 }
 
 /// A text read along with a passage.
@@ -76,7 +80,8 @@ class WhisperListener {
     for (final temperature in _temperatures) {
       final text = _write(heard, language, seconds, temperature);
       if (temperature == 0 || text.certainty > best.certainty) best = text;
-      if (text.certainty >= _leastCertain &&
+      if (!text.isStuck &&
+          text.certainty >= _leastCertain &&
           _repetitionIn(text.tokens) <= _mostRepeated) {
         return text;
       }
@@ -106,8 +111,10 @@ class WhisperListener {
         vocabulary.transcribe,
       ]).last;
       final written = <int>[];
+      final words = <int>[];
       var total = 0.0;
-      while (written.length < _longestAnswer) {
+      var isStuck = false;
+      while (written.length < _longestAnswer && !isStuck) {
         final likely = rules.apply(odds, written);
         final next = temperature == 0
             ? _likeliest(likely)
@@ -115,9 +122,13 @@ class WhisperListener {
         total += likely[next];
         if (next == vocabulary.end) break;
         written.add(next);
-        odds = reading.read([next]).single;
+        if (next < vocabulary.end) {
+          words.add(next);
+          isStuck = goesInCircles(words);
+        }
+        if (!isStuck) odds = reading.read([next]).single;
       }
-      return HeardText(written, total / (written.length + 1));
+      return HeardText(written, total / (written.length + 1), isStuck: isStuck);
     } finally {
       reading.dispose();
     }
