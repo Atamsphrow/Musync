@@ -15,7 +15,7 @@ import 'package:musync/core/platform/desktop.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
-import 'package:musync/features/player/providers/lyrics_provider.dart';
+import 'package:musync/features/lyrics/romanization/romanization_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/settings/providers/playback_settings_provider.dart';
 
@@ -56,8 +56,8 @@ void startNotificationLyricLine(WidgetRef ref) {
 
   SyncedLyrics? currentSynced() {
     final song = ref.read(currentSongProvider);
-    final pair = ref.read(currentLyricsProvider).valueOrNull;
-    return pair?.song?.id == song?.id ? pair?.synced : null;
+    final shown = ref.read(shownLyricsProvider);
+    return shown.song?.id == song?.id ? shown.synced : null;
   }
 
   void show() {
@@ -101,6 +101,6 @@ void startNotificationLyricLine(WidgetRef ref) {
   );
   ref.listenManual(isPlayingProvider, (_, _) => refresh());
   ref.listenManual(currentSongProvider, (_, _) => refresh());
-  ref.listenManual(currentLyricsProvider, (_, _) => refresh());
+  ref.listenManual(shownLyricsProvider, (_, _) => refresh());
   refresh();
 }

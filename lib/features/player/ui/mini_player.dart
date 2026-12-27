@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/lyrics/romanization/romanization_provider.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:musync/core/router/app_router.dart';
 import 'package:musync/core/ui/line_change.dart';
@@ -303,8 +304,8 @@ class _MiniLyricLine extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
 
     final song = ref.watch(currentSongProvider);
-    final pair = ref.watch(currentLyricsProvider).valueOrNull;
-    final synced = pair?.song?.id == song?.id ? pair?.synced : null;
+    final shown = ref.watch(shownLyricsProvider);
+    final synced = shown.song?.id == song?.id ? shown.synced : null;
     final index = ref.watch(currentLineIndexProvider).valueOrNull;
     final text = (synced != null &&
             index != null &&

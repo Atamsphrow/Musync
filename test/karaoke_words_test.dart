@@ -225,12 +225,11 @@ void main() {
       expect(_endMs(words.last), 1400);
     });
 
-    test('lignes, textes, heures et romanisation inchangés', () {
+    test('lignes, textes et heures inchangés', () {
       final synced = SyncedLyrics([
         const LyricLine(
           timestamp: Duration(milliseconds: 0),
           text: '我爱你',
-          romanization: 'wǒ ài nǐ',
           voice: 2,
         ),
         _l(3000, 'Hello world'),
@@ -241,7 +240,6 @@ void main() {
         expect(prepared.lines[i].text, synced.lines[i].text);
         expect(prepared.lines[i].timestamp, synced.lines[i].timestamp);
         expect(prepared.lines[i].voice, synced.lines[i].voice);
-        expect(prepared.lines[i].romanization, synced.lines[i].romanization);
         expect(karaokeWordSeparators(prepared.lines[i]), isNotNull);
       }
       expect(prepared.lines.first.words.map((w) => w.text), ['我', '爱', '你']);

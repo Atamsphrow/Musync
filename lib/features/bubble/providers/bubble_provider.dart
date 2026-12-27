@@ -25,6 +25,7 @@ import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/bubble/data/bubble_payload.dart';
 import 'package:musync/features/bubble/data/bubble_sizing.dart';
 import 'package:musync/features/library/data/models/song.dart';
+import 'package:musync/features/lyrics/romanization/romanization_provider.dart';
 import 'package:musync/features/player/data/playback_state_store.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
@@ -351,12 +352,13 @@ class LyricsBubbleController extends Notifier<BubbleState> {
     );
     // An appearance change (size, italic, color) repushes so the bubble
     // follows the settings like the now-playing screen does.
+    _feeds.add(ref.listen(lyricsAppearanceProvider, (_, _) => _forcePush()));
+    // Their romanization comes after them, for the same song: the overlay
+    // must get all the lines again.
     _feeds.add(
-      ref.listen(lyricsAppearanceProvider, (_, _) => _forcePush()),
+      ref.listen(shownLyricsProvider, (_, _) => Future.microtask(_forcePush)),
     );
-    _feeds.add(
-      ref.listen(dynamicColorSchemeProvider, (_, _) => _forcePush()),
-    );
+    _feeds.add(ref.listen(dynamicColorSchemeProvider, (_, _) => _forcePush()));
     // A new track pushes right away: while its lyrics load, the provider
     // still holds the previous track's value, and without this the bubble
     // would sit frozen on the old song's last line.
@@ -642,7 +644,7 @@ class LyricsBubbleController extends Notifier<BubbleState> {
         (!lyrics.isLoading &&
             !lyrics.hasError &&
             lyrics.valueOrNull?.song?.id == song?.id)
-        ? lyrics.valueOrNull?.synced
+        ? ref.read(shownLyricsProvider).synced
         : null;
     // One steady width, whatever the line (see bubble_sizing.dart).
     final widthDp = bubbleFixedWidth(screenWidth);

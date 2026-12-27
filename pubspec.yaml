@@ -2,7 +2,7 @@ name: musync
 description: "Musync — Lecteur de musique local et gestionnaire de paroles synchronisées"
 publish_to: 'none'
 
-version: 2.18.0+21800
+version: 2.19.0+21900
 
 environment:
   sdk: ^3.12.2
@@ -113,3 +113,5 @@ flutter:
     # than a file so the build does not depend on it being there: the code falls
     # back to the generic silhouette when the image is missing.
     - assets/images/
+    # Readings of Japanese and Chinese, made by tool/romanization/.
+    - assets/romanization/

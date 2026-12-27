@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:musync/core/reading_licenses.dart';
 import 'package:musync/features/desktop/floating/floating_lyrics_window.dart';
 import 'package:musync/features/desktop/ui/desktop_shell.dart';
 import 'package:dynamic_color/dynamic_color.dart';
@@ -113,6 +114,8 @@ Future<void> _start() async {
   // on screen too, because an app that will not start is an app whose log
   // cannot be reached.
   ErrorWidget.builder = (details) => _BuildFailure(details: details);
+
+  registerReadingLicenses();
 
   // Must run before any AudioPlayer is constructed.
   if (isDesktop) {

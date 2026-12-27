@@ -26,7 +26,6 @@ class AnimatedKaraokeLine extends ConsumerWidget {
     required this.unsungStyle,
     required this.onWordTap,
     this.prefix,
-    this.romanization,
     required this.textAlign,
   });
 
@@ -36,7 +35,6 @@ class AnimatedKaraokeLine extends ConsumerWidget {
   final TextStyle unsungStyle;
   final void Function(Duration position) onWordTap;
   final InlineSpan? prefix;
-  final InlineSpan? romanization;
   final TextAlign textAlign;
 
   @override
@@ -55,7 +53,6 @@ class AnimatedKaraokeLine extends ConsumerWidget {
             unsungStyle: unsungStyle,
             onWordTap: onWordTap,
           ),
-          ?romanization,
         ],
       ),
       // No line cap: the lyrics view measures each row for the whole line

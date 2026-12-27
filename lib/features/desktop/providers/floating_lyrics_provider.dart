@@ -14,6 +14,7 @@ import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/desktop/floating/floating_lyrics_content.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/providers/player_commands.dart';
+import 'package:musync/features/lyrics/romanization/romanization_provider.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/widgets/karaoke_separators.dart';
@@ -71,8 +72,8 @@ final floatingLyricsContentProvider =
 
       // Tagged with its song: while the next lyrics load, these are still the
       // previous track's.
-      final pair = ref.watch(currentLyricsProvider).valueOrNull;
-      final raw = pair?.song?.id == song?.id ? pair?.synced : null;
+      final shown = ref.watch(shownLyricsProvider);
+      final raw = shown.song?.id == song?.id ? shown.synced : null;
       final hasLyrics = song != null && raw != null && raw.isNotEmpty;
       final index = hasLyrics
           ? ref.watch(currentLineIndexProvider).valueOrNull

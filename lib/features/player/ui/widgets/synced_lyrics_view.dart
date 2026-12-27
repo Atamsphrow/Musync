@@ -88,7 +88,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
   bool get _large => widget.fontSize != null;
 
-  /// Size of the small texts beside a line: romanization, voice marker.
+  /// Size of the small text beside a line: the voice marker.
   double get _smallSize => _large ? widget.fontSize! * 0.58 : 12;
 
   TextStyle _baseStyle(TextTheme textTheme) => _large
@@ -102,23 +102,24 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
   double _extentAt(int index) =>
       index < _extents.length ? _extents[index] : _minLineExtent;
 
-  /// Measures every row for [width], unless the inputs are unchanged.
-  void _measureLines({
+  /// Measures every row of [lyrics] for [width], unless the inputs are
+  /// unchanged.
+  void _measureLines(
+    SyncedLyrics lyrics, {
     required double width,
     required TextStyle style,
     required TextAlign textAlign,
     required TextScaler textScaler,
     required LyricsAppearance appearance,
-    required Color dimColor,
   }) {
-    final key = (widget.lyrics, width, style, textAlign, textScaler, appearance);
-    if (key == _extentsKey && _extents.length == widget.lyrics.length) return;
+    final key = (lyrics, width, style, textAlign, textScaler, appearance);
+    if (key == _extentsKey && _extents.length == lyrics.length) return;
     _extentsKey = key;
     final extents = <double>[];
     final offsets = <double>[];
     var running = 0.0;
-    for (final line in widget.lyrics.lines) {
-      final prefix = voicePrefix(line, widget.lyrics.hasDuet);
+    for (final line in lyrics.lines) {
+      final prefix = voicePrefix(line, lyrics.hasDuet);
       final painter = TextPainter(
         text: TextSpan(
           style: style,
@@ -132,12 +133,6 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                 ),
               ),
             TextSpan(text: line.text),
-            ?romanizationSpan(
-              line,
-              appearance,
-              dimColor,
-              fontSize: _smallSize,
-            ),
           ],
         ),
         textAlign: textAlign,
@@ -334,7 +329,6 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final currentIndex = _currentIndex();
     final currentWord = ref.watch(currentWordIndexProvider).valueOrNull;
@@ -345,14 +339,15 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
       return _EmptyLyrics(onSearchOnline: widget.onSearchOnline);
     }
     // The words as they are lit — split into real words, estimated on
-    // line-only lines when the option asks for it. Same lines, same texts
-    // and timestamps as [widget.lyrics], which stays the one handed to the
-    // nudge sheet: estimated words must never reach the file.
+    // line-only lines when the option asks for it, in Latin letters when
+    // that is on. Same lines and timestamps as [widget.lyrics], which stays
+    // the one handed to the nudge sheet: none of this must reach the file.
     final karaokeLyrics = ref.watch(karaokeLyricsProvider(widget.lyrics));
 
     return LayoutBuilder(
       builder: (context, constraints) {
         _measureLines(
+          karaokeLyrics,
           // The row's horizontal padding (24 on each side) comes off.
           width: (constraints.maxWidth - 48)
               .clamp(1.0, double.infinity)
@@ -361,7 +356,6 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           textAlign: lyricsTextAlign(appearance.textAlign),
           textScaler: MediaQuery.textScalerOf(context),
           appearance: appearance,
-          dimColor: scheme.onSurfaceVariant,
         );
         _keepPlace();
         if (currentIndex != null && !_followPaused) {

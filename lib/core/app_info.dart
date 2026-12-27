@@ -16,7 +16,7 @@ abstract final class AppInfo {
   /// another. A duplicated constant is only a problem if it can drift silently
   /// — so `app_info_test.dart` reads the pubspec and fails when the two
   /// disagree.
-  static const String version = '2.18.0';
+  static const String version = '2.19.0';
 
   /// How Musync names itself to the lyrics sites, which ask for it: their
   /// people can then write about an app that misbehaves, rather than block it.

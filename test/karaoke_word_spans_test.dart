@@ -6,7 +6,6 @@ import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/features/player/ui/widgets/karaoke_animated_line.dart';
 import 'package:musync/features/player/ui/widgets/karaoke_separators.dart';
 import 'package:musync/features/player/ui/widgets/lyric_spans.dart';
-import 'package:musync/features/settings/data/lyrics_appearance.dart';
 
 const sung = TextStyle(color: Colors.red, fontWeight: FontWeight.w700);
 const unsung = TextStyle(color: Colors.grey, fontWeight: FontWeight.w400);
@@ -180,85 +179,6 @@ void main() {
         unsungStyle: unsung,
       );
       expect(spans.every((s) => s.style == unsung), isTrue);
-    });
-  });
-
-  group('romanizationSpan', () {
-    const appearance = LyricsAppearance();
-    const dim = Color(0x8AFFFFFF);
-
-    test('ligne avec romanisation différente : span italique', () {
-      const line = LyricLine(
-        timestamp: Duration(milliseconds: 1000),
-        text: '夜空中最亮的星',
-        romanization: 'yè kōng zhōng zuì liàng de xīng',
-      );
-      final span = romanizationSpan(line, appearance, dim);
-      expect(span, isNotNull);
-      expect(span!.text, contains('yè kōng'));
-      expect(span.style?.fontStyle, FontStyle.italic);
-    });
-
-    test('romanisation identique à la ligne : rien', () {
-      const line = LyricLine(
-        timestamp: Duration(milliseconds: 1000),
-        text: 'Ooh, ooh, woah',
-        romanization: 'Ooh, ooh, woah',
-      );
-      expect(romanizationSpan(line, appearance, dim), isNull);
-    });
-
-    test('réglage coupé : rien', () {
-      const line = LyricLine(
-        timestamp: Duration(milliseconds: 1000),
-        text: '夜空中最亮的星',
-        romanization: 'yè kōng zhōng zuì liàng de xīng',
-      );
-      expect(
-        romanizationSpan(
-          line,
-          appearance.copyWith(showRomanization: false),
-          dim,
-        ),
-        isNull,
-      );
-    });
-
-    test('pas de romanisation : rien', () {
-      const line = LyricLine(
-        timestamp: Duration(milliseconds: 1000),
-        text: 'Une ligne ici',
-      );
-      expect(romanizationSpan(line, appearance, dim), isNull);
-    });
-  });
-
-  group('LyricLine.romanization', () {
-    test('copyWith garde la romanisation, == la compare', () {
-      const line = LyricLine(
-        timestamp: Duration(milliseconds: 1000),
-        text: '夜空中最亮的星',
-        romanization: 'yè kōng zhōng zuì liàng de xīng',
-      );
-      expect(line.copyWith(text: 'Autre').romanization, line.romanization);
-      expect(
-        line,
-        isNot(
-          const LyricLine(
-            timestamp: Duration(milliseconds: 1000),
-            text: '夜空中最亮的星',
-          ),
-        ),
-      );
-      expect(
-        line.hashCode,
-        isNot(
-          const LyricLine(
-            timestamp: Duration(milliseconds: 1000),
-            text: '夜空中最亮的星',
-          ).hashCode,
-        ),
-      );
     });
   });
 

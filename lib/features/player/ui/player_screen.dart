@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:musync/features/lyrics/romanization/romanization_provider.dart';
 import 'package:musync/features/player/ui/open_player.dart';
 import 'package:musync/core/platform/desktop.dart';
 import 'package:file_picker/file_picker.dart';
@@ -1241,7 +1242,11 @@ class _PlainLyrics extends ConsumerWidget {
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-            child: Text(text, textAlign: textAlign, style: style),
+            child: Text(
+              ref.watch(shownTextProvider(text)),
+              textAlign: textAlign,
+              style: style,
+            ),
           ),
         ),
         TextButton.icon(

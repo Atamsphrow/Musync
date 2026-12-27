@@ -19,6 +19,7 @@ import 'package:musync/core/router/app_router.dart';
 import 'package:musync/core/services/screen_awake.dart';
 import 'package:musync/core/ui/line_change.dart';
 import 'package:musync/features/lock_lyrics/lock_lyrics_platform.dart';
+import 'package:musync/features/lyrics/romanization/romanization_provider.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/notification_lyric_line.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
@@ -326,8 +327,8 @@ class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen>
   Widget build(BuildContext context) {
     final settings = ref.watch(playbackSettingsProvider);
     final song = ref.watch(currentSongProvider);
-    final pair = ref.watch(currentLyricsProvider).valueOrNull;
-    final raw = pair?.song?.id == song?.id ? pair?.synced : null;
+    final shown = ref.watch(shownLyricsProvider);
+    final raw = shown.song?.id == song?.id ? shown.synced : null;
     final index = ref.watch(currentLineIndexProvider).valueOrNull;
     final opacity = lockTextOpacity(settings.lockBrightness);
     final lines = lockLines(raw, index);

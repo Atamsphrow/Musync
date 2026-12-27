@@ -65,7 +65,7 @@ class LyricRow extends StatefulWidget {
   final LyricsAppearance appearance;
   final TextStyle baseStyle;
 
-  /// Size of what stands beside the line: romanization, voice.
+  /// Size of what stands beside the line: the voice.
   final double smallSize;
   final bool hasDuet;
   final void Function(Duration position) onSeek;
@@ -132,12 +132,6 @@ class _LyricRowState extends State<LyricRow> {
               fontWeight: FontWeight.w600,
             ),
           );
-    final romanization = romanizationSpan(
-      line,
-      appearance,
-      unsung.color!,
-      fontSize: smallSize,
-    );
 
     // Words that do not cover the line's text exactly are not shown as such:
     // no karaoke is better than karaoke with other words.
@@ -155,7 +149,6 @@ class _LyricRowState extends State<LyricRow> {
         unsungStyle: unsung,
         onWordTap: widget.onSeek,
         prefix: prefix,
-        romanization: romanization,
         textAlign: textAlign,
       );
     }
@@ -174,7 +167,6 @@ class _LyricRowState extends State<LyricRow> {
             )
           else
             TextSpan(text: line.text, style: sung),
-          ?romanization,
         ],
       ),
       style: sung,

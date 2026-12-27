@@ -138,12 +138,13 @@ class AppearanceTab extends ConsumerWidget {
           contentPadding: EdgeInsets.zero,
         ),
         SwitchListTile(
-          value: appearance.showRomanization,
-          onChanged: (v) =>
-              update(appearance.copyWith(showRomanization: v)),
+          value: appearance.romanizeLyrics,
+          onChanged: (v) => update(appearance.copyWith(romanizeLyrics: v)),
           title: const Text('Romanisation'),
           subtitle: const Text(
-            'Prononciation en lettres latines sous les paroles non latines.',
+            'Affiche les paroles comme elles se lisent, en lettres latines : '
+            'coréen, japonais, chinois, russe et grec. Éteinte, elles '
+            'gardent leur écriture d’origine.',
           ),
           contentPadding: EdgeInsets.zero,
         ),
