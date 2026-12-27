@@ -37,6 +37,12 @@ class DesktopWindow {
   Future<void> setFullScreen(bool fullScreen) =>
       _invoke<void>('setFullScreen', [fullScreen]);
 
+  /// Leaves the place to the other windows; the taskbar brings Musync back.
+  Future<void> minimize() => _invoke<void>('minimize');
+
+  /// Brings Musync back in front.
+  Future<void> reveal() => _invoke<void>('reveal');
+
   /// Shows the floating lyrics at [frame] — left, top, right, bottom — or
   /// where Windows' side puts them by default. False when they cannot open.
   Future<bool> openLyrics([List<int>? frame]) async =>

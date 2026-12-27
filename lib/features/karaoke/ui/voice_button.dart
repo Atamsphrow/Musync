@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/features/desktop/ui/two_state_button.dart';
 import 'package:musync/features/karaoke/data/karaoke_models.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
@@ -68,17 +69,12 @@ class VoiceButton extends ConsumerWidget {
     return Stack(
       alignment: Alignment.center,
       children: [
-        IconButton(
+        TwoStateButton(
+          isOn: isOn,
+          color: color,
           iconSize: iconSize,
-          isSelected: isOn,
-          style: isOn
-              ? IconButton.styleFrom(
-                  backgroundColor: color.withValues(alpha: 0.16),
-                  foregroundColor: color,
-                )
-              : null,
-          icon: const Icon(Icons.mic_external_on_outlined),
-          selectedIcon: const Icon(Icons.mic_external_on),
+          icon: Icons.mic_external_on_outlined,
+          iconOn: Icons.mic_external_on,
           tooltip: text,
           onPressed: () => unawaited(toggleVoice(context, ref)),
         ),

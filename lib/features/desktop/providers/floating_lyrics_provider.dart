@@ -12,31 +12,44 @@ import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/theme/artwork_scheme_provider.dart';
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:musync/features/desktop/floating/floating_lyrics_content.dart';
+import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/providers/player_commands.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
+import 'package:musync/features/player/ui/widgets/karaoke_separators.dart';
+import 'package:musync/features/player/ui/widgets/player_controls.dart';
 import 'package:musync/features/settings/data/lyrics_appearance.dart';
 import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
+import 'package:musync/features/settings/providers/playback_settings_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Shown in place of an instrumental passage.
 const String _instrumental = '♪';
 
-/// How many characters of [line] the words up to [wordIndex] cover — none yet
-/// when it is null. Null when the words are not those of the text: the line
-/// then lights as a whole.
-int? sungLength(LyricLine line, int? wordIndex) {
-  if (line.words.isEmpty) return null;
-  var end = 0;
-  var sung = 0;
-  for (var i = 0; i < line.words.length; i++) {
-    final word = line.words[i].text.trim();
-    final start = line.text.indexOf(word, end);
-    if (start < 0) return null;
-    end = start + word.length;
-    if (wordIndex != null && i <= wordIndex) sung = end;
+/// The words of [line] as Musync itself lights them, and how many have started
+/// once the one numbered [wordIndex] has. None when they are not those of the
+/// text: the line then lights as a whole.
+({List<FloatingWord> words, int reached}) floatingWords(
+  LyricLine line,
+  int? wordIndex,
+) {
+  if (karaokeWordSeparators(line) == null) return (words: const [], reached: 0);
+  final words = <FloatingWord>[];
+  var reached = 0;
+  for (final unit in karaokeWordUnits(line)) {
+    final from = line.text.indexOf(
+      unit.text,
+      words.isEmpty ? 0 : words.last.to,
+    );
+    words.add((
+      from: from,
+      to: from + unit.text.length,
+      start: unit.start.inMilliseconds,
+      end: unit.end.inMilliseconds,
+    ));
+    if (unit.firstIndex <= (wordIndex ?? -1)) reached = words.length;
   }
-  return sung;
+  return (words: words, reached: reached);
 }
 
 final floatingLyricsContentProvider =
@@ -77,17 +90,27 @@ final floatingLyricsContentProvider =
       LyricLine? at(int i) => i >= 0 && i < lines.length ? lines[i] : null;
       final line = index == null ? null : at(index);
       final text = line?.text.trim() ?? '';
+      final (:words, :reached) = line == null || !appearance.karaokeAnimations
+          ? (words: const <FloatingWord>[], reached: 0)
+          : floatingWords(
+              line,
+              word?.lineIndex == index ? word?.wordIndex : null,
+            );
       const plain = FloatingLyricsContent();
       return FloatingLyricsContent(
         title: song?.title ?? '',
         artist: song?.artist ?? '',
         line: line == null ? null : (text.isEmpty ? _instrumental : line.text),
-        sung: line == null || text.isEmpty || !appearance.karaokeAnimations
-            ? null
-            : sungLength(
-                line,
-                word?.lineIndex == index ? word?.wordIndex : null,
-              ),
+        index: index,
+        words: words,
+        reached: reached,
+        isSwept:
+            appearance.karaokeAnimationStyle == KaraokeAnimationStyle.sweep,
+        // Asked for at each new word: often enough for the window's own clock.
+        position:
+            (ref.watch(audioPlayerServiceProvider).position +
+                    ref.watch(lyricsOffsetProvider))
+                .inMilliseconds,
         next: at((index ?? -1) + 1)?.text.trim() ?? '',
         playing: ref.watch(isPlayingProvider),
         fontScale: appearance.fontScale,
@@ -112,6 +135,9 @@ class FloatingLyricsNotifier extends Notifier<bool> {
   late DesktopWindow _window;
   ProviderSubscription<FloatingLyricsContent>? _content;
 
+  /// What was asked for, one after the other: F pressed twice opens and closes.
+  Future<void> _changes = Future.value();
+
   bool get isAvailable => ref.read(desktopWindowProvider).isAvailable;
 
   @override
@@ -128,7 +154,9 @@ class FloatingLyricsNotifier extends Notifier<bool> {
     if (prefs.getBool(shownKey) ?? false) await _open(prefs);
   }
 
-  Future<void> toggle() async {
+  Future<void> toggle() => _changes = _changes.then((_) => _toggle());
+
+  Future<void> _toggle() async {
     if (!_window.isAvailable) return;
     final prefs = await SharedPreferences.getInstance();
     if (state) {
@@ -136,11 +164,25 @@ class FloatingLyricsNotifier extends Notifier<bool> {
       _content = null;
       state = false;
       await _window.closeLyrics();
+    } else if (ref.read(currentSongProvider) == null) {
+      _say('Aucun morceau en cours : lancez d’abord un morceau.');
     } else {
       await _open(prefs);
+      if (state) _leaveThePlace();
     }
     await prefs.setBool(shownKey, state);
   }
+
+  /// As on the phone: the song plays, and only its lyrics stay in sight.
+  void _leaveThePlace() {
+    final player = ref.read(audioPlayerServiceProvider);
+    if (!player.isPlaying) unawaited(PlayerControls.run(player.play));
+    ref.read(fullScreenProvider.notifier).leave();
+    unawaited(_window.minimize());
+  }
+
+  void _say(String message) =>
+      appMessengerKey.currentState?.showOnly(SnackBar(content: Text(message)));
 
   Future<void> _open(SharedPreferences prefs) async {
     final frame = [
@@ -152,11 +194,7 @@ class FloatingLyricsNotifier extends Notifier<bool> {
         'Fenêtre',
         'La fenêtre des paroles flottantes ne s’est pas ouverte',
       );
-      appMessengerKey.currentState?.showOnly(
-        const SnackBar(
-          content: Text('Les paroles flottantes n’ont pas pu s’ouvrir.'),
-        ),
-      );
+      _say('Les paroles flottantes n’ont pas pu s’ouvrir.');
       return;
     }
     state = true;
@@ -180,7 +218,10 @@ class FloatingLyricsNotifier extends Notifier<bool> {
     switch (event.value) {
       // The window has only just started: what was sent so far is lost.
       case 'ready':
+        ref.invalidate(floatingLyricsContentProvider);
         if (_content?.read() case final content?) _send(content);
+      case 'open':
+        unawaited(_window.reveal());
       case 'close':
         if (state) unawaited(toggle());
       case final command:

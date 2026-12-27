@@ -6,13 +6,21 @@ library;
 
 import 'package:flutter/foundation.dart';
 
+/// A word of the line: its first letter and the one after its last, then when
+/// it starts and ends, in milliseconds of the song.
+typedef FloatingWord = ({int from, int to, int start, int end});
+
 @immutable
 class FloatingLyricsContent {
   const FloatingLyricsContent({
     this.title = '',
     this.artist = '',
     this.line,
-    this.sung,
+    this.index,
+    this.words = const [],
+    this.reached = 0,
+    this.isSwept = false,
+    this.position = 0,
     this.next = '',
     this.playing = false,
     this.fontScale = 1,
@@ -35,7 +43,11 @@ class FloatingLyricsContent {
       title: read('title', none.title),
       artist: read('artist', none.artist),
       line: read('line', none.line),
-      sung: read('sung', none.sung),
+      index: read('index', none.index),
+      words: _wordsFrom(map['words']),
+      reached: read('reached', none.reached),
+      isSwept: read('isSwept', none.isSwept),
+      position: read('position', none.position),
       next: read('next', none.next),
       playing: read('playing', none.playing),
       fontScale: read('fontScale', none.fontScale),
@@ -46,6 +58,20 @@ class FloatingLyricsContent {
     );
   }
 
+  static List<FloatingWord> _wordsFrom(Object? flat) {
+    if (flat is! List) return const [];
+    final numbers = flat.whereType<int>().toList();
+    return [
+      for (var i = 0; i + 3 < numbers.length; i += 4)
+        (
+          from: numbers[i],
+          to: numbers[i + 1],
+          start: numbers[i + 2],
+          end: numbers[i + 3],
+        ),
+    ];
+  }
+
   final String title;
   final String artist;
 
@@ -53,9 +79,23 @@ class FloatingLyricsContent {
   /// the artist take its place.
   final String? line;
 
-  /// How many characters of [line] have been sung, or null when it lights as
-  /// a whole.
-  final int? sung;
+  /// Its place in the song: a line may be sung twice in a row.
+  final int? index;
+
+  /// Its words, when they light up one after the other; empty when it lights
+  /// as a whole.
+  final List<FloatingWord> words;
+
+  /// How many of [words] have started.
+  final int reached;
+
+  /// Whether each of [words] fills as it is sung, rather than at once: as in
+  /// Musync itself.
+  final bool isSwept;
+
+  /// Where the song was when this was sent, in milliseconds.
+  final int position;
+
   final String next;
   final bool playing;
 
@@ -72,7 +112,13 @@ class FloatingLyricsContent {
     'title': title,
     'artist': artist,
     'line': line,
-    'sung': sung,
+    'index': index,
+    'words': [
+      for (final word in words) ...[word.from, word.to, word.start, word.end],
+    ],
+    'reached': reached,
+    'isSwept': isSwept,
+    'position': position,
     'next': next,
     'playing': playing,
     'fontScale': fontScale,
@@ -82,10 +128,15 @@ class FloatingLyricsContent {
     'background': background,
   };
 
-  @override
-  bool operator ==(Object other) =>
-      other is FloatingLyricsContent && mapEquals(toMap(), other.toMap());
+  Map<String, Object?> get _single => toMap()..remove('words');
 
   @override
-  int get hashCode => Object.hashAll(toMap().values);
+  bool operator ==(Object other) =>
+      other is FloatingLyricsContent &&
+      listEquals(words, other.words) &&
+      mapEquals(_single, other._single);
+
+  @override
+  int get hashCode =>
+      Object.hash(Object.hashAll(words), Object.hashAll(_single.values));
 }

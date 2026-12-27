@@ -122,6 +122,13 @@ void FlutterWindow::OnMethodCall(
   if (name == "setFullScreen") {
     const bool* full_screen = Argument<bool>(call);
     SetFullScreen(full_screen && *full_screen);
+  } else if (name == "minimize") {
+    // Hidden near the clock, it is already out of the way.
+    if (::IsWindowVisible(GetHandle())) {
+      ::ShowWindow(GetHandle(), SW_MINIMIZE);
+    }
+  } else if (name == "reveal") {
+    Reveal();
   } else if (name == "openLyrics") {
     if (!lyrics_window_) {
       lyrics_window_ = std::make_unique<LyricsWindow>(

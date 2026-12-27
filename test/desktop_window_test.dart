@@ -4,24 +4,29 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/platform/desktop_window.dart';
+import 'package:musync/features/desktop/floating/floating_line.dart';
 import 'package:musync/features/desktop/floating/floating_lyrics_content.dart';
 import 'package:musync/features/desktop/floating/floating_lyrics_window.dart';
 import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
 import 'package:musync/features/desktop/providers/opened_files_provider.dart';
 import 'package:musync/features/desktop/providers/tray_provider.dart';
+import 'package:musync/features/desktop/ui/floating_lyrics_button.dart';
 import 'package:musync/features/desktop/ui/karaoke_view.dart';
 import 'package:musync/features/desktop/ui/now_playing_view.dart';
 import 'package:musync/features/desktop/ui/player_bar.dart';
+import 'package:musync/features/desktop/ui/two_state_button.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/data/music_scanner.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
 import 'package:musync/features/player/ui/widgets/synced_lyrics_view.dart';
+import 'package:musync/features/settings/data/lyrics_appearance.dart';
 import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -377,6 +382,105 @@ void main() {
       await finish(tester);
     });
 
+    testWidgets('F joue le morceau et réduit Musync, sorti du plein écran', (
+      tester,
+    ) async {
+      final windows = _Windows(tester);
+      final player = await pumpWindows(tester);
+      player.playing = false;
+      await press(tester, LogicalKeyboardKey.f11);
+      player.calls.clear();
+      windows.calls.clear();
+
+      await press(tester, LogicalKeyboardKey.keyF);
+      expect(player.calls, ['play']);
+      expect(find.byType(KaraokeView), findsNothing);
+      expect([
+        for (final call in windows.calls) call.method,
+      ], containsAllInOrder(['openLyrics', 'setFullScreen', 'minimize']));
+
+      // La refermer ne le ramène pas ; son bouton « Revenir à Musync », si.
+      await windows.say('lyricsEvent', 'open');
+      expect(windows.argumentsOf('reveal'), hasLength(1));
+      await press(tester, LogicalKeyboardKey.keyF);
+      expect(windows.argumentsOf('closeLyrics'), hasLength(1));
+      expect(windows.argumentsOf('minimize'), hasLength(1));
+      await finish(tester);
+    });
+
+    testWidgets('F deux fois de suite ouvre puis ferme', (tester) async {
+      final windows = _Windows(tester);
+      await pumpWindows(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await settle(tester);
+      expect(windows.argumentsOf('openLyrics'), hasLength(1));
+      expect(windows.argumentsOf('closeLyrics'), hasLength(1));
+      await finish(tester);
+    });
+
+    testWidgets('le bouton change de forme à chaque changement', (
+      tester,
+    ) async {
+      final windows = _Windows(tester);
+      await pumpWindows(tester);
+      void expectOn({required bool isOn}) {
+        final button = tester.widget<TwoStateButton>(
+          find.descendant(
+            of: find.byType(FloatingLyricsButton),
+            matching: find.byType(TwoStateButton),
+          ),
+        );
+        expect(button.isOn, isOn);
+        expect(button.icon, isNot(button.iconOn));
+        expect(find.byIcon(isOn ? button.iconOn : button.icon), findsOneWidget);
+      }
+
+      expectOn(isOn: false);
+      await press(tester, LogicalKeyboardKey.keyF);
+      expectOn(isOn: true);
+      await windows.say('lyricsEvent', 'close');
+      expectOn(isOn: false);
+      await windows.say('trayAction', 'lyrics');
+      expectOn(isOn: true);
+      await tester.tap(find.byTooltip('Fermer les paroles flottantes (F)'));
+      await settle(tester);
+      expectOn(isOn: false);
+      await finish(tester);
+    });
+
+    testWidgets('elles suivent l’animation choisie pour les paroles', (
+      tester,
+    ) async {
+      final windows = _Windows(tester);
+      await pumpWindows(tester);
+      await press(tester, LogicalKeyboardKey.keyF);
+      FloatingLyricsContent sent() => FloatingLyricsContent.fromMap(
+        windows.argumentsOf('lyrics').last! as Map,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DesktopPlayerBar)),
+      );
+      final appearance = container.read(lyricsAppearanceProvider.notifier);
+      for (final style in KaraokeAnimationStyle.values) {
+        unawaited(
+          appearance.update(
+            LyricsAppearance(
+              karaokeAnimations: true,
+              karaokeAnimationStyle: style,
+            ),
+          ),
+        );
+        await settle(tester);
+        expect(sent().words, isNotEmpty);
+        expect(sent().isSwept, style == KaraokeAnimationStyle.sweep);
+      }
+      unawaited(appearance.update(const LyricsAppearance()));
+      await settle(tester);
+      expect(sent().words, isEmpty);
+      await finish(tester);
+    });
+
     testWidgets('laissée ouverte, elle revient à sa place au lancement', (
       tester,
     ) async {
@@ -391,6 +495,7 @@ void main() {
       expect(windows.argumentsOf('openLyrics'), [
         [10, 20, 650, 160],
       ]);
+      expect(windows.argumentsOf('minimize'), isEmpty);
       await windows.say('lyricsFrame', [-300, 5, 340, 145]);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getStringList(FloatingLyricsNotifier.frameKey), [
@@ -587,36 +692,66 @@ void main() {
     });
   });
 
-  group('sungLength', () {
+  group('les mots de la petite fenêtre', () {
     LyricLine line(String text, List<String> words) => LyricLine(
       text: text,
       timestamp: Duration.zero,
       words: [
-        for (final word in words)
+        for (final (i, word) in words.indexed)
           LyricWord(
-            start: Duration.zero,
-            duration: const Duration(milliseconds: 100),
+            start: Duration(milliseconds: 100 * i),
+            duration: const Duration(milliseconds: 80),
             text: word,
           ),
       ],
     );
 
-    test('compte les caractères chantés', () {
+    test('gardent leur place et leur moment', () {
       final la = line('la la  mer', ['la', 'la', 'mer']);
-      expect(sungLength(la, null), 0);
-      expect(sungLength(la, 0), 2);
-      expect(sungLength(la, 1), 5);
-      expect(sungLength(la, 2), 10);
+      expect(floatingWords(la, null).words, [
+        (from: 0, to: 2, start: 0, end: 80),
+        (from: 3, to: 5, start: 100, end: 180),
+        (from: 7, to: 10, start: 200, end: 280),
+      ]);
+      expect(
+        [
+          for (final i in [null, 0, 1, 2]) floatingWords(la, i).reached,
+        ],
+        [0, 1, 2, 3],
+      );
+    });
+
+    test('un mot coupé en syllabes s’allume entier, comme dans Musync', () {
+      final (:words, :reached) = floatingWords(
+        line('never mind', ['nev', 'er', 'mind']),
+        0,
+      );
+      expect(words, [
+        (from: 0, to: 5, start: 0, end: 180),
+        (from: 6, to: 10, start: 200, end: 280),
+      ]);
+      expect(reached, 1);
     });
 
     test('sans mots, ou avec d’autres mots, la ligne s’allume entière', () {
-      expect(sungLength(line('la mer', const []), null), isNull);
-      expect(sungLength(line('la mer', ['le', 'ciel']), 0), isNull);
+      expect(floatingWords(line('la mer', const []), null).words, isEmpty);
+      expect(floatingWords(line('la mer', ['le', 'ciel']), 0).words, isEmpty);
     });
   });
 
   group('la petite fenêtre', () {
     late List<String> told;
+
+    Future<void> say(FloatingLyricsContent content) => TestWidgetsFlutterBinding
+        .instance
+        .defaultBinaryMessenger
+        .handlePlatformMessage(
+          floatingLyricsChannel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('content', content.toMap()),
+          ),
+          (_) {},
+        );
 
     Future<void> pump(
       WidgetTester tester,
@@ -637,15 +772,7 @@ void main() {
         () => messenger.setMockMethodCallHandler(floatingLyricsChannel, null),
       );
       await tester.pumpWidget(const FloatingLyricsApp());
-      unawaited(
-        messenger.handlePlatformMessage(
-          floatingLyricsChannel.name,
-          const StandardMethodCodec().encodeMethodCall(
-            MethodCall('content', content.toMap()),
-          ),
-          (_) {},
-        ),
-      );
+      await say(content);
       await tester.pumpAndSettle();
     }
 
@@ -678,11 +805,12 @@ void main() {
         Icons.skip_previous,
         Icons.play_arrow,
         Icons.skip_next,
+        Icons.open_in_full,
         Icons.close,
       ]) {
         await tester.tap(find.byIcon(icon));
       }
-      expect(told, ['previous', 'playPause', 'next', 'close']);
+      expect(told, ['previous', 'playPause', 'next', 'open', 'close']);
 
       // Rouverte plus tard, elle ne les montre pas d'elle-même.
       await tester.pumpAndSettle();
@@ -730,7 +858,14 @@ void main() {
       ]) {
         await pump(
           tester,
-          FloatingLyricsContent(line: text, sung: 12, fontScale: 1.4),
+          FloatingLyricsContent(
+            line: text,
+            words: const [(from: 0, to: 12, start: 0, end: 900)],
+            reached: 1,
+            isSwept: true,
+            position: 300,
+            fontScale: 1.4,
+          ),
           size: size,
         );
         expect(tester.takeException(), isNull, reason: '$size');
@@ -738,10 +873,74 @@ void main() {
       }
     });
 
+    group('le mot chanté', () {
+      const words = [
+        (from: 0, to: 3, start: 1000, end: 1400),
+        (from: 4, to: 9, start: 1400, end: 1800),
+      ];
+
+      /// How much of the line is lit, from left to right, in letters.
+      double lit(WidgetTester tester) {
+        final clip = tester.renderObject<RenderClipPath>(
+          find.descendant(
+            of: find.byType(FloatingLine),
+            matching: find.byType(ClipPath),
+          ),
+        );
+        final area = clip.clipper!.getClip(clip.size).getBounds();
+        return area.width / clip.size.width * 9;
+      }
+
+      FloatingLyricsContent content({
+        required int reached,
+        required int position,
+        bool isSwept = true,
+        bool playing = true,
+      }) => FloatingLyricsContent(
+        line: 'dix heure',
+        words: words,
+        reached: reached,
+        position: position,
+        isSwept: isSwept,
+        playing: playing,
+      );
+
+      testWidgets('se remplit à son rythme, puis attend le suivant', (
+        tester,
+      ) async {
+        await pump(tester, content(reached: 1, position: 1100, playing: false));
+        expect(lit(tester), closeTo(0.75, 0.01));
+        await pump(tester, content(reached: 1, position: 1100));
+        expect(lit(tester), closeTo(3, 0.01));
+      });
+
+      testWidgets('en mot à mot, s’allume d’un coup', (tester) async {
+        await pump(tester, content(reached: 1, position: 1001, isSwept: false));
+        expect(lit(tester), closeTo(3, 0.01));
+        await pump(tester, content(reached: 0, position: 900, isSwept: false));
+        expect(lit(tester), 0);
+      });
+    });
+
+    testWidgets('la ligne suivante monte à la place de l’ancienne', (
+      tester,
+    ) async {
+      await pump(tester, const FloatingLyricsContent(line: 'Une', index: 1));
+      await say(const FloatingLyricsContent(line: 'Deux', index: 2));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      double top(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(top('Deux'), greaterThan(top('Une')));
+      await tester.pumpAndSettle();
+      expect(find.text('Une'), findsNothing);
+      expect(find.text('Deux'), findsOneWidget);
+    });
+
     test('un contenu abîmé garde les valeurs par défaut', () {
       final content = FloatingLyricsContent.fromMap(const {
         'title': 3,
         'line': 'ok',
+        'words': [1, 'x', 2],
       });
       expect(content, const FloatingLyricsContent(line: 'ok'));
     });

@@ -12,6 +12,7 @@ import 'package:musync/features/desktop/providers/desktop_providers.dart';
 import 'package:musync/features/desktop/providers/tray_provider.dart';
 import 'package:musync/features/desktop/ui/action_menu.dart';
 import 'package:musync/features/desktop/ui/framed_cover.dart';
+import 'package:musync/features/desktop/ui/two_state_button.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/karaoke/ui/karaoke_actions.dart';
 import 'package:musync/features/karaoke/ui/voice_button.dart';
@@ -214,21 +215,6 @@ class _Tools extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final timerActive = ref.watch(sleepTimerProvider.select((t) => t.active));
-    final scheme = Theme.of(context).colorScheme;
-
-    Widget toggle(SidePanel value, IconData icon, String tooltip) => IconButton(
-      iconSize: 20,
-      isSelected: shownPanel == value,
-      style: shownPanel == value
-          ? IconButton.styleFrom(
-              backgroundColor: scheme.primary.withValues(alpha: 0.16),
-              foregroundColor: scheme.primary,
-            )
-          : null,
-      icon: Icon(icon),
-      tooltip: tooltip,
-      onPressed: () => onTogglePanel(value),
-    );
 
     // Smaller with a mouse than with a finger.
     final button = 48 + Theme.of(context).visualDensity.baseSizeAdjustment.dx;
@@ -246,12 +232,20 @@ class _Tools extends ConsumerWidget {
               // Set from the search bar, « !minuteur 20 min ».
               if (timerActive) const SleepTimerButton(),
               if (hasVoiceButton) const VoiceButton(),
-              toggle(
-                SidePanel.lyrics,
-                Icons.lyrics_outlined,
-                'Paroles (Ctrl+L)',
+              TwoStateButton(
+                isOn: shownPanel == SidePanel.lyrics,
+                icon: Icons.lyrics_outlined,
+                iconOn: Icons.lyrics,
+                tooltip: 'Paroles (Ctrl+L)',
+                onPressed: () => onTogglePanel(SidePanel.lyrics),
               ),
-              toggle(SidePanel.queue, Icons.queue_music, 'File d’attente'),
+              TwoStateButton(
+                isOn: shownPanel == SidePanel.queue,
+                icon: Icons.queue_music,
+                iconOn: Icons.queue_music,
+                tooltip: 'File d’attente',
+                onPressed: () => onTogglePanel(SidePanel.queue),
+              ),
               Flexible(child: _Volume(withSlider: room - button >= _minSlider)),
               Builder(
                 builder: (context) => IconButton(

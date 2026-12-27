@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
+import 'package:musync/features/desktop/ui/floating_lyrics_button.dart';
 import 'package:musync/features/desktop/ui/side_panel.dart';
 import 'package:musync/features/karaoke/ui/voice_button.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -68,11 +69,19 @@ class NowPlayingView extends ConsumerWidget {
               Positioned(
                 right: 16,
                 top: 16,
-                child: IconButton(
-                  icon: const Icon(Icons.fullscreen),
-                  tooltip:
-                      '${ref.watch(singingModeProvider)} en plein écran (F11)',
-                  onPressed: ref.read(fullScreenProvider.notifier).toggle,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const FloatingLyricsButton(iconSize: 24),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      icon: const Icon(Icons.fullscreen),
+                      tooltip:
+                          '${ref.watch(singingModeProvider)} '
+                          'en plein écran (F11)',
+                      onPressed: ref.read(fullScreenProvider.notifier).toggle,
+                    ),
+                  ],
                 ),
               ),
               Positioned(

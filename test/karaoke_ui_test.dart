@@ -806,6 +806,14 @@ void main() {
       matching: find.text(label),
     );
 
+    /// Scrolls to it first: the list is longer than the window.
+    Future<void> tapButton(WidgetTester tester, Finder button) async {
+      await tester.ensureVisible(button);
+      await settle(tester);
+      await tester.tap(button);
+      await tester.pump();
+    }
+
     testWidgets('chaque modèle se télécharge, s’arrête et se supprime', (
       tester,
     ) async {
@@ -814,27 +822,21 @@ void main() {
         statuses: _statuses(light: const ModelFailed('Connexion coupée.')),
       );
       await openSettings(tester);
-      final download = button('Paroles, modèle précis', 'Télécharger');
-      await tester.ensureVisible(download);
-      await settle(tester);
-      await tester.tap(download);
-      await tester.pump();
-      await tester.tap(button('Paroles, modèle précis', 'Arrêter'));
-      await tester.pump();
+      await tapButton(tester, button('Paroles, modèle précis', 'Télécharger'));
+      await tapButton(tester, button('Paroles, modèle précis', 'Arrêter'));
       expect(find.text('Connexion coupée.'), findsOneWidget);
-      await tester.tap(button('Paroles, modèle rapide', 'Réessayer'));
-      await tester.pump();
+      await tapButton(tester, button('Paroles, modèle rapide', 'Réessayer'));
       expect(models.calls, [
         'télécharger ${KaraokeModel.preciseLyrics.name}',
         'arrêter ${KaraokeModel.preciseLyrics.name}',
         'télécharger ${KaraokeModel.lightLyrics.name}',
       ]);
 
-      await tester.tap(button('Séparer la voix', 'Supprimer'));
+      await tapButton(tester, button('Séparer la voix', 'Supprimer'));
       await settle(tester);
       await press(tester, 'Annuler');
       expect(models.calls, hasLength(3));
-      await tester.tap(button('Séparer la voix', 'Supprimer'));
+      await tapButton(tester, button('Séparer la voix', 'Supprimer'));
       await settle(tester);
       await tester.tap(find.text('Supprimer').last);
       await settle(tester);

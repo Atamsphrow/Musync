@@ -2,12 +2,10 @@
 /// d'attente.
 library;
 
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
-import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
+import 'package:musync/features/desktop/ui/floating_lyrics_button.dart';
 import 'package:musync/features/karaoke/ui/lyrics_strip.dart';
 import 'package:musync/features/karaoke/ui/queue_preparation.dart';
 import 'package:musync/features/karaoke/ui/voice_strip.dart';
@@ -43,7 +41,7 @@ class DesktopSidePanel extends ConsumerWidget {
                   ),
                   if (panel == SidePanel.queue) const PrepareQueueButton(),
                   if (panel == SidePanel.lyrics) ...[
-                    const _FloatingLyricsButton(),
+                    const FloatingLyricsButton(),
                     IconButton(
                       iconSize: 20,
                       icon: const Icon(Icons.open_in_full),
@@ -67,27 +65,6 @@ class DesktopSidePanel extends ConsumerWidget {
           Expanded(child: PlayingPanelBody(panel: panel, fontSize: 24)),
         ],
       ),
-    );
-  }
-}
-
-/// Shows or closes the floating lyrics. Absent where they cannot exist.
-class _FloatingLyricsButton extends ConsumerWidget {
-  const _FloatingLyricsButton();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final shown = ref.watch(floatingLyricsProvider);
-    final notifier = ref.read(floatingLyricsProvider.notifier);
-    if (!notifier.isAvailable) return const SizedBox.shrink();
-    return IconButton(
-      iconSize: 20,
-      isSelected: shown,
-      icon: const Icon(Icons.picture_in_picture_alt),
-      tooltip: shown
-          ? 'Fermer les paroles flottantes (F)'
-          : 'Paroles flottantes (F)',
-      onPressed: () => unawaited(notifier.toggle()),
     );
   }
 }
