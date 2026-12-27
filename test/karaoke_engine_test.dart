@@ -216,6 +216,11 @@ void main() {
       // Somebody could not do it.
       plan.giveBack(1);
       expect(plan.nextFor(0), 1);
+      // The first ones may be left to those who will be faster.
+      plan.giveBack(2);
+      expect(plan.nextFor(0, spared: 1), 2);
+      expect(plan.nextFor(650, spared: 1), 1);
+      expect(plan.nextFor(0, spared: 2), isNull);
       plan
         ..markDone(0)
         ..markDone(1)

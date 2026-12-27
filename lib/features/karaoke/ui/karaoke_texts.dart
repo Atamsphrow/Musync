@@ -34,7 +34,7 @@ String newsOfCard(GraphicsCardState card) {
   if (!card.isWanted) return 'Le processeur fait tous les calculs.';
   if (trials.isEmpty) {
     return 'Musync l’essaiera au prochain morceau, et la gardera si elle '
-        'calcule plus vite que le processeur.';
+        'fait gagner du temps.';
   }
   if (card.hasNoCard) {
     return 'Aucune ne convient sur cet ordinateur : le processeur s’en '
@@ -53,10 +53,10 @@ String newsOfCard(GraphicsCardState card) {
     return '$name n’a pas réussi l’essai : le processeur s’en charge.';
   }
   if (!trial.isWorthIt) {
-    return '$name ne va pas plus vite que le processeur, qui s’en charge donc.';
+    return '$name ne fait pas gagner de temps : le processeur s’en charge.';
   }
-  return '$name ${model == .voice ? 'sépare' : 'écoute'} la voix '
-      '${_timesOf(trial.speedUp)} plus vite que le processeur.';
+  return 'Avec $name, Musync ${model == .voice ? 'sépare' : 'écoute'} la voix '
+      '${_timesOf(trial.speedUp)} plus vite.';
 }
 
 /// « 1,7 fois », « 12 fois ».

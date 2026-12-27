@@ -260,10 +260,13 @@ Map<String, String> cardChoices(String? memory) {
   final megabytes = int.tryParse(memory?.split(' ').first ?? '');
   return {
     'powerPreference': 'high-performance',
-    // The voice model takes 2.8 GB there, for want of having its memory back
-    // before several steps; 2.1 GB when each has it back at once.
-    if (megabytes != null && megabytes < _comfortable)
+    if (megabytes != null && megabytes < _comfortable) ...{
+      // The voice model takes 2.8 GB there, for want of having its memory back
+      // before several steps; 2.1 GB when each has it back at once,
       'maxNumPendingDispatches': '1',
+      // and 1.95 when nothing is copied to be laid out otherwise.
+      'preferredLayout': 'NCHW',
+    },
   };
 }
 

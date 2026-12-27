@@ -1,25 +1,25 @@
-/// PC : la voix d'un morceau séparée de la musique, et ses paroles écrites
-/// en même temps, à mesure que la voix arrive.
+/// PC : la voix d'un morceau séparée de la musique, par le processeur et la
+/// carte graphique ensemble, et ses paroles écrites en même temps, à mesure
+/// que la voix arrive.
 library;
 
 import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:musync/features/karaoke/engine/apart.dart';
 import 'package:musync/features/karaoke/engine/audio_decoder.dart';
 import 'package:musync/features/karaoke/engine/card_probe.dart';
-import 'package:musync/features/karaoke/engine/heavy_network.dart';
 import 'package:musync/features/karaoke/engine/instrumental_files.dart';
 import 'package:musync/features/karaoke/engine/lyrics_desk.dart';
 import 'package:musync/features/karaoke/engine/lyrics_writer.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
 import 'package:musync/features/karaoke/engine/pcm_file.dart';
+import 'package:musync/features/karaoke/engine/removal_lanes.dart';
 import 'package:musync/features/karaoke/engine/removal_progress.dart';
 import 'package:musync/features/karaoke/engine/separated_voice.dart';
 import 'package:musync/features/karaoke/engine/separation_plan.dart';
 import 'package:musync/features/karaoke/engine/singing.dart';
-import 'package:musync/features/karaoke/engine/voice_model.dart';
+import 'package:musync/features/karaoke/engine/voice_finders.dart';
 import 'package:musync/features/karaoke/engine/voice_remover.dart';
 import 'package:musync/features/karaoke/engine/worker_failures.dart';
 import 'package:musync/features/karaoke/engine/worker_messages.dart';
@@ -42,10 +42,13 @@ class VoiceRemoval {
   /// times this on.
   static const double _quietShare = 0.02;
 
+  /// How long the card takes to get ready, about.
+  static const Duration _cardOpening = Duration(seconds: 10);
+
   /// How long a passage takes next to a segment, about: to have the voice kept
   /// far enough away before the first one.
-  static const double _lightPassage = 1.7;
-  static const double _precisePassage = 5;
+  static const double _lightPassage = 1.2;
+  static const double _precisePassage = 3;
 
   late final _files = InstrumentalFiles(_job.folder, _job.name);
   late final PcmFile _original;
@@ -59,6 +62,19 @@ class VoiceRemoval {
   late PcmFile _sound;
 
   SeparationPlan get _plan => _remover.plan;
+
+  /// It also writes the lyrics.
+  late final RemovalLane _processor;
+
+  /// Those that take the voice away.
+  final List<RemovalLane> _lanes = [];
+  late final _card = openOnCard(_job);
+
+  /// Whether this computer's card is still to show what it is worth.
+  late bool _isTrialDue = _job.card != null && _job.card!.trusted == null;
+
+  /// What it is to be tried on: where the voice is the loudest.
+  ({Float32List sound, double level})? _loudest;
 
   /// Null while nobody listens to the song.
   ListeningPosition? _listening;
@@ -78,24 +94,19 @@ class VoiceRemoval {
     orders.listen(_obey);
     // Together: one mostly waits for the disk, the other for the processor.
     final decoded = _decode()..ignore();
-    final model = await Apart.open(_voiceModelOf(_job));
+    final model = await openOnProcessor(_job);
     await decoded;
     _open(await model.use((it) => it.segment));
-    final isOnCard = await model.use((it) => it.isOnCard);
-    await Future.wait([
-      _work(model, writes: !isOnCard),
-      // The processor is free for the lyrics.
-      if (isOnCard) _work(null, writes: true),
-    ], eagerError: true);
-    if (isOnCard) return;
+    _processor = RemovalLane(finderIn(model));
+    await Future.any([
+      _work(_processor),
+      // The work is done when the processor has nothing left to do, whether
+      // the card was ready in time or not.
+      _haveCardHelp().then((_) => Completer<void>().future),
+    ]);
     // Last: nobody is to wait for the rest because of it. It takes memory.
     await _closing;
-    await probeCard(
-      _job.card,
-      _say,
-      find: (module) => model.use(_findingCard(module)),
-      attempt: () => model.use((it) => it.tryCard()),
-    );
+    await _tryCard();
   }
 
   void _obey(WorkerOrder order) {
@@ -136,59 +147,150 @@ class VoiceRemoval {
     _sound = _voice.sound;
     _singing = Singing(_sound.length, least: _quietShare * _remover.level);
     final opened = InstrumentalOpened(length: _plan.length, segment: segment);
-    _progress = RemovalProgress(opened);
+    _progress = RemovalProgress(opened, pace: _job.card?.processorTook);
     _say(opened);
   }
 
-  /// Does one thing after the other until there is nothing left: takes the
-  /// voice away, when given the [model] for it, and [writes] the lyrics.
-  Future<void> _work(
-    Apart<DemucsVoiceModel>? model, {
-    required bool writes,
-  }) async {
+  /// Has the card known to do well take its share, from the moment it is
+  /// ready. If it fails, the processor goes on alone.
+  Future<void> _haveCardHelp() async {
+    final use = _job.card;
+    if (use == null || use.trusted == null) return;
+    while (!_isTurnOfCard) {
+      await _news.future;
+    }
+    if (_plan.isFinished) return;
+    RemovalLane? lane;
+    try {
+      final card = await _card;
+      if (await findCardOf(card, use.module) != use.trusted) {
+        // It was changed for another one.
+        _isTrialDue = true;
+        return;
+      }
+      lane = RemovalLane(finderIn(card));
+      final watch = Stopwatch()..start();
+      await lane.findVoice(Float32List(2 * _plan.segment));
+      // It also got ready: the next ones will not take longer.
+      lane.pace = watch.elapsed;
+      await _work(lane);
+    } on OnnxException catch (error) {
+      _lanes.remove(lane);
+      _say(CardStopped(error.message));
+      _tell();
+    }
+  }
+
+  /// Whether the card may get ready. It slows the processor down, which is not
+  /// to happen while somebody waits for it to take the voice away and to write
+  /// the first words, unless it would be too slow on its own.
+  bool get _isTurnOfCard {
+    if (_listening == null) return true;
+    final ear = _earIn(Duration.zero);
+    if (_progress.waitFrom(ear, playing: true) > _cardOpening) return true;
+    final hasWords = _desk?.hasBegun ?? false;
+    if (_wanted != null && _singing.isSung && !hasWords) return false;
+    return _progress.canWait(ear, _paceOf(_processor));
+  }
+
+  Future<void> _tryCard() async {
+    final sound = _loudest?.sound;
+    if (sound == null || !_singing.isSung) return;
+    await probeCard(
+      _job.card,
+      _say,
+      find: (module) async => findCardOf(await _card, module),
+      attempt: (card) async => tryTogether(
+        card,
+        sound,
+        onProcessor: _processor.findVoice,
+        onCard: finderIn(await _card),
+      ),
+    );
+  }
+
+  /// Has [lane] do one thing after the other until there is nothing left: take
+  /// the voice away and, for the processor, write the lyrics.
+  Future<void> _work(RemovalLane lane) async {
+    _lanes.add(lane);
     while (true) {
       // Lets the latest orders in.
       await Future<void>.delayed(Duration.zero);
+      final writes = lane == _processor;
       if (writes) _seeToDesk();
       final isWriting = writes && _wanted != null;
-      if (isWriting && _mayWrite(isAlone: model == null)) {
-        await _forLyrics((desk) => desk.advance(_secondsIn(_earIn(desk.cost))));
-      } else if (model != null && _next != null) {
-        await _removeFrom(_next!, model);
+      final next = _nextFor(lane);
+      if (isWriting && _mayWrite(isFree: next == null)) {
+        await _forLyrics((desk) {
+          _begin(lane, desk.cost);
+          return desk.advance(_secondsIn(_earIn(desk.cost)));
+        });
+      } else if (next != null) {
+        await _removeFrom(next, lane);
       } else if (isWriting && _plan.isFinished && _desk != null) {
         await _finishLyrics();
       } else if (_plan.isFinished && !isWriting) {
         return;
       } else {
+        lane.pause();
         await _news.future;
       }
     }
+  }
+
+  /// [lane] starts something that will take about [estimate]: the others may
+  /// have something better to do now.
+  void _begin(RemovalLane lane, Duration estimate) {
+    lane.begin(DateTime.now(), estimate);
+    _tell();
   }
 
   /// Where the ear will be [later] on.
   Duration _earIn(Duration later) =>
       _listening?.at(DateTime.now().add(later)) ?? Duration.zero;
 
-  /// The segment to do next.
-  int? get _next {
-    final heard = _earIn(_progress.pace) + _readAhead;
-    return _plan.nextFor(heard.inMilliseconds * _original.rate ~/ 1000);
+  /// How long [lane] will probably take for a segment.
+  Duration _paceOf(RemovalLane lane) => lane.pace ?? _progress.pace;
+
+  /// The segment [lane] is to do next, if the others are not to do the rest
+  /// sooner.
+  int? _nextFor(RemovalLane lane) {
+    final pace = _paceOf(lane);
+    final heard = _earIn(pace) + _readAhead;
+    return _plan.nextFor(
+      heard.inMilliseconds * _original.rate ~/ 1000,
+      spared: _lanes.doneBefore(lane, now: DateTime.now(), estimate: pace),
+    );
   }
 
-  Future<void> _removeFrom(int index, Apart<DemucsVoiceModel> model) async {
+  Future<void> _removeFrom(int index, RemovalLane lane) async {
     final watch = Stopwatch()..start();
     _plan.take(index);
-    _remover.remove(
-      index,
-      await model.use(_findingVoiceIn(_remover.soundOf(index))),
-    );
+    _begin(lane, _paceOf(lane));
+    final sound = _remover.soundOf(index);
+    final Float32List voice;
+    try {
+      voice = await lane.findVoice(sound);
+    } on OnnxException {
+      _plan.giveBack(index);
+      rethrow;
+    }
+    _remover.remove(index, voice);
+    if (_isTrialDue) _keepForTrial(sound, voice);
     final (from, to) = _voice.add(_plan, index);
     _singing.add(_sound, from, to);
     if (_plan.isFinished) _finishVoice();
-    final done = SegmentDone(index, watch.elapsed);
+    lane.pace = watch.elapsed;
+    final done = SegmentDone(index, _lanes.pace, next: _lanes.longestWait);
     _progress.add(done);
     _say(done);
     _tell();
+  }
+
+  /// The song itself will be gone by then.
+  void _keepForTrial(Float32List sound, Float32List voice) {
+    final level = voice.fold(0.0, (sum, value) => sum + value * value);
+    if (level > (_loudest?.level ?? 0)) _loudest = (sound: sound, level: level);
   }
 
   /// The instrumental is complete: from now on, the voice is there under its
@@ -229,7 +331,7 @@ class VoiceRemoval {
         soundOf: (part) => soundOf(_sound, part),
         say: _say,
         took:
-            _progress.pace *
+            _paceOf(_processor) *
             (brief.isPrecise ? _precisePassage : _lightPassage),
         isKnown: brief.known != null,
       );
@@ -244,19 +346,20 @@ class VoiceRemoval {
     _tell();
   }
 
-  /// Whether to see to the lyrics now. Unless that [isAlone], the voice waits
-  /// meanwhile.
-  bool _mayWrite({required bool isAlone}) {
+  /// Whether to see to the lyrics now. Unless the processor [isFree], its share
+  /// of the voice waits meanwhile.
+  bool _mayWrite({required bool isFree}) {
     final desk = _desk;
     if (desk == null) return false;
     final ear = _earIn(Duration.zero);
-    if (!isAlone && !_progress.canWait(ear, desk.cost)) return false;
+    final loss = desk.cost * _lanes.shareOf(_processor);
+    if (!isFree && !_progress.canWait(ear, loss)) return false;
     if (_listening != null && !_plan.isFinished) {
       // Once written, a passage has to be there before it is heard: it cannot
       // always wait for its end.
       _singing.hurry(
         _secondsIn(ear),
-        _secondsIn(_earIn(desk.cost + _progress.pace)),
+        _secondsIn(_earIn(desk.cost + _paceOf(_processor))),
       );
     }
     return desk.hasWork;
@@ -287,26 +390,4 @@ class VoiceRemoval {
     _say(LyricsMissed(causeOf(error), '$error\n$stack'));
     _wanted = null;
   }
-
-  // What is done apart takes nothing else along.
-
-  static DemucsVoiceModel Function() _voiceModelOf(RemoveVoiceJob job) => () {
-    final runtime = OnnxRuntime.open(job.onnxRuntime);
-    return DemucsVoiceModel(
-      runtime,
-      job.model,
-      card: trustedCard(runtime, job.card),
-    );
-  };
-
-  static Float32List Function(DemucsVoiceModel) _findingVoiceIn(
-    Float32List sound,
-  ) => (model) {
-    final voice = Float32List(sound.length);
-    model.findVoice(sound, voice);
-    return voice;
-  };
-
-  static String? Function(DemucsVoiceModel) _findingCard(String module) =>
-      (model) => model.findCard(module);
 }

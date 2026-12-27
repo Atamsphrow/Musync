@@ -879,15 +879,23 @@ void main() {
       await says('Musync l’essaiera au prochain morceau');
       for (final (trials, isAside, text) in [
         ({KaraokeModel.voice: trial(260)}, false, 'sépare la voix 10 fois'),
-        ({KaraokeModel.voice: trial(1500)}, false, 'la voix 1,7 fois plus'),
-        ({KaraokeModel.voice: trial(2600)}, false, 'ne va pas plus vite'),
+        (
+          {KaraokeModel.voice: trial(1900)},
+          false,
+          'Avec Radeon, Musync sépare la voix 1,4 fois plus vite.',
+        ),
+        (
+          {KaraokeModel.voice: trial(2500)},
+          false,
+          'Radeon ne fait pas gagner de temps : le processeur s’en charge.',
+        ),
         (
           {
             KaraokeModel.voice: trial(2600),
             KaraokeModel.lightLyrics: trial(1300),
           },
           false,
-          'Radeon écoute la voix 2 fois plus vite que le processeur.',
+          'Avec Radeon, Musync écoute la voix 2 fois plus vite.',
         ),
         (
           {KaraokeModel.voice: trial(260, isRight: false)},

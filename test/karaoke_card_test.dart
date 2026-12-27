@@ -7,6 +7,7 @@
 /// et que le travail se fait.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -54,23 +55,24 @@ void main() {
   tearDown(() => folder.deleteSync(recursive: true));
 
   group('ce que vaut une carte', () {
-    CardTrial trial({bool isRight = true, int took = 1000}) => CardTrial(
+    CardTrial trial(int took, {bool isRight = true}) => CardTrial(
       card: 'Carte',
       isRight: isRight,
       took: Duration(milliseconds: took),
       processorTook: const Duration(milliseconds: 3000),
     );
 
-    test('elle doit aller nettement plus vite', () {
+    test('elle est gardée dès qu’elle fait gagner du temps', () {
       expect(_fast.speedUp, 10);
       expect(_fast.isWorthIt, isTrue);
-      expect(trial(took: 2000).isWorthIt, isTrue);
-      expect(trial(took: 2100).isWorthIt, isFalse);
-      expect(trial(took: 9000).isWorthIt, isFalse);
+      expect(trial(2500).isWorthIt, isTrue);
+      // Nobody would notice.
+      expect(trial(2800).isWorthIt, isFalse);
+      expect(trial(9000).isWorthIt, isFalse);
     });
 
-    test('et sans se tromper', () {
-      expect(trial(isRight: false).isWorthIt, isFalse);
+    test('mais pas si elle se trompe', () {
+      expect(trial(1000, isRight: false).isWorthIt, isFalse);
       expect(const CardTrial.none().isWorthIt, isFalse);
       expect(const CardTrial.failed('Carte').isWorthIt, isFalse);
     });
@@ -94,6 +96,7 @@ void main() {
       expect(cardChoices(memory), {
         'powerPreference': 'high-performance',
         'maxNumPendingDispatches': '1',
+        'preferredLayout': 'NCHW',
       });
     }
     for (final memory in ['4018 MB', '8020 MB', '', 'MB', null]) {
@@ -103,7 +106,11 @@ void main() {
 
   group('ce que Musync et son processus se disent', () {
     test('la carte à employer', () {
-      const use = CardUse(module: r'C:\Musync\carte.dll', trusted: 'Radeon');
+      const use = CardUse(
+        module: r'C:\Musync\carte.dll',
+        trusted: 'Radeon',
+        processorTook: Duration(milliseconds: 2150),
+      );
       const voice = RemoveVoiceJob(
         onnxRuntime: 'o',
         card: use,
@@ -117,6 +124,7 @@ void main() {
       expect(copy.encode(), voice.encode());
       expect(copy.card?.module, use.module);
       expect(copy.card?.trusted, use.trusted);
+      expect(copy.card?.processorTook, use.processorTook);
       const lyrics = WriteLyricsJob(
         onnxRuntime: 'o',
         lyrics: LyricsBrief(
@@ -145,6 +153,8 @@ void main() {
       expect((failed! as CardTried).trial.error, 'perdue');
       final trying = WorkerEvent.decode(const TryingCard('Carte').encode());
       expect((trying! as TryingCard).card, 'Carte');
+      final stopped = WorkerEvent.decode(const CardStopped('lost').encode());
+      expect((stopped! as CardStopped).message, 'lost');
     });
   });
 
@@ -247,7 +257,9 @@ void main() {
         await tryCard(_fast);
         expect((await card()).trials[KaraokeModel.voice]?.card, _fast.card);
         expect(workers, hasLength(2));
-        expect(workers.last.voiceJob.card?.trusted, _fast.card);
+        final use = workers.last.voiceJob.card;
+        expect(use?.trusted, _fast.card);
+        expect(use?.processorTook, _fast.processorTook);
 
         // It is remembered.
         container.dispose();
@@ -396,6 +408,27 @@ void main() {
       });
     }
 
+    test('elle s’arrête en route : le processeur continue sans elle', () async {
+      await container
+          .read(graphicsCardProvider.notifier)
+          .record(KaraokeModel.voice, _fast);
+      await turnOn();
+      workers.single
+        ..open(count: 3)
+        ..say(const CardStopped('device lost'));
+      await settle();
+      // Nothing is done again.
+      expect(workers.single.isRunning, isTrue);
+      expect(state().failure, isNull);
+      expect((await card()).isAside, isTrue);
+      await removeVoice();
+      workers.single.say(const WorkFinished());
+      await settle();
+      expect(state().isVoiceGone, isTrue);
+      expect(workers, hasLength(2));
+      expect(workers.last.voiceJob.card, isNull);
+    });
+
     test('ce qui n’est pas de sa faute est dit comme avant', () async {
       await container
           .read(graphicsCardProvider.notifier)
@@ -434,6 +467,25 @@ void main() {
       container.dispose();
       start(module: 'plus récent');
       expect((await card()).trials, isEmpty);
+    });
+
+    test('jugée seule par Musync 2.16, elle est réessayée', () async {
+      SharedPreferences.setMockInitialValues({
+        'karaoke_card_trials': jsonEncode({
+          'module': 'module'.length,
+          KaraokeModel.voice.name: const CardTrial(
+            card: 'GeForce 940M',
+            isRight: true,
+            took: Duration(milliseconds: 2600),
+            processorTook: Duration(milliseconds: 2600),
+          ),
+        }),
+      });
+      container.dispose();
+      start();
+      final use = (await card()).useFor(KaraokeModel.voice);
+      expect(use, isNotNull);
+      expect(use?.trusted, isNull);
     });
 
     test('sans son module, tout se fait comme avant', () async {
@@ -572,12 +624,18 @@ void main() {
       final trial = events.whereType<CardTried>().single.trial;
       expect((trial.card, trial.isRight), ('', false));
       expect(trial.error, isNotEmpty);
+      final onProcessor = instrumentalIn(folder);
+
+      // It was there before.
       final trusted = await separateOnCard(
         folder,
         trusted: 'Carte',
         module: absent,
       );
-      expect((trusted.single as WorkFailed).cause, WorkFailure.model);
+      expect(trusted.last, isA<WorkFinished>());
+      expect(trusted.whereType<CardStopped>().single.message, isNotEmpty);
+      expect(trusted.whereType<TryingCard>(), isEmpty);
+      expect(instrumentalIn(folder), onProcessor);
     });
   });
 }

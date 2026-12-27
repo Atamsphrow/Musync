@@ -3,8 +3,7 @@ library;
 
 import 'dart:typed_data';
 
-/// What came of giving the same work to the graphics card and to the
-/// processor.
+/// What came of doing the same work with the graphics card, and without.
 class CardTrial {
   const CardTrial({
     required this.card,
@@ -52,18 +51,21 @@ class CardTrial {
   /// Whether it answered as the processor did.
   final bool isRight;
 
+  /// How long the work took with it.
   final Duration took;
+
+  /// And how long the processor took on its own.
   final Duration processorTook;
 
   /// What went wrong, for the log.
   final String? error;
 
-  /// How many times faster than the processor it is.
+  /// How many times faster the work goes with it.
   double get speedUp =>
       processorTook.inMicroseconds / (took.inMicroseconds.clamp(1, 1 << 62));
 
-  /// Under this, it is not worth slowing down what the screen shows.
-  static const double _leastSpeedUp = 1.5;
+  /// Under this, nobody would notice.
+  static const double _leastSpeedUp = 1.15;
 
   bool get isWorthIt => isRight && speedUp >= _leastSpeedUp;
 

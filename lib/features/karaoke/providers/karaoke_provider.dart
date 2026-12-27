@@ -547,6 +547,8 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
       case (_, CardTried(:final trial)):
         work.trying = null;
         unawaited(_card.record(work.model, trial));
+      case (_, CardStopped(:final message)):
+        unawaited(_card.setAside(message));
       case (_, WorkFinished()):
         unawaited(_end(work));
       case (_, final WorkFailed failure):

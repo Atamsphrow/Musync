@@ -13,15 +13,20 @@ import 'package:musync/features/karaoke/engine/worker_messages.dart';
 /// song, or will be by the time the ear gets there: it must not come back
 /// halfway through.
 class RemovalProgress {
-  RemovalProgress(InstrumentalOpened opened)
-    : _plan = SeparationPlan(length: opened.length, segment: opened.segment);
+  /// [pace]: how long a segment usually takes on this computer, if known.
+  RemovalProgress(InstrumentalOpened opened, {Duration? pace})
+    : _plan = SeparationPlan(length: opened.length, segment: opened.segment),
+      _pace = pace ?? const Duration(seconds: 3);
 
-  /// How far ahead of the ear the voice has to be gone: the player reads the
-  /// file more than a second in advance.
-  static const Duration _lead = Duration(seconds: 4);
+  /// How far ahead of the ear the voice has to be gone, at least.
+  static const Duration _smallestLead = Duration(seconds: 4);
 
-  /// Under this, it is about to be heard again.
+  /// Under this, it is about to be heard again: the player reads the file more
+  /// than a second in advance.
   static const Duration _leastLead = Duration(milliseconds: 1500);
+
+  /// What the next segment may be late by.
+  static const Duration _lateness = Duration(milliseconds: 500);
 
   /// What the work may be late by on what is left of it.
   static const double _delay = 1.25;
@@ -32,11 +37,22 @@ class RemovalProgress {
   final SeparationPlan _plan;
 
   /// How long one segment takes, as of late. A guess to begin with.
-  Duration _pace = const Duration(seconds: 3);
+  Duration _pace;
   bool _isPaceKnown = false;
+
+  /// How long until the next segment is done.
+  late Duration _next = _pace;
+
+  /// How far ahead of the ear the voice has to be gone: until the next segment
+  /// is done, too.
+  Duration get _lead {
+    final lead = _next + _lateness + _leastLead;
+    return lead > _smallestLead ? lead : _smallestLead;
+  }
 
   void add(SegmentDone event) {
     _plan.markDone(event.index);
+    _next = event.next;
     _pace = _isPaceKnown ? _pace * 0.7 + event.took * 0.3 : event.took;
     _isPaceKnown = true;
   }

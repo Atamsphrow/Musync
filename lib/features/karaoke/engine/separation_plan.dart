@@ -61,15 +61,13 @@ class SeparationPlan {
   int _segmentAt(int sample) => (sample ~/ _stride).clamp(0, count - 1);
 
   /// What to do next for someone listening at [sample]: what they are about
-  /// to hear, up to the end, then what comes before. Null when all is done, or
-  /// taken.
-  int? nextFor(int sample) {
+  /// to hear, up to the end, then what comes before. The [spared] first ones
+  /// are left to others. Null when nothing else is left to do.
+  int? nextFor(int sample, {int spared = 0}) {
     final current = _segmentAt(sample);
-    for (var i = 0; i < count; i++) {
-      final index = (current + i) % count;
-      if (!_done.contains(index) && !_taken.contains(index)) return index;
-    }
-    return null;
+    return [for (var i = 0; i < count; i++) (current + i) % count]
+        .where((index) => !_done.contains(index) && !_taken.contains(index))
+        .elementAtOrNull(spared);
   }
 
   /// What will not change any more now that [index] is done, and still could

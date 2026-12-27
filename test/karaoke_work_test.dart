@@ -86,6 +86,39 @@ void main() {
       expect(after(36, slow).isClearFrom(at, already: false), isTrue);
     });
 
+    test('ni avant de pouvoir attendre le passage suivant', () {
+      // Clear up to 19.5 s. The next segment is done in time, but for what
+      // the player reads in advance and some delay.
+      const slow = Duration(seconds: 4);
+      bool isClear(RemovalProgress progress, double at) => progress.isClearFrom(
+        Duration(milliseconds: (at * 1000).round()),
+        already: false,
+      );
+      expect(isClear(after(3, slow), 13.4), isTrue);
+      expect(isClear(after(3, slow), 13.6), isFalse);
+      // Two at work: one is done every two seconds, but not on the dot.
+      final together = RemovalProgress(opened);
+      for (var i = 0; i < 3; i++) {
+        together.add(SegmentDone(i, const Duration(seconds: 2), next: slow));
+      }
+      expect(isClear(together, 13.4), isTrue);
+      expect(isClear(together, 13.6), isFalse);
+      expect(isClear(after(3, const Duration(seconds: 2)), 13.6), isTrue);
+    });
+
+    test('l’allure de l’ordinateur est connue d’avance, ou devinée', () {
+      Duration wait(Duration? pace) => RemovalProgress(
+        opened,
+        pace: pace,
+      ).waitFrom(Duration.zero, playing: true);
+      expect(wait(null), wait(const Duration(seconds: 3)));
+      expect(wait(null), const Duration(seconds: 6));
+      expect(
+        wait(const Duration(seconds: 5)),
+        greaterThan(const Duration(seconds: 20)),
+      );
+    });
+
     test('dit combien de temps attendre', () {
       const fast = Duration(seconds: 2);
       expect(after(3, fast).waitFrom(at, playing: true), Duration.zero);

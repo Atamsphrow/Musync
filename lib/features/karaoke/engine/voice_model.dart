@@ -3,7 +3,6 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:musync/features/karaoke/engine/card_trial.dart';
 import 'package:musync/features/karaoke/engine/demucs_spectrogram.dart';
 import 'package:musync/features/karaoke/engine/heavy_network.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
@@ -66,12 +65,6 @@ class DemucsVoiceModel implements VoiceModel {
       wave.dispose();
     }
   }
-
-  /// As those of [HeavyNetwork].
-  bool get isOnCard => _network.isOnCard;
-  String? findCard(String module) => _network.findCard(module);
-  CardTrial tryCard() =>
-      _network.tryCard({'mix': _sound.shape, 'mag': _spectrum.shape}, _answers);
 
   static Float32List _voiceOf(OnnxTensor stems) {
     final size = stems.floats.length ~/ stems.shape[1];

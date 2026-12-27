@@ -82,7 +82,11 @@ Future<void> _writeLyrics(
   await probeCard(
     job.card,
     say,
-    find: (module) => writer.use((it) => it.listener.model.findCard(module)),
-    attempt: () => writer.use((it) => it.listener.model.tryCard()),
+    find: (module) => writer.use(_findingCard(module)),
+    attempt: (_) => writer.use((it) => it.listener.model.tryCard()),
   );
 }
+
+/// Takes nothing else along: what the work above holds cannot leave it.
+String? Function(LyricsWriter) _findingCard(String module) =>
+    (writer) => writer.listener.model.findCard(module);

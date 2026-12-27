@@ -87,6 +87,9 @@ class LyricsDesk {
   /// How long to allow for [advance].
   Duration get cost => _took * _delay;
 
+  /// Whether it has listened to a passage already.
+  bool get hasBegun => _hasTaken;
+
   /// Whether there is anything to do for now.
   bool get hasWork => _isBehind || _left.isNotEmpty;
 

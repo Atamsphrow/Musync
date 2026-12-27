@@ -52,6 +52,7 @@ class GraphicsCardState {
       final trial when trial.isWorthIt => CardUse(
         module: module,
         trusted: trial.card,
+        processorTook: trial.processorTook,
       ),
       _ => null,
     };
@@ -137,7 +138,7 @@ class GraphicsCardNotifier extends AsyncNotifier<GraphicsCardState> {
   }
 
   /// The trials [saved], unless they were made with another version of
-  /// [module].
+  /// [module], or otherwise than now.
   static Map<KaraokeModel, CardTrial> _trialsIn(String? saved, File module) {
     final Object? json;
     try {
@@ -152,6 +153,7 @@ class GraphicsCardNotifier extends AsyncNotifier<GraphicsCardState> {
     };
   }
 
-  /// Its size tells one version from another.
-  static int _versionOf(File module) => module.lengthSync();
+  /// Its size tells one version from another. The card is tried together with
+  /// the processor: it was on its own before.
+  static String _versionOf(File module) => 'ensemble ${module.lengthSync()}';
 }

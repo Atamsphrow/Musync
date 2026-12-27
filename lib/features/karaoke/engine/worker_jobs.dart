@@ -6,11 +6,21 @@ import 'dart:convert';
 
 /// The graphics card as a job may use it.
 class CardUse {
-  const CardUse({required this.module, this.trusted});
+  const CardUse({required this.module, this.trusted, this.processorTook});
 
   static CardUse? _fromJson(Object? json) => switch (json) {
-    {'module': final String module, 'trusted': final String? trusted} =>
-      CardUse(module: module, trusted: trusted),
+    {
+      'module': final String module,
+      'trusted': final String? trusted,
+      'processorTook': final int? processorTook,
+    } =>
+      CardUse(
+        module: module,
+        trusted: trusted,
+        processorTook: processorTook == null
+            ? null
+            : Duration(milliseconds: processorTook),
+      ),
     _ => null,
   };
 
@@ -21,7 +31,14 @@ class CardUse {
   /// other, and says what came of it.
   final String? trusted;
 
-  Map<String, Object?> toJson() => {'module': module, 'trusted': trusted};
+  /// How long the processor took on its own for what the card was tried with.
+  final Duration? processorTook;
+
+  Map<String, Object?> toJson() => {
+    'module': module,
+    'trusted': trusted,
+    'processorTook': processorTook?.inMilliseconds,
+  };
 }
 
 /// How the lyrics of a song are to be written.

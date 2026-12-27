@@ -25,8 +25,16 @@ sealed class WorkerEvent {
     return switch (json) {
       {'opened': final int length, 'segment': final int segment} =>
         InstrumentalOpened(length: length, segment: segment),
-      {'done': final int index, 'milliseconds': final int milliseconds} =>
-        SegmentDone(index, Duration(milliseconds: milliseconds)),
+      {
+        'done': final int index,
+        'took': final int took,
+        'next': final int next,
+      } =>
+        SegmentDone(
+          index,
+          Duration(milliseconds: took),
+          next: Duration(milliseconds: next),
+        ),
       {'listened': final num share} => LyricsProgress(share.toDouble()),
       {'draft': final draft} => LyricsDrafted(WrittenLyrics.fromJson(draft)),
       {'lyrics': final lyrics} => LyricsWritten(WrittenLyrics.fromJson(lyrics)),
@@ -37,6 +45,7 @@ sealed class WorkerEvent {
         null => null,
         final trial => CardTried(trial),
       },
+      {'stopped': final String message} => CardStopped(message),
       {'finished': true} => const WorkFinished(),
       {'failed': final String cause, 'message': final String message} =>
         WorkFailed(_causeNamed(cause), message),
@@ -66,15 +75,22 @@ class InstrumentalOpened extends WorkerEvent {
 
 /// The voice is gone from one more segment.
 class SegmentDone extends WorkerEvent {
-  const SegmentDone(this.index, this.took);
+  const SegmentDone(this.index, this.took, {Duration? next})
+    : next = next ?? took;
 
   final int index;
+
+  /// How long one takes, all in all: several may be seen to at the same time.
   final Duration took;
+
+  /// How long it may be until the next one is done.
+  final Duration next;
 
   @override
   Map<String, Object?> _toJson() => {
     'done': index,
-    'milliseconds': took.inMilliseconds,
+    'took': took.inMilliseconds,
+    'next': next.inMilliseconds,
   };
 }
 
@@ -141,6 +157,18 @@ class CardTried extends WorkerEvent {
 
   @override
   Map<String, Object?> _toJson() => {'tried': trial};
+}
+
+/// The graphics card has failed at what it could do: the processor does the
+/// rest alone.
+class CardStopped extends WorkerEvent {
+  const CardStopped(this.message);
+
+  /// For the log: technical, in English.
+  final String message;
+
+  @override
+  Map<String, Object?> _toJson() => {'stopped': message};
 }
 
 class WorkFinished extends WorkerEvent {
