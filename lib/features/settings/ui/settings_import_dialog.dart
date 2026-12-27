@@ -137,7 +137,9 @@ Future<void> importSettings(BuildContext context) async {
 String _summary(ImportReport report) {
   final parts = [
     for (final file in report.appliedFiles) _fileLabels[file] ?? file,
-    if (report.appliedPreferences.contains('bubble_lines')) 'Bulle flottante',
+    // The bubble is the phone's: its file may well be read on a PC.
+    if (!isDesktop && report.appliedPreferences.contains('bubble_lines'))
+      'Bulle flottante',
     if (report.appliedPreferences.contains('last_song_path')) 'Dernier morceau',
     if (report.appliedPreferences.contains(FavoritesStore.prefsKey)) 'Favoris',
   ];
@@ -181,7 +183,7 @@ class _ImportConfirmDialog extends StatelessWidget {
         else
           _fileLabels[file] ?? file,
       for (final entry in bundle.preferences.entries)
-        if (entry.key == 'bubble_lines')
+        if (!isDesktop && entry.key == 'bubble_lines')
           'Bulle flottante : ${entry.value} lignes',
       if (bundle.preferences.containsKey('last_song_path')) 'Dernier morceau',
       if (favorites is List) 'Favoris : ${_tracks(favorites.length)}',

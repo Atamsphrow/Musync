@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:musync/core/id3/write_failure.dart';
 import 'package:musync/core/utils/swap_file.dart';
 import 'package:musync/core/id3/audio_container.dart';
 import 'package:musync/core/id3/id3_tag.dart';
@@ -234,7 +235,7 @@ class Id3Writer {
         await _rewriteFile(file, newTag, originalLength, tag.audioOffset);
       }
     } on FileSystemException catch (e) {
-      throw Id3WriteException(_describeWriteFailure(e), e);
+      throw Id3WriteException(describeWriteFailure(e), e);
     }
   }
 
@@ -774,46 +775,6 @@ class Id3Writer {
     } catch (_) {
       // Best effort — the write goes ahead regardless.
     }
-  }
-
-  /// Turns an OS error into something the user can act on.
-  ///
-  /// Every one of these is a situation only they can resolve, and the raw
-  /// message ("Errno = 28") tells them nothing about which. Naming the cause is
-  /// the difference between "the app is broken" and "the phone is full".
-  static String _describeWriteFailure(FileSystemException e) {
-    return switch (e.osError?.errorCode) {
-      // Scoped storage's answer for a file the app can read but has no write
-      // grant on — by far the most common failure here.
-      13 || 1 =>
-        'Écriture refusée par Android. Autorisez l\'accès à tous les fichiers '
-            'pour que Musync puisse modifier les tags.',
-
-      // ENOSPC. The rewrite path needs room for a second copy of the track
-      // before the rename swaps it in, so this can happen on a phone that still
-      // looks like it has a little space left.
-      28 =>
-        'Espace insuffisant sur l\'appareil. L\'enregistrement écrit une copie '
-            'temporaire du morceau avant de la substituer à l\'original, il '
-            'faut donc brièvement deux fois sa taille.',
-
-      // EROFS — an SD card mounted read-only, usually.
-      30 =>
-        'Ce support est en lecture seule. Le fichier ne peut pas être modifié '
-            'là où il se trouve.',
-
-      // ETXTBSY / EBUSY.
-      16 || 26 =>
-        'Le fichier est utilisé par une autre application. Fermez-la et '
-            'réessayez.',
-
-      // ENOENT, between the existence check and the write.
-      2 =>
-        'Le fichier a disparu pendant l\'enregistrement. Relancez l\'analyse '
-            'de la bibliothèque.',
-
-      _ => 'Écriture impossible : ${e.osError?.message ?? e.message}',
-    };
   }
 
   /// Decides what goes into the plain frame.

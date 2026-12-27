@@ -7,6 +7,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/settings/ui/appearance_tab.dart';
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:flutter/services.dart';
@@ -38,7 +39,8 @@ class _SettingsScreenState extends State<SettingsScreen>
   /// The debug Journal tab stays hidden until revealed with a long-press on
   /// the title — it is a troubleshooting tool, not a daily setting. The
   /// long-press also jumps straight to it.
-  bool _showJournal = false;
+  /// A mouse has no such habit: on a PC the tab is always there.
+  bool _showJournal = isDesktop;
 
   /// Owned controller instead of DefaultTabController: revealing the Journal
   /// changes the tab count, and swapping a DefaultTabController via ValueKey
@@ -49,7 +51,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 6, vsync: this);
+    _tabController = TabController(length: _showJournal ? 7 : 6, vsync: this);
   }
 
   @override
@@ -684,7 +686,8 @@ class _DebugTabState extends State<_DebugTab> {
                 onSelectionChanged: (s) => setState(() => _floor = s.first),
               ),
             ),
-            const _AudioDiagnostic(),
+            // Android's own notification, and Android's own settings.
+            if (!isDesktop) const _AudioDiagnostic(),
             const Divider(height: 1),
             Expanded(
               child: entries.isEmpty
@@ -696,8 +699,9 @@ class _DebugTabState extends State<_DebugTab> {
                               ? 'Tout ce qui échoue dans l\'app arrive ici : '
                                     'erreurs d\'écriture des tags, plantages, '
                                     'échecs réseau, et même ceux dont l\'app se '
-                                    'remet seule — invisibles autrement sur un '
-                                    'téléphone.'
+                                    'remet seule'
+                                    '${isDesktop ? '.' : ' — invisibles '
+                                              'autrement sur un téléphone.'}'
                               : 'Rien à ce niveau. Choisissez « Tout » pour voir '
                                     'les $hidden entrée(s) masquée(s).',
                           textAlign: TextAlign.center,

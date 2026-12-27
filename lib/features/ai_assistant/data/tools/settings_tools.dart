@@ -11,6 +11,8 @@ import 'package:musync/features/ai_assistant/data/app_knowledge.dart';
 import 'package:musync/features/settings/data/lyrics_appearance.dart';
 import 'package:musync/features/settings/data/lyrics_source_config.dart';
 import 'package:musync/features/bubble/providers/bubble_provider.dart';
+import 'package:musync/core/platform/desktop_window.dart';
+import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
 import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
 import 'package:musync/features/settings/providers/settings_provider.dart';
 
@@ -158,7 +160,7 @@ class AppHelpTool extends AiTool {
         'chose.',
       );
     }
-    return AiToolResult.ok(article.text);
+    return AiToolResult.ok(article.textHere);
   }
 }
 
@@ -173,9 +175,10 @@ class CloseAppTool extends AiTool {
   String get name => 'close_app';
 
   @override
-  String get description =>
-      'Ferme l’application Musync (comme le bouton retour système sur '
-      'l’écran d’accueil). Sans argument. (Android uniquement)';
+  String get description => isDesktop
+      ? 'Ferme l’application Musync. Sans argument.'
+      : 'Ferme l’application Musync (comme le bouton retour système sur '
+            'l’écran d’accueil). Sans argument. (Android uniquement)';
 
   @override
   Map<String, Object?> get parametersSchema => {
@@ -205,6 +208,11 @@ class CloseAppTool extends AiTool {
         'application à se fermer elle-même.',
       );
     }
+    if (isDesktop) {
+      // Vraiment, même avec l'icône près de l'horloge.
+      await ctx.ref.read(desktopWindowProvider).quit();
+      return AiToolResult.ok('Application fermée.');
+    }
     // Comme le bouton système : l'activité se termine, le processus suit.
     SystemNavigator.pop();
     return AiToolResult.ok('Application fermée.');
@@ -224,10 +232,13 @@ class ToggleBubbleTool extends AiTool {
   String get name => 'toggle_bubble';
 
   @override
-  String get description =>
-      'Active ou désactive la bulle flottante de paroles (bascule). Sans '
-      'argument. La bulle ne s’affiche que par-dessus les autres applis, '
-      'jamais dans Musync. (Android uniquement)';
+  String get description => isDesktop
+      ? 'Affiche ou ferme les paroles flottantes (bascule), une petite '
+            'fenêtre au-dessus des autres. Musync se réduit quand elle '
+            's’ouvre. Sans argument.'
+      : 'Active ou désactive la bulle flottante de paroles (bascule). Sans '
+            'argument. La bulle ne s’affiche que par-dessus les autres '
+            'applis, jamais dans Musync. (Android uniquement)';
 
   @override
   Map<String, Object?> get parametersSchema => {
@@ -239,19 +250,16 @@ class ToggleBubbleTool extends AiTool {
   Future<String> describeAction(
     AiToolContext ctx,
     Map<String, Object?> args,
-  ) async =>
-      'Basculer la bulle flottante.';
+  ) async => isDesktop
+      ? 'Afficher ou fermer les paroles flottantes.'
+      : 'Basculer la bulle flottante.';
 
   @override
   Future<AiToolResult> execute(
     AiToolContext ctx,
     Map<String, Object?> args,
   ) async {
-    if (isDesktop) {
-      return AiToolResult.fail(
-        'La bulle flottante n’existe pas encore sur ordinateur.',
-      );
-    }
+    if (isDesktop) return _toggleFloatingLyrics(ctx.ref);
     if (Platform.isIOS) {
       return AiToolResult.fail(
         'Non disponible sur iPhone : iOS n’autorise pas les fenêtres '
@@ -277,6 +285,21 @@ class ToggleBubbleTool extends AiTool {
       case BubbleStart.failed:
         return AiToolResult.fail('La bulle n’a pas pu démarrer.');
     }
+  }
+
+  /// Sur ordinateur, la fenêtre qui en tient lieu.
+  Future<AiToolResult> _toggleFloatingLyrics(Ref ref) async {
+    final wasShown = ref.read(floatingLyricsProvider);
+    await ref.read(floatingLyricsProvider.notifier).toggle();
+    if (ref.read(floatingLyricsProvider)) {
+      return AiToolResult.ok('Paroles flottantes affichées.');
+    }
+    return wasShown
+        ? AiToolResult.ok('Paroles flottantes fermées.')
+        : AiToolResult.fail(
+            'Les paroles flottantes ne se sont pas ouvertes : lancez d’abord '
+            'un morceau.',
+          );
   }
 }
 

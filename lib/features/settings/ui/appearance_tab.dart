@@ -195,7 +195,7 @@ class AppearanceTab extends ConsumerWidget {
         Text('Couleur des paroles', style: textTheme.titleSmall),
         const SizedBox(height: 4),
         Text(
-          'Écran Lecture en cours',
+          isDesktop ? 'Dans Musync' : 'Écran Lecture en cours',
           style: textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
@@ -218,7 +218,7 @@ class AppearanceTab extends ConsumerWidget {
         ),
         const SizedBox(height: 16),
         Text(
-          'Bulle flottante (choix séparé)',
+          isDesktop ? 'Paroles flottantes' : 'Bulle flottante (choix séparé)',
           style: textTheme.bodySmall,
         ),
         const SizedBox(height: 8),

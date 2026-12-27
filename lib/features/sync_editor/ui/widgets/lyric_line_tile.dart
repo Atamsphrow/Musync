@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:musync/core/id3/lrc_parser.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
+import 'package:musync/core/platform/desktop.dart';
 
 /// Step of a line's own nudge buttons, in milliseconds.
 ///
@@ -231,7 +232,9 @@ class _TimestampChip extends StatelessWidget {
     final isPlaced = !_isCleared;
 
     return Tooltip(
-      message: 'Toucher pour saisir l\'heure, appui long pour caler',
+      message: isDesktop
+          ? 'Cliquer pour saisir l’heure, clic droit pour caler'
+          : 'Toucher pour saisir l\'heure, appui long pour caler',
       child: Material(
         color: isPlaced
             ? scheme.primaryContainer
@@ -241,6 +244,7 @@ class _TimestampChip extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
+          onSecondaryTap: onLongPress,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             child: Text(

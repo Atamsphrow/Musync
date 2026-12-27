@@ -294,10 +294,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   Future<void> _locateCurrentSong() async {
     final song = ref.read(currentSongProvider);
     if (song == null || !mounted) {
-      DebugLog.instance.info('Appui long', 'abandon : pas de morceau en cours');
+      DebugLog.instance.info('Retrouver', 'abandon : pas de morceau en cours');
       return;
     }
-    DebugLog.instance.info('Appui long', 'départ : ${song.filePath}');
+    DebugLog.instance.info('Retrouver', 'départ : ${song.filePath}');
 
     // The track is located in « Morceaux »: bring that view back first.
     if (_section != LibrarySection.songs) {
@@ -314,7 +314,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     final status =
         await ref.read(lyricsStatusScannerProvider).statusOf(song.filePath);
     if (!mounted) return;
-    DebugLog.instance.info('Appui long', 'statut=$status');
+    DebugLog.instance.info('Retrouver', 'statut=$status');
     _tabController.animateTo(LyricsStatus.values.indexOf(status));
     ref.read(libraryTabProvider.notifier).state = status;
 
@@ -334,7 +334,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       await Future.delayed(const Duration(milliseconds: 100));
     }
     DebugLog.instance.info(
-      'Appui long',
+      'Retrouver',
       'statuts ${settled ? 'établis' : 'NON établis après 5 s'} '
       '(${scanWatch.elapsedMilliseconds} ms)',
     );
@@ -389,14 +389,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     }
     final index = settledIndex;
     DebugLog.instance.info(
-      'Appui long',
+      'Retrouver',
       'settle: index=$index (dernier vu=$lastIndex), '
       'lignes=$lastCount, itérations=$iterations, '
       'hasClients=${controller.hasClients}, '
       'extent=${controller.hasClients ? controller.position.maxScrollExtent.toStringAsFixed(0) : 'n/a'}',
     );
     if (index == null || !mounted) {
-      DebugLog.instance.info('Appui long', 'abandon : liste jamais stabilisée');
+      DebugLog.instance.info('Retrouver', 'abandon : liste jamais stabilisée');
       return;
     }
 
@@ -417,12 +417,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       final target = (kLibraryListHeaderHeight + useIndex * rowH)
           .clamp(0.0, controller.position.maxScrollExtent);
       DebugLog.instance.info(
-        'Appui long',
+        'Retrouver',
         'saut : index=$useIndex, cible=${target.toStringAsFixed(0)}',
       );
       controller.jumpTo(target);
     } else {
-      DebugLog.instance.info('Appui long', 'abandon : contrôleur détaché');
+      DebugLog.instance.info('Retrouver', 'abandon : contrôleur détaché');
     }
     // The outline has served its flash: drop it so later rebuilds don't
     // carry a stale one. A cancellable, re-armable timer: a second locate
@@ -1900,7 +1900,8 @@ class _ScanFailed extends StatelessWidget {
       icon: Icons.error_outline,
       title: 'Analyse impossible',
       message:
-          'Musync n’a pas pu lire la musique de l’appareil. Réessayez ; si '
+          'Musync n’a pas pu lire la musique '
+          '${isDesktop ? 'de ce PC' : 'de l’appareil'}. Réessayez ; si '
           'le problème continue, le détail est dans Paramètres › Journal.'
           '\n\nDétail : '
           '${detail.length > 160 ? '${detail.substring(0, 160)}…' : detail}',

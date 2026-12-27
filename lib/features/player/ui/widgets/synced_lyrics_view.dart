@@ -383,6 +383,17 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           itemExtentBuilder: (index, _) => _extentAt(index),
           itemBuilder: (context, index) {
             final isCurrent = index == currentIndex;
+            final song = widget.song;
+            final nudge = song == null
+                ? null
+                : () => showNudgeLineSheet(
+                    context,
+                    ref,
+                    filePath: song.filePath,
+                    synced: widget.lyrics,
+                    unsynced: widget.unsynced,
+                    index: index,
+                  );
             return InkWell(
               // Non-null: this view renders SyncedLyrics, which is timed-only.
               onTap: () => _seekTo(widget.lyrics.lines[index].timestamp!),
@@ -390,16 +401,9 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
               // without opening the full sync editor. The editor stays
               // available from the player's "Ajuster la synchronisation"
               // menu entry.
-              onLongPress: widget.song == null
-                  ? null
-                  : () => showNudgeLineSheet(
-                        context,
-                        ref,
-                        filePath: widget.song!.filePath,
-                        synced: widget.lyrics,
-                        unsynced: widget.unsynced,
-                        index: index,
-                      ),
+              onLongPress: nudge,
+              // The same with a mouse.
+              onSecondaryTap: nudge,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Align(

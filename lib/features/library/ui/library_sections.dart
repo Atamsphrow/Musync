@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/library/providers/library_selection_provider.dart';
 import 'package:musync/features/library/providers/favorites_provider.dart';
 import 'package:musync/features/library/providers/listening_history_provider.dart';
@@ -72,11 +73,14 @@ class FavoritesSection extends ConsumerWidget {
       (songs) => SongCollectionList(
         songs: songs,
         queueName: 'Favoris',
-        empty: const CollectionEmptyState(
+        empty: CollectionEmptyState(
           icon: Icons.favorite_border,
           title: 'Aucun favori',
-          message: 'Touchez « Favori » dans Lecture en cours pour retrouver '
-              'un morceau ici.',
+          message: isDesktop
+              ? 'Cliquez sur le cœur, en bas, pour retrouver ici le morceau '
+                    'en cours.'
+              : 'Touchez « Favori » dans Lecture en cours pour retrouver '
+                    'un morceau ici.',
         ),
       ),
     );

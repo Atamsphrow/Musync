@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:musync/core/id3/write_failure.dart';
 import 'package:musync/core/utils/swap_file.dart';
 import 'package:musync/core/id3/audio_container.dart';
 import 'package:musync/core/id3/tag_metadata.dart';
@@ -1129,21 +1130,10 @@ class M4aWriter {
     return b;
   }
 
-  /// Turns an OS error into something the user can act on.
-  static String _describeWriteFailure(Object e) {
-    if (e is FileSystemException) {
-      return switch (e.osError?.errorCode) {
-        13 || 1 =>
-          'Écriture refusée par Android. Autorisez l\'accès à tous les fichiers '
-              'pour que Musync puisse modifier les tags.',
-        28 =>
-          'Stockage plein : l\'écriture sûre a besoin de place pour une copie '
-              'temporaire du morceau.',
-        _ => 'Écriture impossible : ${e.osError?.message ?? e.message}',
-      };
-    }
-    return 'Écriture impossible : $e';
-  }
+  static String _describeWriteFailure(Object error) =>
+      error is FileSystemException
+      ? describeWriteFailure(error)
+      : 'Écriture impossible : $error';
 }
 
 class _AtomHeader {

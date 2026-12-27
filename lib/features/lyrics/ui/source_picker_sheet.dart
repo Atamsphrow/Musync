@@ -14,6 +14,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/lyrics/data/filename_guess.dart';
 import 'package:musync/features/lyrics/data/lyrics_source_health.dart';
 import 'package:musync/features/lyrics/providers/search_provider.dart';
@@ -137,7 +138,7 @@ class _SourcePickerSheetState extends ConsumerState<_SourcePickerSheet> {
                     final minutes = (setAside.inSeconds / 60).ceil();
                     subtitle =
                         'Mise de côté · réessai dans $minutes min — '
-                        'toucher pour forcer';
+                        '${isDesktop ? 'cliquer' : 'toucher'} pour forcer';
                   } else if (fromSource.isNotEmpty) {
                     final n = fromSource.length;
                     final wordTimed = fromSource.any((r) => r.hasWordTimings);

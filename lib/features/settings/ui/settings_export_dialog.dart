@@ -176,11 +176,11 @@ class _ExportDialogState extends State<_ExportDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             "Crée un fichier JSON à l'emplacement que tu choisis, avec la "
-            "lecture, les sources de paroles, les fournisseurs IA, la bulle "
-            "flottante, les favoris, l'historique d'écoute, les paroles mot à "
-            "mot "
+            "lecture, les sources de paroles, les fournisseurs IA, "
+            "${isDesktop ? 'l’apparence des paroles' : 'la bulle flottante'}, "
+            "les favoris, l'historique d'écoute, les paroles mot à mot "
             "et l'historique des sauvegardes de tags (pour annuler une "
             'écriture après réinstallation).',
           ),
