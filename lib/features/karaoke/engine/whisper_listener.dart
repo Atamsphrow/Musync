@@ -67,6 +67,10 @@ class WhisperListener {
   // As OpenAI does: when the text goes round in circles, or Whisper does not
   // believe in it, another try leaves more and more to chance.
   static const List<double> _temperatures = [0, 0.2, 0.4, 0.6, 0.8];
+
+  /// After going round in circles, it only does so again with less than this;
+  /// then it finds its way out about every other time.
+  static const List<double> _waysOut = [0.6, 0.6, 0.6, 0.8, 0.8];
   static const double _mostRepeated = 2.4;
   static const double _leastCertain = -1;
 
@@ -76,17 +80,23 @@ class WhisperListener {
     required String language,
     required double seconds,
   }) {
-    late HeardText best;
-    for (final temperature in _temperatures) {
-      final text = _write(heard, language, seconds, temperature);
-      if (temperature == 0 || text.certainty > best.certainty) best = text;
+    HeardText? best;
+    final left = [..._temperatures];
+    while (left.isNotEmpty) {
+      final text = _write(heard, language, seconds, left.removeAt(0));
+      if (best == null && text.isStuck) {
+        left
+          ..clear()
+          ..addAll(_waysOut);
+      }
+      if (best == null || text.certainty > best.certainty) best = text;
       if (!text.isStuck &&
           text.certainty >= _leastCertain &&
           _repetitionIn(text.tokens) <= _mostRepeated) {
         return text;
       }
     }
-    return best;
+    return best!;
   }
 
   double _repetitionIn(List<int> tokens) {
