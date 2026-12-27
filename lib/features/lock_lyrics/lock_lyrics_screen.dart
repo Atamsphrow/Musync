@@ -17,6 +17,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/router/app_router.dart';
 import 'package:musync/core/services/screen_awake.dart';
+import 'package:musync/core/ui/line_change.dart';
 import 'package:musync/features/lock_lyrics/lock_lyrics_platform.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/notification_lyric_line.dart';
@@ -350,30 +351,42 @@ class _LockLyricsScreenState extends ConsumerState<LockLyricsScreen>
                   offset: _shift,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 28),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _CurrentLine(
-                          synced: raw,
-                          index: index,
-                          fallback: lines.current,
-                          opacity: opacity,
-                        ),
-                        if (settings.lockShowNext && lines.next != null) ...[
-                          const SizedBox(height: 20),
-                          Text(
-                            lines.next!,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Colors.white.withValues(
-                                alpha: opacity * 0.45,
-                              ),
-                              fontSize: 20,
-                              height: 1.3,
+                    // A line of more or fewer rows makes room softly.
+                    child: AnimatedSize(
+                      duration: LineChange.comesIn,
+                      curve: Curves.easeOutCubic,
+                      clipBehavior: Clip.none,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          LineChange(
+                            id: (song?.id, index),
+                            child: _CurrentLine(
+                              synced: raw,
+                              index: index,
+                              fallback: lines.current,
+                              opacity: opacity,
                             ),
                           ),
+                          if (settings.lockShowNext && lines.next != null) ...[
+                            const SizedBox(height: 20),
+                            LineChange(
+                              id: (song?.id, index),
+                              child: Text(
+                                lines.next!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(
+                                    alpha: opacity * 0.45,
+                                  ),
+                                  fontSize: 20,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),

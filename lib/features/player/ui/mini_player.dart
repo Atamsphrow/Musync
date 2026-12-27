@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:musync/core/router/app_router.dart';
+import 'package:musync/core/ui/line_change.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
+import 'package:musync/features/player/ui/widgets/lyric_row.dart';
 import 'package:musync/features/player/ui/widgets/player_controls.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/settings/data/lyrics_appearance.dart';
@@ -315,28 +317,26 @@ class _MiniLyricLine extends ConsumerWidget {
     // Follows the Apparence settings — color, italic, serif, alignment —
     // all except the size, which stays mini-player small.
     final appearance = ref.watch(lyricsAppearanceProvider);
-    final textAlign = switch (appearance.textAlign) {
-      LyricsTextAlign.left => TextAlign.left,
-      LyricsTextAlign.center => TextAlign.center,
-      LyricsTextAlign.right => TextAlign.right,
-    };
-    final line = Padding(
+    return Padding(
       padding: const EdgeInsets.fromLTRB(16, 3, 16, 1),
-      child: Text(
-        text,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        textAlign: textAlign,
-        style: textTheme.bodySmall?.copyWith(
-          color: lyricsActiveColor(context, appearance),
-          fontStyle:
-              appearance.italic ? FontStyle.italic : FontStyle.normal,
-          fontFamily:
-              appearance.fontStyle == LyricsFontStyle.stylized ? 'serif' : null,
+      child: LineChange(
+        id: (song?.id, index),
+        alignment: lyricsAlignment(appearance.textAlign),
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: lyricsTextAlign(appearance.textAlign),
+          style: textTheme.bodySmall?.copyWith(
+            color: lyricsActiveColor(context, appearance),
+            fontStyle: appearance.italic ? FontStyle.italic : FontStyle.normal,
+            fontFamily: appearance.fontStyle == LyricsFontStyle.stylized
+                ? 'serif'
+                : null,
+          ),
         ),
       ),
     );
-    return line;
   }
 }
 

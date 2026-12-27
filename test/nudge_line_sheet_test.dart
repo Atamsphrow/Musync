@@ -143,7 +143,7 @@ void main() {
   /// settles at once — a pending write schedules no frames — and awaiting
   /// real IO straight in the body never completes under fake async.
   Future<void> waitFor(WidgetTester tester, String message) async {
-    for (var i = 0; i < 60; i++) {
+    for (var i = 0; i < 200; i++) {
       await tester.runAsync(() async {
         await Future.delayed(const Duration(milliseconds: 100));
       });

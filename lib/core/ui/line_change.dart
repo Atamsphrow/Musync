@@ -9,6 +9,8 @@ import 'package:flutter/widgets.dart';
 ///
 /// The new one is readable almost at once — a line that takes its time to
 /// light up reads as late — and the old one is gone before they mix.
+///
+/// As wide as it can be, and as high as the new line alone.
 class LineChange extends StatelessWidget {
   const LineChange({
     super.key,
@@ -38,8 +40,7 @@ class LineChange extends StatelessWidget {
       reverseDuration: goesOut,
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
-      layoutBuilder: (current, previous) =>
-          Stack(alignment: alignment, children: [...previous, ?current]),
+      layoutBuilder: _layOut,
       transitionBuilder: (child, animation) => FadeTransition(
         opacity: animation,
         child: isStill
@@ -57,4 +58,29 @@ class LineChange extends StatelessWidget {
       child: KeyedSubtree(key: key, child: child),
     );
   }
+
+  /// The old lines are over the new one without counting for the room. All of
+  /// them in a [Positioned], which without a side is an ordinary child: a line
+  /// keeps its state, and its movement, when it becomes an old one.
+  Widget _layOut(Widget? current, List<Widget> previous) => LayoutBuilder(
+    builder: (context, room) => SizedBox(
+      width: double.infinity,
+      child: Stack(
+        alignment: alignment,
+        clipBehavior: Clip.none,
+        children: [
+          for (final line in previous)
+            Positioned(
+              key: line.key,
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: room.hasTightHeight ? 0 : null,
+              child: line,
+            ),
+          if (current != null) Positioned(key: current.key, child: current),
+        ],
+      ),
+    ),
+  );
 }

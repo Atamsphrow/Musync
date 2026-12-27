@@ -6,6 +6,7 @@ import 'package:musync/features/player/providers/lyrics_provider.dart';
 
 import 'karaoke_math.dart';
 import 'karaoke_separators.dart';
+import 'lyric_spans.dart';
 
 /// The current line, animated — the word being sung sweeps bright left
 /// to right, words lift a couple of pixels as they land and settle back,
@@ -177,10 +178,11 @@ List<InlineSpan> animatedKaraokeSpans({
       }
       spans.add(
         WidgetSpan(
-          // Middle, not baseline: the swept word is a Stack, which has
-          // no baseline to align on. The words are the same size as the
-          // line, so middle alignment is visually exact.
-          alignment: PlaceholderAlignment.middle,
+          // On the baseline of the line, as the plain words are: aligned on
+          // its middle, a word made its row taller while it was sung, and
+          // the whole line shifted.
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
           child: GestureDetector(
             onTap: () => onWordTap(unit.start),
             child: wordWidget,
@@ -204,7 +206,7 @@ List<InlineSpan> animatedKaraokeSpans({
 TextStyle _wordStyle(LyricWord word, TextStyle style) {
   if (!word.isBackground) return style;
   return style.copyWith(
-    color: style.color?.withValues(alpha: 0.6),
+    color: backingColor(style.color),
     fontStyle: FontStyle.italic,
   );
 }

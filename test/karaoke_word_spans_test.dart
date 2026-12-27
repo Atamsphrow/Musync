@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/features/player/ui/widgets/karaoke_animated_line.dart';
 import 'package:musync/features/player/ui/widgets/karaoke_separators.dart';
-import 'package:musync/features/player/ui/widgets/synced_lyrics_view.dart';
+import 'package:musync/features/player/ui/widgets/lyric_spans.dart';
 import 'package:musync/features/settings/data/lyrics_appearance.dart';
 
 const sung = TextStyle(color: Colors.red, fontWeight: FontWeight.w700);
