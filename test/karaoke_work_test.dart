@@ -99,6 +99,24 @@ void main() {
       expect(paused, lessThan(const Duration(seconds: 90)));
     });
 
+    test('le travail peut attendre s’il a pris assez d’avance', () {
+      const fast = Duration(seconds: 2);
+      const zero = Duration.zero;
+      // Clear up to 25.35 s, four seconds of which are not to be used up.
+      final ahead = after(4, fast);
+      expect(ahead.canWait(at, const Duration(seconds: 11)), isTrue);
+      expect(ahead.canWait(at, const Duration(seconds: 12)), isFalse);
+      expect(ahead.canWait(zero, const Duration(seconds: 21)), isTrue);
+      expect(after(2, fast).canWait(at, zero), isFalse);
+      expect(after(3, fast).canWait(at, zero), isTrue);
+      // It would not be caught up with.
+      const slow = Duration(milliseconds: 4600);
+      expect(after(12, slow).canWait(at, const Duration(seconds: 9)), isTrue);
+      expect(after(12, slow).canWait(at, const Duration(seconds: 60)), isFalse);
+      expect(after(41, slow).canWait(at, const Duration(minutes: 60)), isTrue);
+      expect(ahead.pace, fast);
+    });
+
     test('un morceau plus court qu’un segment', () {
       final progress = RemovalProgress(
         const InstrumentalOpened(length: 44100, segment: 343980),
@@ -381,7 +399,7 @@ void main() {
       final failure = events.single as WorkFailed;
       expect(failure.cause, WorkFailure.other);
       expect(failure.message, contains('code 3'));
-      process.follow(
+      process.tell(
         ListeningPosition(Duration.zero, DateTime.now(), playing: true),
       );
       await process.stop();
@@ -437,20 +455,75 @@ void main() {
     });
 
     test('la demande de paroles arrive entière', () {
-      const job = WriteLyricsJob(
-        onnxRuntime: r'C:\Musync\onnxruntime.dll',
+      const brief = LyricsBrief(
         isPrecise: true,
         encoder: 'e',
         decoder: 'd',
         vocabulary: 'm',
-        voice: r'C:\Été\voix.wav',
         known: ['Raha « mbola »', 'velona'],
         language: 'mg',
       );
+      void expectWhole(LyricsBrief? copy) {
+        expect(copy!.toJson(), brief.toJson());
+        expect(copy.known, brief.known);
+        expect((copy.isPrecise, copy.language), (true, 'mg'));
+      }
+
+      const job = WriteLyricsJob(
+        onnxRuntime: r'C:\Musync\onnxruntime.dll',
+        lyrics: brief,
+        voice: r'C:\Été\voix.wav',
+      );
       final copy = WorkerJob.decode(job.encode()) as WriteLyricsJob;
       expect(copy.encode(), job.encode());
-      expect(copy.known, job.known);
-      expect((copy.isPrecise, copy.language), (true, 'mg'));
+      expectWhole(copy.lyrics);
+
+      // Along with the voice, from the start or later on.
+      RemoveVoiceJob voiceJob({LyricsBrief? lyrics}) => RemoveVoiceJob(
+        onnxRuntime: '',
+        model: 'm',
+        libmpv: 'l',
+        song: 's',
+        folder: 'f',
+        name: 'n',
+        lyrics: lyrics,
+      );
+      RemoveVoiceJob copyOf(RemoveVoiceJob job) =>
+          WorkerJob.decode(job.encode()) as RemoveVoiceJob;
+      expectWhole(copyOf(voiceJob(lyrics: brief)).lyrics);
+      expect(copyOf(voiceJob()).lyrics, isNull);
+      LyricsBrief? told(LyricsBrief? brief) => (WorkerOrder.decode(
+        LyricsOrder(brief).encode(),
+      ) as LyricsOrder).brief;
+      expectWhole(told(brief));
+      expect(told(null), isNull);
+      final position = ListeningPosition(
+        const Duration(seconds: 3),
+        DateTime(2026),
+        playing: true,
+      );
+      expect(
+        WorkerOrder.decode(position.encode()),
+        isA<ListeningPosition>()
+            .having((it) => it.position, 'position', position.position)
+            .having((it) => it.when, 'when', position.when)
+            .having((it) => it.playing, 'playing', isTrue),
+      );
+    });
+
+    test('ce qu’il dit des paroles aussi', () {
+      const lyrics = WrittenLyrics(
+        [
+          SungLine('Oh', [SungWord('Oh', 1, 2)]),
+        ],
+        language: 'fr',
+        isKnown: false,
+      );
+      final draft = WorkerEvent.decode(const LyricsDrafted(lyrics).encode());
+      expect((draft! as LyricsDrafted).lyrics.lines.single.text, 'Oh');
+      const missed = LyricsMissed(WorkFailure.language, 'mg ?');
+      final copy = WorkerEvent.decode(missed.encode())! as LyricsMissed;
+      expect((copy.cause, copy.message), (missed.cause, missed.message));
     });
 
     final skipped = _onnx == null || _libmpv == null
@@ -487,7 +560,7 @@ void main() {
         startKaraokeWorker,
         job(song().path),
       );
-      process.follow(
+      process.tell(
         ListeningPosition(
           const Duration(seconds: 13),
           DateTime.now(),
@@ -559,17 +632,22 @@ void main() {
         voice = File(p.join(folder.path, 'été.voice.wav'));
       });
 
+      LyricsBrief brief({List<String>? known, String? language}) => LyricsBrief(
+        isPrecise: false,
+        encoder: p.join(folder.path, 'encodeur.onnx'),
+        decoder: p.join(folder.path, 'decodeur.onnx'),
+        vocabulary: p.join(folder.path, 'mots.json'),
+        known: known,
+        language: language,
+      );
+
       Future<List<WorkerEvent>> write({List<String>? known}) async {
         final process = await KaraokeProcess.start(
           startKaraokeWorker,
           WriteLyricsJob(
             onnxRuntime: _onnx!,
-            isPrecise: false,
-            encoder: p.join(folder.path, 'encodeur.onnx'),
-            decoder: p.join(folder.path, 'decodeur.onnx'),
-            vocabulary: p.join(folder.path, 'mots.json'),
+            lyrics: brief(known: known),
             voice: voice.path,
-            known: known,
           ),
         );
         final events = await process.events.toList();

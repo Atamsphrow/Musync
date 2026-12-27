@@ -44,6 +44,12 @@ const _placed = WrittenLyrics(
   isKnown: true,
 );
 
+Matcher hasLines(int count) => isA<GeneratedLyrics>().having(
+  (lyrics) => lyrics.lines,
+  'lines',
+  hasLength(count),
+);
+
 final _follow = Provider(
   (ref) =>
       (String from, String to) => followMovedSong(ref, from, to),
@@ -117,10 +123,14 @@ void main() {
   Future<void> writeText(Song song, String text) =>
       Id3Writer.writeLyrics(song.filePath, unsynced: UnsyncedLyrics(text));
 
+  /// The voice is apart. If the lyrics are to be written as well, there is
+  /// some of it left to listen to.
   Future<void> removeVoice() async {
-    workers.last
+    final worker = workers.last
       ..open()
-      ..finish();
+      ..finishVoice()
+      ..say(const SegmentDone(40, Duration(seconds: 2)));
+    if (worker.lyrics == null) worker.say(const WorkFinished());
     await settle();
   }
 
@@ -144,34 +154,34 @@ void main() {
     await settle();
   }
 
-  test('manquantes, elles s’écrivent dès que la voix est à part', () async {
+  test('manquantes, elles s’écrivent dès que la voix arrive', () async {
     installModel(folder, KaraokeModel.lightLyrics);
     await writeText(songs[0], _text);
     karaoke().toggle();
     await settle();
+    final brief = workers.single.lyrics!;
+    expect(brief.known, ['Hello my world', 'Goodbye']);
+    expect(brief.language, isNull);
+    expect(brief.isPrecise, isFalse);
+    for (final path in [brief.encoder, brief.decoder, brief.vocabulary]) {
+      expect(File(path).existsSync(), isTrue);
+    }
     workers.single.open(count: 5);
     await settle();
     expect(state().isVoiceGone, isTrue);
-    final separating = state().lyrics! as SeparatingVoice;
-    expect(separating.share, allOf(greaterThan(0), lessThan(1)));
-    workers.single.finish();
+    final share = (state().lyrics! as ListeningAlong).share;
+    expect(share, inExclusiveRange(0, 0.5));
+    workers.single.say(const LyricsProgress(0.5));
     await settle();
-
-    expect(workers, hasLength(2));
-    final job = workers.last.lyricsJob;
-    expect(job.voice, workers.first.files.voice.path);
-    expect(job.known, ['Hello my world', 'Goodbye']);
-    expect(job.language, isNull);
-    expect(job.isPrecise, isFalse);
-    for (final path in [job.encoder, job.decoder, job.vocabulary]) {
-      expect(File(path).existsSync(), isTrue);
-    }
-    workers.last.say(const LyricsProgress(0.5));
-    await settle();
-    expect((state().lyrics! as ListeningToVoice).share, 0.5);
+    expect((state().lyrics! as ListeningAlong).share, greaterThan(share));
     expect(await shown(), isNull);
 
-    await writeLyrics();
+    // They are there before the rest is over: the card may still be tried.
+    workers.single
+      ..finishVoice()
+      ..say(const LyricsWritten(_placed));
+    await settle();
+    expect(workers.single.isRunning, isTrue);
     expect(state().lyrics, isNull);
     final lyrics = await shown();
     expect(lyrics, isA<GeneratedLyrics>());
@@ -210,10 +220,118 @@ void main() {
         ],
       ),
     ]);
+    workers.single.say(const WorkFinished());
+    await settle();
     // On to the next song, whose file has no text at all.
+    expect(workers, hasLength(2));
     expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
+    expect(workers.last.lyrics!.known, isNull);
+  });
+
+  test('elles se lisent à mesure qu’elles s’écrivent', () async {
+    WrittenLyrics draft(int lines) => WrittenLyrics(
+      [
+        for (var i = 0; i < lines; i++)
+          SungLine('Ligne $i', [SungWord('Ligne', 5.0 * i, 5.0 * i + 2)]),
+      ],
+      language: 'fr',
+      isKnown: false,
+    );
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().toggle();
+    await settle();
+    workers.last.say(LyricsDrafted(draft(2)));
+    await settle();
+    expect((await shown())!.lines.map((line) => line.text), [
+      'Ligne 0',
+      'Ligne 1',
+    ]);
+    expect(state().lyrics, isA<ListeningAlong>());
+    workers.last.say(LyricsDrafted(draft(3)));
+    await settle();
+    expect(await shown(), hasLines(3));
+
+    // What was read of them goes when they are not wanted after all.
+    karaoke().cancelLyrics(player.currentSong!);
+    await settle();
+    expect(await shown(), isNull);
+    workers.last.say(LyricsDrafted(draft(4)));
+    await settle();
+    expect(await shown(), isNull);
+
+    // Those of the next song are there from its first note on.
     await removeVoice();
-    expect(workers.last.lyricsJob.known, isNull);
+    expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
+    workers.last.say(LyricsDrafted(draft(1)));
+    await settle();
+    expect(await shown(), isNull);
+    player.change(songs[1], playing: true);
+    await settle();
+    expect(await shown(), hasLines(1));
+    await removeVoice();
+    await writeLyrics(draft(5));
+    expect(await shown(), hasLines(5));
+  });
+
+  test('une langue choisie en route remplace ce qui s’écrivait', () async {
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().writeLyrics(player.currentSong!);
+    await settle();
+    workers.single.open(count: 5);
+    karaoke().writeLyrics(player.currentSong!, language: 'mg');
+    await settle();
+    expect(workers.single.lyrics!.language, 'mg');
+    // Said before it knew.
+    workers.single
+      ..say(const LyricsDrafted(_placed))
+      ..say(const LyricsWritten(_placed));
+    await settle();
+    expect(await shown(), isNull);
+    expect(state().lyrics, isA<ListeningAlong>());
+    workers.single.say(
+      LyricsWritten(
+        WrittenLyrics(_placed.lines, language: 'mg', isKnown: false),
+      ),
+    );
+    await settle();
+    expect(((await shown())! as GeneratedLyrics).language, 'mg');
+  });
+
+  test('impossibles pendant que la voix part, elles se font après', () async {
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().toggle();
+    await settle();
+    workers.last
+      ..open(count: 5)
+      ..say(const LyricsMissed(.memory, 'bad allocation'));
+    await settle();
+    expect(state().lyrics, isA<SeparatingVoice>());
+    expect(state().isVoiceGone, isTrue);
+    workers.last.finish();
+    await settle();
+    expect(workers, hasLength(2));
+    expect(workers.last.lyricsJob.voice, workers.first.files.voice.path);
+    await writeLyrics();
+    // It is not tried again with the next song.
+    expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
+    expect(workers.last.lyrics, isNull);
+  });
+
+  test('si le calcul s’arrête net, la voix part seule d’abord', () async {
+    installModel(folder, KaraokeModel.lightLyrics);
+    karaoke().toggle();
+    await settle();
+    workers.last
+      ..open(count: 5)
+      ..kill();
+    await settle();
+    expect(workers, hasLength(2));
+    expect(workers.last.voiceJob.song, endsWith(songs[0].filePath));
+    expect(workers.last.lyrics, isNull);
+    expect(state().failure, isNull);
+    workers.last.kill();
+    await settle();
+    expect(state().failure, isNotNull);
   });
 
   test('pas sans modèle, ni quand le fichier en a déjà', () async {
@@ -241,9 +359,11 @@ void main() {
     installModel(folder, KaraokeModel.lightLyrics);
     karaoke().toggle();
     await settle();
-    expect(state().lyrics, isA<SeparatingVoice>());
+    expect(state().lyrics, isA<ListeningAlong>());
+    expect(workers.single.lyrics, isNotNull);
     await findOnline();
     expect(state().lyrics, isNull);
+    expect(workers.single.lyrics, isNull);
     expect(workers.single.isRunning, isTrue, reason: 'la voix part toujours');
     await removeVoice();
     expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
@@ -251,7 +371,7 @@ void main() {
     player.change(songs[1], playing: true);
     await settle();
     await removeVoice();
-    expect(state().lyrics, isA<ListeningToVoice>());
+    expect(state().lyrics, isA<ListeningAlong>());
     final listening = workers.last;
     await findOnline();
     expect(state().lyrics, isNull);
@@ -272,7 +392,7 @@ void main() {
     karaoke().writeLyrics(player.currentSong!);
     await settle();
     await removeVoice();
-    workers.last.say(const WorkFailed(.language, 'mg: 0.17'));
+    workers.last.say(const LyricsMissed(.language, 'mg: 0.17'));
     await settle();
     expect(state().lyrics, isA<LyricsFailed>());
     await findOnline();
@@ -294,7 +414,7 @@ void main() {
     await settle();
     expect(await shown(), isA<GeneratedLyrics>());
     expect(state().lyrics, isA<ListeningToVoice>());
-    expect(workers.last.lyricsJob.language, 'fr');
+    expect(workers.last.lyrics!.language, 'fr');
     expect(workers.last.isRunning, isTrue);
   });
 
@@ -310,14 +430,14 @@ void main() {
     container.invalidate(currentLyricsProvider);
     expect(await shown(), isNull);
     await settle();
-    expect(workers.last.lyricsJob.known, isNull);
+    expect(workers.last.lyricsJob.lyrics.known, isNull);
     expect(state().lyrics, isA<ListeningToVoice>());
   });
 
   test('demandées, la voix reste, et le morceau suivant attend', () async {
     installModel(folder, KaraokeModel.lightLyrics);
     karaoke().writeLyrics(player.currentSong!);
-    expect(state().lyrics, isA<SeparatingVoice>());
+    expect(state().lyrics, isA<ListeningAlong>());
     await settle();
     expect(workers.single.voiceJob.song, endsWith(songs[0].filePath));
     // The song may well change meanwhile.
@@ -326,9 +446,8 @@ void main() {
     expect(state().lyrics, isNull);
     expect(workers.single.isRunning, isTrue);
     await removeVoice();
-    expect(workers.last.lyricsJob.voice, workers.first.files.voice.path);
     await writeLyrics();
-    expect(workers, hasLength(2));
+    expect(workers, hasLength(1));
     expect(await shown(), isNull);
     player.change(songs[0], playing: true);
     await settle();
@@ -360,18 +479,24 @@ void main() {
     installModel(folder, KaraokeModel.preciseLyrics);
     karaoke().writeLyrics(player.currentSong!);
     await settle();
+    expect(workers.single.lyrics!.isPrecise, isTrue);
+    expect(workers.single.lyrics!.encoder, contains('paroles-precis'));
     await removeVoice();
-    expect(workers.last.lyricsJob.isPrecise, isTrue);
-    expect(workers.last.lyricsJob.encoder, contains('paroles-precis'));
+    // Nothing is left to do but the lyrics.
     karaoke().writeLyrics(player.currentSong!, language: 'es');
     await settle();
-    expect(workers, hasLength(3));
-    expect(workers[1].isRunning, isFalse);
-    expect(workers.last.lyricsJob.language, 'es');
+    expect(workers, hasLength(2));
+    expect(workers.first.isRunning, isFalse);
+    expect(workers.last.lyricsJob.lyrics.language, 'es');
+    expect(workers.last.lyricsJob.lyrics.isPrecise, isTrue);
+    expect(state().lyrics, isA<ListeningToVoice>());
     // Asked for once more in the same one, it is already on it.
     karaoke().writeLyrics(player.currentSong!, language: 'es');
     await settle();
-    expect(workers, hasLength(3));
+    expect(workers, hasLength(2));
+    // It begins with what is about to be sung.
+    final told = WorkerOrder.decode(workers.last.orders.last);
+    expect(told, isA<ListeningPosition>());
   });
 
   test('écrites une fois, jusqu’à ce que le texte change', () async {
@@ -382,7 +507,7 @@ void main() {
     await settle();
     await removeVoice();
     await writeLyrics();
-    expect(workers, hasLength(2));
+    expect(workers, hasLength(1));
     container.dispose();
     start();
     player.change(songs[2], playing: true);
@@ -399,7 +524,7 @@ void main() {
       ..toggle()
       ..toggle();
     await settle();
-    expect(workers.single.lyricsJob.known, ['Something else']);
+    expect(workers.single.lyricsJob.lyrics.known, ['Something else']);
   });
 
   test('supprimées, elles ne reviennent que si on les demande', () async {
@@ -421,17 +546,18 @@ void main() {
     expect(state().lyrics, isNull);
     karaoke().writeLyrics(player.currentSong!);
     await settle();
-    expect(workers.single.lyricsJob.known, isNull);
+    expect(workers.single.lyricsJob.lyrics.known, isNull);
   });
 
   test('annulées, la voix part quand même', () async {
     installModel(folder, KaraokeModel.lightLyrics);
     karaoke().toggle();
     await settle();
-    expect(state().lyrics, isA<SeparatingVoice>());
+    expect(state().lyrics, isA<ListeningAlong>());
     karaoke().cancelLyrics(player.currentSong!);
     await settle();
     expect(state().lyrics, isNull);
+    expect(workers.single.lyrics, isNull);
     expect(workers.single.isRunning, isTrue);
     await removeVoice();
     expect(workers.last.voiceJob.song, endsWith(songs[1].filePath));
@@ -441,7 +567,7 @@ void main() {
     expect(workers.last.isRunning, isFalse);
     karaoke().writeLyrics(player.currentSong!);
     await settle();
-    expect(workers.last.lyricsJob.known, isNull);
+    expect(workers.last.lyricsJob.lyrics.known, isNull);
     karaoke().cancelLyrics(player.currentSong!);
     await settle();
     expect(workers.last.isRunning, isFalse);
@@ -452,12 +578,15 @@ void main() {
     installModel(folder, KaraokeModel.lightLyrics);
     karaoke().toggle();
     await settle();
-    await removeVoice();
+    workers.last.open(count: 5);
+    await settle();
     karaoke().toggle();
     await settle();
-    expect(workers.last.lyricsJob.known, isNull);
-    expect(workers.last.isRunning, isTrue);
-    expect(state().lyrics, isA<ListeningToVoice>());
+    expect(state().lyrics, isA<ListeningAlong>());
+    await removeVoice();
+    expect(workers.single.lyrics, isNotNull);
+    expect(workers.single.isRunning, isTrue);
+    expect(state().lyrics, isA<ListeningAlong>());
     karaoke().cancelLyrics(player.currentSong!);
     await settle();
     expect(workers.last.isRunning, isFalse);
@@ -469,15 +598,17 @@ void main() {
     karaoke().writeLyrics(player.currentSong!);
     await settle();
     await removeVoice();
-    workers.last.say(const WorkFailed(.language, 'mg: 0.17'));
+    workers.last
+      ..say(const LyricsMissed(.language, 'mg: 0.17'))
+      ..say(const WorkFinished());
     await settle();
     final failed = state().lyrics! as LyricsFailed;
     expect(failed.cause, WorkFailure.language);
     expect(failed.reason, contains('langue'));
-    expect(workers, hasLength(2));
+    expect(workers, hasLength(1));
     karaoke().writeLyrics(player.currentSong!, language: 'fr');
     await settle();
-    expect(workers, hasLength(3));
+    expect(workers, hasLength(2));
     workers.last.say(const WorkFailed(.silence, 'NoLyricsHeard'));
     await settle();
     expect((state().lyrics! as LyricsFailed).cause, WorkFailure.silence);

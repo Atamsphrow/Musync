@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/widgets/karaoke_animated_line.dart';
 import 'package:musync/features/player/ui/widgets/karaoke_separators.dart';
+import 'package:musync/features/player/ui/widgets/kept_line.dart';
 import 'package:musync/features/player/ui/widgets/nudge_line_sheet.dart';
 import 'package:musync/features/settings/data/lyrics_appearance.dart';
 import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
@@ -367,19 +369,58 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
   @override
   void didUpdateWidget(covariant SyncedLyricsView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.lyrics == widget.lyrics) return;
     // A new song (or retimed lyrics) must not inherit the old scroll anchor:
     // the next line change re-centres from wherever the list happens to be.
-    if (oldWidget.lyrics != widget.lyrics) {
-      _lastCenteredIndex = null;
-      _followPaused = false;
-    }
+    _lastCenteredIndex = null;
+    // Those Musync is writing grow around the line being read.
+    final kept = widget.lyrics is GeneratedLyrics
+        ? keptLine(oldWidget.lyrics, widget.lyrics, _middleIndex())
+        : null;
+    _grownFrom = kept == null ? null : oldWidget.lyrics;
+    _place = kept == null
+        ? null
+        : (index: kept.after, offset: _offsets[kept.before]);
+    if (kept == null) _followPaused = false;
+  }
+
+  /// The lyrics these ones go on from, and where the line being read was.
+  SyncedLyrics? _grownFrom;
+  ({int index, double offset})? _place;
+
+  /// The line at the middle of the view.
+  int _middleIndex() {
+    if (!_scrollController.hasClients) return 0;
+    final position = _scrollController.position;
+    final height = position.viewportDimension;
+    final middle = position.pixels + height / 2 - _edgeRoom(height);
+    return _offsets.lastIndexWhere((offset) => offset <= middle);
+  }
+
+  /// Puts the line being read back where it was, before anything is drawn.
+  void _keepPlace() {
+    final place = _place;
+    _place = null;
+    if (place == null || !_scrollController.hasClients) return;
+    final moved = _offsets[place.index] - place.offset;
+    if (moved != 0) _scrollController.position.correctBy(moved);
+  }
+
+  /// The line being sung.
+  int? _currentIndex() {
+    final current = ref.watch(currentLineIndexProvider);
+    final (index, before) = (current.valueOrNull, _grownFrom);
+    // For an instant, it is still that of the lyrics before.
+    return current.isLoading && index != null && before != null
+        ? keptLine(before, widget.lyrics, index)?.after
+        : index;
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final currentIndex = ref.watch(currentLineIndexProvider).valueOrNull;
+    final currentIndex = _currentIndex();
     final currentWord = ref.watch(currentWordIndexProvider).valueOrNull;
     final appearance = ref.watch(lyricsAppearanceProvider);
     final textAlign = switch (appearance.textAlign) {
@@ -411,6 +452,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           appearance: appearance,
           dimColor: scheme.onSurfaceVariant.withValues(alpha: 0.55),
         );
+        _keepPlace();
         if (currentIndex != null && !_followPaused) {
           if (!_centerScheduled) {
             _centerScheduled = true;

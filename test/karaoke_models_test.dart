@@ -179,7 +179,7 @@ void main() {
     expect(workers, isEmpty);
     store.finish();
     await settle();
-    expect(state().lyrics, isA<SeparatingVoice>());
+    expect(state().lyrics, isA<ListeningAlong>());
     expect(workers, hasLength(1));
 
     models().cancel(.lightLyrics);

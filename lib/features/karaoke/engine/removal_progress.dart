@@ -41,6 +41,9 @@ class RemovalProgress {
     _isPaceKnown = true;
   }
 
+  /// How long the next segment will probably take.
+  Duration get pace => _pace;
+
   /// Of the whole song, from 0 to 1.
   double get done => _plan.progress;
 
@@ -51,18 +54,25 @@ class RemovalProgress {
   bool isClearFrom(Duration position, {required bool already}) =>
       _isClear(_plan, position, already: already);
 
+  /// Whether the instrumental would still be fit to be listened to from
+  /// [position] on if nothing more was done to it for a [pause].
+  bool canWait(Duration position, Duration pause) =>
+      _isClear(_plan, position, already: false, pause: pause);
+
   bool _isClear(
     SeparationPlan plan,
     Duration position, {
     required bool already,
+    Duration pause = Duration.zero,
   }) {
     final heard = _sampleAt(position);
     final clear = plan.clearUntil(heard);
     if (clear >= plan.length || plan.isFinished) return true;
     final lead = _durationOf(clear - heard);
     if (already) return lead >= _leastLead;
-    final work = _pace * (plan.leftFrom(heard) * _delay);
-    return lead >= _lead && work <= _durationOf(plan.length - heard) - _lead;
+    final work = _pace * (plan.leftFrom(heard) * _delay) + pause;
+    return lead >= _lead + pause &&
+        work <= _durationOf(plan.length - heard) - _lead;
   }
 
   /// How long until then, listening from [position]: the work to come is

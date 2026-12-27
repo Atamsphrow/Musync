@@ -113,6 +113,109 @@ void main() {
       expect(parts(voice(10, [])), isEmpty);
       expect(parts(voice(0, [])), isEmpty);
     });
+
+    group('à mesure que la voix arrive', () {
+      late PcmFile sound;
+      late Singing singing;
+      tearDown(() => sound.close());
+
+      void listenTo(PcmFile voice, {double least = 0}) {
+        sound = voice;
+        singing = Singing(voice.length, least: least);
+      }
+
+      void add(double from, double to) => singing.add(
+        sound,
+        (from * MelSpectrogram.rate).round(),
+        (to * MelSpectrogram.rate).round(),
+      );
+
+      List<double> found() => [
+        for (final part in singing.parts) ...[part.start, part.end],
+      ];
+
+      test('un passage est sûr quand la suite ne peut plus s’y ajouter', () {
+        listenTo(voice(40, [(2, 5), (6, 9), (20, 22)]));
+        add(0, 6);
+        expect(found(), isEmpty);
+        add(6, 12.5);
+        expect(found(), isEmpty);
+        add(12.5, 13.5);
+        expect(found(), about([1.6, 9.4]));
+        add(13.5, 40);
+        expect(found(), about([1.6, 9.4, 19.6, 22.4]));
+      });
+
+      test('un long passage est sûr dès qu’on sait où le couper', () {
+        listenTo(voice(50, [(1, 21), (21.1, 45)]));
+        add(0, 28);
+        expect(found(), isEmpty);
+        add(28, 30);
+        expect(found(), about([0.6, 21.45]));
+        add(30, 50);
+        expect(found(), about([0.6, 21.45, 20.65, 45.4]));
+      });
+
+      test('attendu, il est coupé plus tôt, là où on respire', () {
+        listenTo(voice(50, [(1, 12), (12.1, 45)]));
+        add(0, 8);
+        singing.hurry(0, 5);
+        // Too short to be understood.
+        expect(found(), isEmpty);
+        add(8, 16);
+        // Nobody will be there before a while, or is there any more.
+        singing
+          ..hurry(0, 0.5)
+          ..hurry(20, 30);
+        expect(found(), isEmpty);
+        singing.hurry(0, 5);
+        expect(found(), about([0.6, 12.45]));
+        add(16, 50);
+        final rest = found().skip(2).toList();
+        expect(rest.first, closeTo(11.65, 0.1));
+        expect(rest.last, closeTo(45.4, 0.1));
+        // A pause has begun: that is where it ends.
+        listenTo(voice(50, [(1, 13), (30, 45)]));
+        expect(singing.isSung, isFalse);
+        add(0, 15);
+        expect(singing.isSung, isTrue);
+        singing.hurry(0, 5);
+        expect(found(), about([0.6, 13.4]));
+      });
+
+      test('pris en route, un passage est repris du début ensuite', () {
+        listenTo(voice(40, [(2, 18), (25, 35)]));
+        add(10, 24);
+        final cut = found();
+        expect(cut, about([10, 18.4]));
+        add(24, 40);
+        expect(found(), [
+          ...cut,
+          ...about([24.6, 35.4]),
+        ]);
+        add(0, 10);
+        expect(found(), about([1.6, 18.4, 24.6, 35.4]));
+      });
+
+      test('ce qui est déjà trouvé ne bouge plus', () {
+        listenTo(voice(60, [(3, 8), (30, 40), (44, 58)]));
+        add(28, 45);
+        singing.hurry(28, 35);
+        final heard = singing.parts;
+        expect(found(), about([29.6, 40.4]));
+        add(45, 60);
+        add(0, 28);
+        expect(singing.parts, containsAll(heard));
+        expect(found(), about([2.6, 8.4, 29.6, 40.4, 43.6, 58.4]));
+      });
+
+      test('un souffle avant la voix n’est pas un chant', () {
+        listenTo(voice(20, [(2, 18)]), least: 0.5);
+        add(0, 20);
+        expect(found(), isEmpty);
+        expect(singing.isSung, isFalse);
+      });
+    });
   });
 
   test('suit le chanteur d’après ce que Whisper regarde', () {

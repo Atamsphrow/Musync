@@ -16,7 +16,9 @@ import 'package:musync/features/karaoke/engine/fft.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
 import 'package:musync/features/karaoke/engine/pcm_file.dart';
 import 'package:musync/features/karaoke/engine/resampler.dart';
+import 'package:musync/features/karaoke/engine/separated_voice.dart';
 import 'package:musync/features/karaoke/engine/separation_plan.dart';
+import 'package:musync/features/karaoke/engine/singing.dart';
 import 'package:musync/features/karaoke/engine/voice_model.dart';
 import 'package:musync/features/karaoke/engine/voice_remover.dart';
 
@@ -25,14 +27,13 @@ final String? _libmpv = Platform.environment['MUSYNC_LIBMPV'];
 
 /// Finds that the voice is a quarter of whatever it hears.
 class _QuarterVoice implements VoiceModel {
-  int calls = 0;
+  const _QuarterVoice();
 
   @override
   int get segment => 400;
 
   @override
   void findVoice(Float32List sound, Float32List voice) {
-    calls++;
     for (var i = 0; i < sound.length; i++) {
       voice[i] = sound[i] / 4;
     }
@@ -202,6 +203,56 @@ void main() {
       expect(plan().nextFor(5000), 2);
     });
 
+    test('à plusieurs, chacun prend le sien', () {
+      final plan = SeparationPlan(length: 1000, segment: 400);
+      expect(plan.nextFor(0), 0);
+      plan.take(0);
+      expect(plan.nextFor(0), 1);
+      plan
+        ..take(1)
+        ..take(2);
+      expect(plan.nextFor(0), isNull);
+      expect(plan.isFinished, isFalse);
+      // Somebody could not do it.
+      plan.giveBack(1);
+      expect(plan.nextFor(0), 1);
+      plan
+        ..markDone(0)
+        ..markDone(1)
+        ..markDone(2);
+      expect(plan.isFinished, isTrue);
+    });
+
+    test('sait ce qui ne changera plus, une fois et une seule', () {
+      for (final order in [
+        [0, 1, 2],
+        [2, 1, 0],
+        [1, 0, 2],
+        [0, 2, 1],
+      ]) {
+        final plan = SeparationPlan(length: 1000, segment: 400);
+        final times = List.filled(1000, 0);
+        for (final index in order) {
+          plan.markDone(index);
+          final (from, to) = plan.settledBy(index, margin: 10);
+          for (var i = from; i < to; i++) {
+            times[i]++;
+            // Neither is it shared with a segment still to be done.
+            for (final near in [i - 10, i + 10]) {
+              if (near < 0 || near >= 1000) continue;
+              for (var other = 0; other < plan.count; other++) {
+                final isShared =
+                    near >= plan.startOf(other) && near < plan.endOf(other);
+                final isDone = order.indexOf(other) <= order.indexOf(index);
+                expect(!isShared || isDone, isTrue, reason: '$order $i');
+              }
+            }
+          }
+        }
+        expect(times, everyElement(1), reason: '$order');
+      }
+    });
+
     test('sait jusqu’où la voix ne s’entend plus', () {
       final work = plan()..markDone(1);
       expect(work.clearUntil(0), 0);
@@ -277,14 +328,18 @@ void main() {
         rate: 44100,
         length: sound.length ~/ 2,
       )..write(0, sound);
+      const model = _QuarterVoice();
       final remover = VoiceRemover(
-        model: _QuarterVoice(),
+        segment: model.segment,
         source: source,
         target: target,
       );
-      (order ?? [for (var i = 0; i < remover.plan.count; i++) i]).forEach(
-        remover.removeFrom,
-      );
+      for (final index
+          in order ?? [for (var i = 0; i < remover.plan.count; i++) i]) {
+        final voice = Float32List(2 * model.segment);
+        model.findVoice(remover.soundOf(index), voice);
+        remover.remove(index, voice);
+      }
       final rest = target.read(0, target.length);
       source.close();
       target.close();
@@ -316,6 +371,77 @@ void main() {
       expect(separate(Int16List(2 * 1000)), everyElement(0));
       final short = Int16List.fromList([100, 100, 200, 200]);
       expect(separate(short), [113, 113, 188, 188]);
+    });
+  });
+
+  group('voix gardée pour Whisper', () {
+    const length = 5 * 44100 + 1234;
+    late PcmFile song;
+    late PcmFile rest;
+    setUp(() {
+      // Two notes that only the song has: 200 Hz, louder and louder.
+      Int16List sound({required bool withVoice}) => Int16List.fromList([
+        for (var i = 0; i < length; i++)
+          for (final level in [1, 0.5])
+            (4000 * math.sin(i * 0.31) * level +
+                    (withVoice
+                        ? 6000 *
+                              (i / length) *
+                              math.sin(2 * math.pi * 200 * i / 44100)
+                        : 0))
+                .round(),
+      ]);
+      PcmFile write(String name, {required bool withVoice}) => PcmFile.create(
+        File('${folder.path}/$name.wav'),
+        channels: 2,
+        rate: 44100,
+        length: length,
+      )..write(0, sound(withVoice: withVoice));
+      song = write('morceau', withVoice: true);
+      rest = write('reste', withVoice: false);
+    });
+    tearDown(() {
+      song.close();
+      rest.close();
+    });
+
+    Int16List voiceIn(List<int> order) {
+      final voice = SeparatedVoice(
+        song: song,
+        rest: rest,
+        file: File('${folder.path}/voix.wav'),
+      );
+      final plan = SeparationPlan(length: length, segment: 60000);
+      for (final index in order) {
+        plan.markDone(index);
+        final (from, to) = voice.add(plan, index);
+        expect(from % Singing.frame, 0);
+        expect(to % Singing.frame, anyOf(0, voice.sound.length % 320));
+      }
+      expect(plan.isFinished, isTrue);
+      final sound = voice.sound.read(0, voice.sound.length);
+      voice.sound.close();
+      return sound;
+    }
+
+    test('est ce que l’instrumental n’a pas, à 16 kHz', () {
+      final voice = voiceIn([0, 1, 2, 3, 4]);
+      expect(voice, hasLength((length * 160 / 441).ceil()));
+      for (var i = 100; i < voice.length - 100; i += 37) {
+        final time = i / 16000;
+        final level = 6000 * time * 44100 / length;
+        expect(
+          voice[i],
+          closeTo(level * math.sin(2 * math.pi * 200 * time), 12),
+        );
+      }
+    });
+
+    test('est la même quel que soit l’ordre des segments', () {
+      final voice = voiceIn([0, 1, 2, 3, 4]);
+      expect(voiceIn([3, 4, 0, 1, 2]), voice);
+      expect(voiceIn([1, 3, 0, 2, 4]), voice);
+      expect(voiceIn([4, 3, 2, 1, 0]), voice);
     });
   });
 

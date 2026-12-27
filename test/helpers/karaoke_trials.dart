@@ -94,10 +94,12 @@ Future<List<WorkerEvent>> transcribeOnCard(
     WriteLyricsJob(
       onnxRuntime: onnxLibrary!,
       card: CardUse(module: cardLibrary!, trusted: trusted),
-      isPrecise: false,
-      encoder: fileOf('encodeur.onnx', tinyWhisperEncoder),
-      decoder: fileOf('decodeur.onnx', tinyWhisperDecoder),
-      vocabulary: fileOf('mots.json', utf8.encode(tinyTokenizer())),
+      lyrics: LyricsBrief(
+        isPrecise: false,
+        encoder: fileOf('encodeur.onnx', tinyWhisperEncoder),
+        decoder: fileOf('decodeur.onnx', tinyWhisperDecoder),
+        vocabulary: fileOf('mots.json', utf8.encode(tinyTokenizer())),
+      ),
       voice: voice.path,
     ),
   );

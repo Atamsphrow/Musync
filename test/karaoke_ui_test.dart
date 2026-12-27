@@ -525,10 +525,10 @@ void main() {
       await tester.pump();
       expect(strip('Étape 2 sur 2 : Musync écoute la voix'), findsOneWidget);
       expect(strip('50 %'), findsOneWidget);
-      karaoke.show(const KaraokeState(lyrics: TryingOutCard()));
+      karaoke.show(const KaraokeState(lyrics: ListeningAlong(0.6)));
       await tester.pump();
-      expect(find.textContaining('Essai de la carte'), findsOneWidget);
-      expect(find.textContaining('%'), findsNothing);
+      expect(find.textContaining('à mesure'), findsOneWidget);
+      expect(strip('60 %'), findsOneWidget);
       karaoke.show(const KaraokeState(lyrics: AwaitingModel()));
       models.show(.lightLyrics, ModelDownloading(_half(.lightLyrics)));
       await tester.pump();

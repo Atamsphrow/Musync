@@ -14,12 +14,14 @@ import 'package:musync/features/karaoke/data/karaoke_models.dart';
 import 'package:musync/features/karaoke/data/karaoke_names.dart';
 import 'package:musync/features/karaoke/engine/card_trial.dart';
 import 'package:musync/features/karaoke/engine/removal_progress.dart';
+import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
 import 'package:musync/features/karaoke/engine/worker_messages.dart';
 import 'package:musync/features/karaoke/providers/graphics_card.dart';
 import 'package:musync/features/karaoke/providers/karaoke_failures.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_state.dart';
 import 'package:musync/features/karaoke/providers/karaoke_work.dart';
+import 'package:musync/features/karaoke/providers/lyrics_draft.dart';
 import 'package:musync/features/karaoke/providers/queue_plan.dart';
 import 'package:musync/features/karaoke/providers/song_keys.dart';
 import 'package:musync/features/library/data/models/song.dart';
@@ -60,9 +62,13 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   /// What is left to do, the most urgent first.
   List<KaraokeNeed> _needs = const [];
 
-  /// Work nobody asks for any more, but that may be asked for again: it goes
+  /// What nobody asks for any more, but may ask for again: the work on it goes
   /// on for as long as its song is played.
-  KaraokeNeed? _kept;
+  List<KaraokeNeed> _kept = const [];
+
+  /// Whether the lyrics are written while the voice is set apart: until this
+  /// turns out to be too much for this computer.
+  bool _isTogether = true;
 
   /// What went wrong: not tried again until asked for again.
   final Map<(Song, KaraokeTask), LyricsFailed> _failures = {};
@@ -136,8 +142,9 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     _failures.clear();
     _declined.clear();
     final work = _work;
-    final isPlayed = work != null && work.song == _player.currentSong;
-    _kept = state.isOn && isPlayed ? work.need : null;
+    _kept = [
+      if (state.isOn && work?.song == _player.currentSong) ...?work?.needs,
+    ];
     state = KaraokeState(isOn: !state.isOn);
     _refresh();
     unawaited(_schedule());
@@ -166,7 +173,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     _failures.remove((song, KaraokeTask.lyrics));
     _asked.remove(song);
     _declined.add(song);
-    _kept = null;
+    _kept = const [];
     unawaited(_schedule());
   }
 
@@ -271,7 +278,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
 
   void _onMoved() {
     final work = _work;
-    if (work is! VoiceWork || work.song != _player.currentSong) return;
+    if (work == null || work.song != _player.currentSong) return;
     work.follow(
       ListeningPosition(
         _player.position,
@@ -314,12 +321,9 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     final plan = _plan;
     if (plan == null) return null;
     final work = _work;
-    final underWay = switch (work) {
-      _ when !plan.left.contains(work?.song) => 0.0,
-      VoiceWork(:final progress) => _voiceShare * (progress?.done ?? 0),
-      LyricsWork(:final listened) => _voiceShare + (1 - _voiceShare) * listened,
-      null => 0.0,
-    };
+    final underWay = work != null && plan.left.contains(work.song)
+        ? _shareOf(work)
+        : 0;
     final QueuePlan(:ready, :failed, :total) = plan;
     return (
       ready: ready,
@@ -329,10 +333,23 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     );
   }
 
+  /// How much of what there is to do for its song [work] has done.
+  double _shareOf(KaraokeWork work) => switch (work) {
+    VoiceWork(:final progress) =>
+      (_isToWrite(work.song) ? _voiceShare : 1) * (progress?.done ?? 0) +
+          (1 - _voiceShare) * (work.lyrics?.done ?? 0),
+    LyricsWork(:final lyrics) =>
+      _voiceShare + (1 - _voiceShare) * (lyrics?.done ?? 1),
+  };
+
   RemovalProgress? _removalOf(Song? song) => switch (_work) {
     final VoiceWork work when work.song == song => work.progress,
     _ => null,
   };
+
+  /// Whether the lyrics of [song] are still to come.
+  bool _isToWrite(Song song) =>
+      _needs.any((need) => need.song == song && need.task == .lyrics);
 
   LyricsStage? _stageOf(Song song) {
     final isAsked = _asked.containsKey(song);
@@ -340,25 +357,25 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
         _failures[(song, KaraokeTask.lyrics)] ??
         (isAsked ? _failures[(song, KaraokeTask.voice)] : null);
     if (failure != null) return failure;
-    final work = _work?.song == song ? _work : null;
-    final isTryingCard = work?.trying != null;
-    if (work is LyricsWork) {
-      return isTryingCard
-          ? const TryingOutCard()
-          : ListeningToVoice(work.listened);
+    final work = _work;
+    if (work != null && work.song == song) {
+      if (work.lyrics case final lyrics?) {
+        return work is VoiceWork
+            ? ListeningAlong(_shareOf(work))
+            : ListeningToVoice(lyrics.done);
+      }
     }
-    final isNeeded = _needs.any(
-      (need) => need.song == song && need.task == .lyrics,
-    );
-    if (!isAsked && !isNeeded) return null;
+    if (!isAsked && !_isToWrite(song)) return null;
     final workshop = _workshop;
+    final isApart = workshop?.instrumentals.has(song) ?? false;
     final isShort =
         workshop != null &&
-        (workshop.lyricsModel == null ||
-            !workshop.canRemoveVoice && !workshop.instrumentals.has(song));
+        (workshop.lyricsModel == null || !workshop.canRemoveVoice && !isApart);
     if (isShort) return const AwaitingModel();
-    if (isTryingCard) return const TryingOutCard();
-    return SeparatingVoice(_removalOf(song)?.done ?? 0);
+    if (isApart) return const ListeningToVoice(0);
+    return _isTogether
+        ? const ListeningAlong(0)
+        : SeparatingVoice(_removalOf(song)?.done ?? 0);
   }
 
   /// Completes once the changes under way are made.
@@ -376,8 +393,12 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     _needs = needs;
     final work = _work;
     if (work != null) {
-      if (_isBest(work, needs)) return _refresh();
+      if (_isBest(work, needs)) {
+        await _adapt(work, workshop);
+        return _refresh();
+      }
       _work = null;
+      _showDraft(null);
       await work.stop();
       _discardHalf(work.song, workshop);
     }
@@ -389,9 +410,27 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   /// When nothing else is to be done, the card may as well be tried.
   bool _isBest(KaraokeWork work, List<KaraokeNeed> needs) => needs.isEmpty
       ? work.trying != null
-      : needs.contains(work.need) &&
-            (needs.first == work.need ||
+      : needs.any(work.covers) &&
+            (work.covers(needs.first) ||
                 needs.first.song != _player.currentSong);
+
+  /// Has [work] write the lyrics that are needed now along with the voice, or
+  /// none any more.
+  Future<void> _adapt(KaraokeWork work, KaraokeWorkshop workshop) async {
+    // The voice and the lyrics are done by then.
+    if (work is! VoiceWork || work.trying != null) return;
+    final need = _lyricsAlong(work.song);
+    if (need == work.lyrics?.need) return;
+    _showDraft(null);
+    work.write(need == null ? null : await workshop.lyricsFor(need));
+  }
+
+  /// The lyrics to write while the voice of [song] is set apart.
+  KaraokeNeed? _lyricsAlong(Song song) => _isTogether
+      ? _needs
+            .where((need) => need.song == song && need.task == .lyrics)
+            .firstOrNull
+      : null;
 
   /// Half of an instrumental is of no use.
   static void _discardHalf(Song song, KaraokeWorkshop workshop) {
@@ -408,9 +447,8 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     return [
       for (final song in {...heard, ..._asked.keys})
         ...await _needsOf(song, workshop, isHeard: heard.contains(song)),
-      if (_work?.need case final need?
-          when need == _kept && need.song == current)
-        need,
+      if (_work case final work? when work.song == current)
+        ..._kept.where(work.covers),
       ...await _plannedNeeds(workshop),
     ];
   }
@@ -462,6 +500,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     try {
       work = await workshop.start(
         need,
+        lyrics: _lyricsAlong(need.song),
         heard: _player.currentSong,
         onTick: _onMoved,
       );
@@ -483,10 +522,14 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
         work.progress = RemovalProgress(opened);
       case (final VoiceWork work, final SegmentDone done):
         work.progress?.add(done);
-      case (final LyricsWork work, LyricsProgress(:final share)):
-        work.listened = share;
-      case (final LyricsWork work, LyricsWritten(:final lyrics)):
-        work.lyrics = lyrics;
+      case (_, LyricsProgress(:final share)):
+        work.lyrics?.done = share;
+      case (_, LyricsDrafted(:final lyrics)):
+        if (work.lyrics?.accepts(lyrics) ?? false) _showDraft(lyrics);
+      case (_, LyricsWritten(:final lyrics)):
+        unawaited(_keepLyrics(work, lyrics));
+      case (_, LyricsMissed(:final cause, :final message)):
+        _onMissed(work, WorkFailed(cause, message));
       case (_, TryingCard(:final card)):
         work.trying = card;
       case (_, CardTried(:final trial)):
@@ -504,10 +547,63 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
 
   GraphicsCardNotifier get _card => ref.read(graphicsCardProvider.notifier);
 
-  /// The worker could not finish [work]. Because of the graphics card, it is
-  /// done again without it.
+  /// What there is so far of the lyrics being written.
+  void _showDraft(WrittenLyrics? lyrics) {
+    final song = _work?.song;
+    ref.read(lyricsDraftProvider.notifier).state = lyrics == null
+        ? null
+        // The text of a file is never shown before it is complete.
+        : (song: song!, lyrics: GeneratedLyrics(lyrics, hadText: false));
+  }
+
+  /// Keeps the lyrics [work] has [written], for good.
+  Future<void> _keepLyrics(KaraokeWork work, WrittenLyrics written) =>
+      _lock.synchronized(() async {
+        final lyrics = work.lyrics;
+        final workshop = _workshop;
+        if (_isDisposed || lyrics == null || workshop == null) return;
+        if (!lyrics.accepts(written)) return;
+        await workshop.lyrics.write(work.song, lyrics.lines, written);
+        if (_isDisposed) return;
+        work.lyrics = null;
+        _needs = [..._needs.where((need) => need != lyrics.need)];
+        // Unless they were asked for again meanwhile, in another language.
+        if (_asked[work.song] == lyrics.need.language) _asked.remove(work.song);
+        if (work == _work) _showDraft(null);
+        ref.invalidate(currentLyricsProvider);
+        _refresh();
+      });
+
+  /// The lyrics that were to come with the voice will not. Alone, they may
+  /// well: there is more memory then.
+  void _onMissed(KaraokeWork work, WorkFailed failure) {
+    final lyrics = work.lyrics;
+    if (lyrics == null) return;
+    work.lyrics = null;
+    _showDraft(null);
+    switch (failure.cause) {
+      case .silence || .language || .model:
+        _fail(lyrics.need, failure, model: lyrics.model);
+      case .memory || .stuck || .song || .disk || .other:
+        _doApart(failure);
+    }
+  }
+
+  /// From now on, the voice first, then the lyrics.
+  void _doApart(WorkFailed failure) {
+    _isTogether = false;
+    DebugLog.instance.warning(
+      'Karaoké',
+      'Voix puis paroles, et non plus ensemble',
+      error: failure.message,
+    );
+  }
+
+  /// The worker could not finish [work]. Because of the graphics card, or of
+  /// the lyrics written meanwhile, it is done again without.
   Future<void> _endFailed(KaraokeWork work, WorkFailed failure) async {
     final trying = work.trying;
+    final mayDoOtherwise = _mayDoOtherwise(failure.cause);
     if (trying != null) {
       await _card.record(
         work.model,
@@ -516,15 +612,17 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
             ? CardTrial.none(error: failure.message)
             : CardTrial.failed(trying, error: failure.message),
       );
-    } else if (work.card?.trusted != null && _mayBeOfCard(failure.cause)) {
+    } else if (work.card?.trusted != null && mayDoOtherwise) {
       await _card.setAside(failure.message);
+    } else if (work is VoiceWork && work.lyrics != null && mayDoOtherwise) {
+      _doApart(failure);
     } else {
       _fail(work.need, failure, model: work.model);
     }
     await _end(work);
   }
 
-  static bool _mayBeOfCard(WorkFailure cause) => switch (cause) {
+  static bool _mayDoOtherwise(WorkFailure cause) => switch (cause) {
     .model || .memory || .stuck || .other => true,
     .song || .disk || .silence || .language => false,
   };
@@ -533,25 +631,14 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   Future<void> _end(KaraokeWork work) async {
     await _lock.synchronized(() async {
       await work.stop();
-      if (work == _work) _work = null;
+      if (work == _work) {
+        _showDraft(null);
+        _work = null;
+      }
       final workshop = _workshop;
-      if (workshop != null) await _keep(work, workshop);
+      if (workshop != null) _discardHalf(work.song, workshop);
     });
     await _schedule();
-  }
-
-  /// Keeps what [work] made, or deletes what is left of it.
-  Future<void> _keep(KaraokeWork work, KaraokeWorkshop workshop) async {
-    switch (work) {
-      case VoiceWork():
-        _discardHalf(work.song, workshop);
-      case LyricsWork(:final lyrics?, :final lines):
-        await workshop.lyrics.write(work.song, lines, lyrics);
-        _asked.remove(work.song);
-        if (!_isDisposed) ref.invalidate(currentLyricsProvider);
-      case LyricsWork():
-        break;
-    }
   }
 
   void _fail(KaraokeNeed need, WorkFailed failure, {KaraokeModel? model}) {

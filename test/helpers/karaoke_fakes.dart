@@ -66,6 +66,16 @@ class FakeWorker implements Process {
   WorkerJob get _job => WorkerJob.decode(orders.first);
   RemoveVoiceJob get voiceJob => _job as RemoveVoiceJob;
   WriteLyricsJob get lyricsJob => _job as WriteLyricsJob;
+
+  /// The lyrics it is to write, as it was last told.
+  LyricsBrief? get lyrics => orders
+      .skip(1)
+      .map(WorkerOrder.decode)
+      .whereType<LyricsOrder>()
+      .fold(switch (_job) {
+        RemoveVoiceJob(:final lyrics) => lyrics,
+        WriteLyricsJob(:final lyrics) => lyrics,
+      }, (_, order) => order.brief);
   InstrumentalFiles get files =>
       InstrumentalFiles(voiceJob.folder, voiceJob.name);
   bool get isRunning => !_exit.isCompleted;
@@ -82,8 +92,12 @@ class FakeWorker implements Process {
     }
   }
 
+  /// The voice is apart: what comes next is about the lyrics, if they are to
+  /// be written.
+  void finishVoice() => files.voice.writeAsStringSync('voix');
+
   void finish() {
-    files.voice.writeAsStringSync('voix');
+    finishVoice();
     say(const WorkFinished());
   }
 

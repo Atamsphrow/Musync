@@ -107,8 +107,8 @@ void main() {
     await settle();
     expect(state().isVoiceGone, isFalse);
     expect(soundOf(player.song!), isNull);
-    final told = ListeningPosition.decode(workers.single.orders.last);
-    expect(told.position, const Duration(minutes: 2));
+    final told = WorkerOrder.decode(workers.single.orders.last);
+    expect((told as ListeningPosition).position, const Duration(minutes: 2));
     for (var i = 20; i < 23; i++) {
       workers.single.say(SegmentDone(i, const Duration(seconds: 2)));
     }

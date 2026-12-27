@@ -10,7 +10,6 @@ import 'package:musync/features/karaoke/engine/letter_matching.dart';
 import 'package:musync/features/karaoke/engine/missing_words.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
 import 'package:musync/features/karaoke/engine/passage_reader.dart';
-import 'package:musync/features/karaoke/engine/pcm_file.dart';
 import 'package:musync/features/karaoke/engine/singing.dart';
 import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
 import 'package:musync/features/karaoke/engine/whisper_listener.dart';
@@ -35,13 +34,38 @@ class UnknownLanguage implements Exception {
   String toString() => 'UnknownLanguage: $shares';
 }
 
+/// A passage that was listened to, and what was made of it since.
+class _Passage {
+  _Passage(this.heard, this.languages);
+
+  final OnnxTensor heard;
+
+  /// How much it sounds like each language.
+  final Map<String, double> languages;
+
+  /// Those it was last written in, and what came of it.
+  String? language;
+  late PassageReader reader;
+  late HeardText text;
+
+  /// The same line by line, once they are asked for.
+  List<SungLine>? lines;
+}
+
+/// Writes the lyrics of a song passage after passage, while the rest of its
+/// voice is still to come.
 class LyricsWriter {
-  LyricsWriter(this._listener, {required this.onProgress});
+  /// The [known] lyrics, line after line, are to be given their times: or
+  /// else, and when they are those of another song, whatever is heard is
+  /// written down. In [language], or the one it sounds like.
+  LyricsWriter(this.listener, {List<String>? known, String? language})
+    : _known = _KnownLyrics.of(known),
+      _given = language;
 
-  final WhisperListener _listener;
-
-  /// Told how much is done, from 0 to 1.
-  final void Function(double share) onProgress;
+  final WhisperListener listener;
+  final _KnownLyrics? _known;
+  final String? _given;
+  final Map<SungPart, _Passage> _heard = {};
 
   /// Below this, Whisper only guesses the language.
   static const double _sureOfLanguage = 0.5;
@@ -50,85 +74,186 @@ class LyricsWriter {
   /// 0.67 at least for the songs it can write down.
   static const double _knowsLanguage = 0.3;
 
+  /// From this on, the rest of the song hardly ever says otherwise: as long as
+  /// so many seconds of it are sung. One that Whisper does not know may well
+  /// sound like another one up to 0.47.
+  static const double _clearLanguage = 0.6;
+  static const double _leastSung = 8;
+
   /// Even a language that a passage does not sound like at all may be the one
   /// of the song.
   static const double _smallestShare = 1e-6;
 
-  /// The lyrics sung by [voice], a 16 kHz recording: the [known] ones, line
-  /// after line, or whatever is heard when there are none, or when they are
-  /// those of another song. In [language], or the one it sounds like.
+  /// Listens to [part], whose [sound] at 16 kHz this is, and writes it down if
+  /// the language is clear by now.
+  void hear(Singing singing, SungPart part, Float32List sound) {
+    _forgetOthers(singing);
+    _heard.remove(part)?.heard.dispose();
+    final heard = listener.listen(sound);
+    final passage = _heard[part] = _Passage(heard, listener.languagesOf(heard));
+    final language = _languageSoFar(singing);
+    if (language != null) _write(part, passage, language);
+  }
+
+  /// Whether some of what was heard is not written, or in another language than
+  /// the one it seems to be now.
+  bool isBehind(Singing singing) => _late(singing).isNotEmpty;
+
+  /// Writes one passage of it: the first one that is still sung at the second
+  /// [from] or later, if any.
+  void catchUp(Singing singing, {double from = 0}) {
+    final late = _late(singing);
+    if (late.isEmpty) return;
+    final (part, passage) = late.firstWhere(
+      (it) => it.$1.end > from,
+      orElse: () => late.first,
+    );
+    _write(part, passage, _languageSoFar(singing)!);
+  }
+
+  List<(SungPart, _Passage)> _late(Singing singing) {
+    // Known lyrics are there to be read already.
+    final language = _known == null ? _languageSoFar(singing) : null;
+    return [
+      if (language != null)
+        for (final (part, passage) in _inOrder)
+          if (passage.language != language) (part, passage),
+    ];
+  }
+
+  /// What was written so far, to be read while the rest comes. Null while the
+  /// language is not clear, and for known lyrics.
+  WrittenLyrics? draftOf(Singing singing) {
+    _forgetOthers(singing);
+    final language = _known == null ? _languageSoFar(singing) : null;
+    if (language == null) return null;
+    final lines = _linesOf(singing, [
+      for (final (_, passage) in _inOrder)
+        if (passage.language == language) passage,
+    ]);
+    if (lines.isEmpty) return null;
+    return WrittenLyrics(lines, language: language, isKnown: false);
+  }
+
+  /// The lyrics, once all the parts of [singing] were heard. [onProgress] is
+  /// told how much of what is left to do is done, from 0 to 1.
   ///
   /// Throws [NoLyricsHeard], or [UnknownLanguage] when it has to be given.
-  WrittenLyrics write(PcmFile voice, {List<String>? known, String? language}) {
-    final singing = Singing.findIn(voice);
-    final parts = singing.parts;
-    if (parts.isEmpty) throw const NoLyricsHeard();
-    final heard = <OnnxTensor>[];
-    // A third of the work is to listen, a third to write, a third to read.
-    var done = 0;
-    void step() => onProgress(++done / (3 * parts.length));
-    try {
-      for (final part in parts) {
-        heard.add(_listener.listen(_soundOf(voice, part)));
-        step();
-      }
-      final languages = _languagesOf(singing, heard);
-      final spoken =
-          language ??
-          languages.entries.reduce((a, b) => b.value > a.value ? b : a).key;
-      final lyrics = known == null ? null : _KnownLyrics(known);
-      final hasText = lyrics != null && lyrics.words.isNotEmpty;
-      if (!hasText && language == null && languages[spoken]! < _knowsLanguage) {
-        throw UnknownLanguage(languages);
-      }
-      final passages = [
-        for (final (i, part) in parts.indexed)
-          PassageReader(_listener, heard[i], part, spoken),
-      ];
-      final written = <HeardText>[];
-      for (final passage in passages) {
-        written.add(passage.write());
-        step();
-      }
-      final placement = hasText
-          ? _placementOf(lyrics, singing, passages, written)
-          : null;
-      final isKnown =
-          placement != null &&
-          !(languages[spoken]! > _sureOfLanguage && placement.isAnotherSong);
-      final lines = isKnown
-          ? _asKnown(lyrics!, placement, singing, passages)
-          : _asHeard(singing, passages, written, onRead: step);
-      if (lines.isEmpty) throw const NoLyricsHeard();
-      return WrittenLyrics(lines, language: spoken, isKnown: isKnown);
-    } finally {
-      for (final tensor in heard) {
-        tensor.dispose();
-      }
+  WrittenLyrics finish(
+    Singing singing, {
+    void Function(double share)? onProgress,
+  }) {
+    _forgetOthers(singing);
+    if (_heard.isEmpty) throw const NoLyricsHeard();
+    final languages = _languagesOf(singing);
+    final spoken = _given ?? _likeliest(languages);
+    final known = _known;
+    if (known == null &&
+        _given == null &&
+        languages[spoken]! < _knowsLanguage) {
+      throw UnknownLanguage(languages);
     }
+    final passages = _inOrder;
+    // Reading takes as long as writing.
+    final steps = 2 * passages.length;
+    var done = 0;
+    void step() => onProgress?.call(++done / steps);
+    for (final (part, passage) in passages) {
+      if (passage.language != spoken) _write(part, passage, spoken);
+      step();
+    }
+    final placement = known == null
+        ? null
+        : _placementOf(
+            known,
+            singing,
+            passages,
+            onProgress: (share) => onProgress?.call((1 + share) / 2),
+          );
+    final isKnown =
+        placement != null &&
+        !(languages[spoken]! > _sureOfLanguage && placement.isAnotherSong);
+    final lines = isKnown
+        ? _asKnown(known!, placement, singing, passages)
+        : _linesOf(singing, [
+            for (final (_, passage) in passages) passage,
+          ], onRead: step);
+    onProgress?.call(1);
+    if (lines.isEmpty) throw const NoLyricsHeard();
+    return WrittenLyrics(lines, language: spoken, isKnown: isKnown);
   }
 
-  Float32List _soundOf(PcmFile voice, SungPart part) {
-    final sound = voice.read(part.from, part.to - part.from);
-    return Float32List.fromList([for (final value in sound) value / 32768]);
+  /// What it heard, as the song goes.
+  List<(SungPart, _Passage)> get _inOrder =>
+      [for (final MapEntry(:key, :value) in _heard.entries) (key, value)]
+        ..sort((a, b) => a.$1.from.compareTo(b.$1.from));
+
+  /// [singing] may have found better parts since: longer ones, most often.
+  void _forgetOthers(Singing singing) {
+    final parts = singing.parts.toSet();
+    _heard.removeWhere((part, passage) {
+      if (parts.contains(part)) return false;
+      passage.heard.dispose();
+      return true;
+    });
   }
 
-  /// How much the whole song sounds like each language: they add up to 1. It
+  void _write(SungPart part, _Passage passage, String language) {
+    final reader = PassageReader(listener, passage.heard, part, language);
+    passage
+      ..reader = reader
+      ..text = reader.write()
+      ..language = language
+      ..lines = null;
+  }
+
+  /// The language to write in for now, if any.
+  String? _languageSoFar(Singing singing) {
+    if (_given != null) return _given;
+    if (_heard.isEmpty) return null;
+    final languages = _languagesOf(singing);
+    final likeliest = _likeliest(languages);
+    // What is written then only serves to find one's way in known lyrics.
+    if (_known != null) return likeliest;
+    final sung = _heard.keys.fold(
+      0.0,
+      (sum, part) => sum + singing.timeSungIn(part),
+    );
+    final isClear =
+        sung >= _leastSung && languages[likeliest]! >= _clearLanguage;
+    // Begun, it goes on for as long as no other one is likelier.
+    final isBegun = _heard.values.any((it) => it.language == likeliest);
+    return isClear || isBegun ? likeliest : null;
+  }
+
+  static String _likeliest(Map<String, double> languages) =>
+      languages.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+
+  /// How much what was heard sounds like each language: they add up to 1. It
   /// has to be likely all along, not only here and there; each passage counts
   /// for as long as somebody sings in it.
-  Map<String, double> _languagesOf(Singing singing, List<OnnxTensor> heard) {
+  Map<String, double> _languagesOf(Singing singing) {
     final odds = <String, double>{};
     var sung = 0.0;
-    for (final (i, passage) in heard.indexed) {
-      final seconds = singing.timeSungIn(singing.parts[i]);
+    for (final MapEntry(key: part, value: passage) in _heard.entries) {
+      final seconds = singing.timeSungIn(part);
       sung += seconds;
-      _listener.languagesOf(passage).forEach((code, share) {
+      passage.languages.forEach((code, share) {
         odds[code] =
             (odds[code] ?? 0) +
             seconds * math.log(math.max(share, _smallestShare));
       });
     }
     return sharesOf(odds.map((code, odds) => MapEntry(code, odds / sung)));
+  }
+
+  /// Whisper goes with it.
+  void dispose() {
+    for (final passage in _heard.values) {
+      passage.heard.dispose();
+    }
+    _heard.clear();
+    listener.dispose();
   }
 
   /// Whisper believes less than this in what it makes up.
@@ -142,22 +267,24 @@ class LyricsWriter {
     caseSensitive: false,
   );
 
-  List<SungLine> _asHeard(
+  /// The lines written for [passages], where the voice says they are.
+  List<SungLine> _linesOf(
     Singing singing,
-    List<PassageReader> passages,
-    List<HeardText> written, {
-    required void Function() onRead,
+    List<_Passage> passages, {
+    void Function()? onRead,
   }) {
     final lines = <SungLine>[];
-    for (final (i, passage) in passages.indexed) {
-      if (written[i].certainty >= _leastCertain) {
-        lines.addAll(
-          passage
-              .timeLines(written[i].tokens)
-              .where((line) => !_madeUp.hasMatch(line.text)),
-        );
-      }
-      onRead();
+    for (final passage in passages) {
+      final _Passage(:reader, :text) = passage;
+      lines.addAll(
+        passage.lines ??= text.certainty < _leastCertain
+            ? const []
+            : reader
+                  .timeLines(text.tokens)
+                  .where((line) => !_madeUp.hasMatch(line.text))
+                  .toList(),
+      );
+      onRead?.call();
     }
     return withoutOverlap(tightened(lines, singing.loudness));
   }
@@ -166,15 +293,15 @@ class LyricsWriter {
     _KnownLyrics lyrics,
     LyricsPlacement placement,
     Singing singing,
-    List<PassageReader> passages,
+    List<(SungPart, _Passage)> passages,
   ) {
     final words = lyrics.words;
     final found = List<SungWord?>.filled(words.length, null);
     for (final (i, (from, to)) in placement.find().indexed) {
       if (from == to) continue;
-      found.setAll(from, passages[i].timeWords(words.sublist(from, to)));
+      final (_, passage) = passages[i];
+      found.setAll(from, passage.reader.timeWords(words.sublist(from, to)));
     }
-    onProgress(1);
     if (found.nonNulls.isEmpty) return const [];
     final sung = completed(
       words,
@@ -192,10 +319,10 @@ class LyricsWriter {
   LyricsPlacement _placementOf(
     _KnownLyrics lyrics,
     Singing singing,
-    List<PassageReader> passages,
-    List<HeardText> written,
-  ) {
-    final vocabulary = _listener.vocabulary;
+    List<(SungPart, _Passage)> passages, {
+    required void Function(double share) onProgress,
+  }) {
+    final vocabulary = listener.vocabulary;
     final words = lyrics.words;
     // Every passage is read once, then some of them again.
     final expected = 3 * passages.length;
@@ -205,15 +332,16 @@ class LyricsWriter {
       lineEnds: lyrics.lineEnds,
       sizes: [for (final word in words) vocabulary.encode(' $word').length],
       passages: [
-        for (final (i, text) in written.indexed)
+        for (final (part, passage) in passages)
           HeardPassage(
-            vocabulary.decode(text.tokens),
-            sungFor: singing.timeSungIn(singing.parts[i]),
+            vocabulary.decode(passage.text.tokens),
+            sungFor: singing.timeSungIn(part),
           ),
       ],
       fit: (passage, from, to) {
-        final fits = passages[passage].fit(words.sublist(from, to));
-        onProgress((2 + math.min(1, ++readings / expected)) / 3);
+        final (_, read) = passages[passage];
+        final fits = read.reader.fit(words.sublist(from, to));
+        onProgress(math.min(1, ++readings / expected));
         return fits;
       },
     );
@@ -240,11 +368,18 @@ class LyricsWriter {
 
 /// Lyrics cut into words.
 class _KnownLyrics {
-  _KnownLyrics(this.lines) {
+  _KnownLyrics._(this.lines) {
     for (final line in lines) {
       words.addAll(_wordsOf(line));
       lineEnds.add(words.length);
     }
+  }
+
+  /// Null for [lines] without a word: those are no lyrics.
+  static _KnownLyrics? of(List<String>? lines) {
+    if (lines == null) return null;
+    final lyrics = _KnownLyrics._(lines);
+    return lyrics.words.isEmpty ? null : lyrics;
   }
 
   final List<String> lines;

@@ -9,14 +9,13 @@ import 'dart:typed_data';
 /// samples).
 class Resampler {
   Resampler({required this.up, required this.down})
-    : _reach = (_lobes * math.max(1, down / up)).ceil() {
+    : reach = (_lobes * math.max(1, down / up)).ceil() {
     // 0.94: room for the filter to fall before the highest frequency.
     final cut = 0.94 * math.min(1, up / down);
     _filters = [
       for (var phase = 0; phase < up; phase++)
         Float64List.fromList([
-          for (var i = 1 - _reach; i <= _reach; i++)
-            _weight(i - phase / up, cut),
+          for (var i = 1 - reach; i <= reach; i++) _weight(i - phase / up, cut),
         ]),
     ];
   }
@@ -27,14 +26,14 @@ class Resampler {
   final int down;
 
   /// How far on each side a new sample draws from the old ones.
-  final int _reach;
+  final int reach;
   late final List<Float64List> _filters;
 
   double _weight(double distance, double cut) {
-    if (distance.abs() >= _reach) return 0;
+    if (distance.abs() >= reach) return 0;
     final x = math.pi * distance;
     final sinc = distance == 0 ? cut : math.sin(cut * x) / x;
-    return sinc * (0.5 + 0.5 * math.cos(x / _reach));
+    return sinc * (0.5 + 0.5 * math.cos(x / reach));
   }
 
   /// How many samples come out of [length].
@@ -47,14 +46,14 @@ class Resampler {
     int to,
     Float32List Function(int from, int count) read,
   ) {
-    final first = from * down ~/ up + 1 - _reach;
-    final last = (to - 1) * down ~/ up + _reach;
+    final first = from * down ~/ up + 1 - reach;
+    final last = (to - 1) * down ~/ up + reach;
     final source = read(first, last - first + 1);
     final result = Float32List(to - from);
     for (var i = from; i < to; i++) {
       final place = i * down;
       final filter = _filters[place % up];
-      final start = place ~/ up + 1 - _reach - first;
+      final start = place ~/ up + 1 - reach - first;
       var sum = 0.0;
       for (var j = 0; j < filter.length; j++) {
         sum += source[start + j] * filter[j];

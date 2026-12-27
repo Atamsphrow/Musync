@@ -34,20 +34,22 @@ class ReadText {
 }
 
 class WhisperListener {
-  WhisperListener(this._model, this.vocabulary);
+  WhisperListener(this.model, this.vocabulary);
 
-  final WhisperModel _model;
+  final WhisperModel model;
   final WhisperVocabulary vocabulary;
   final math.Random _random = math.Random(0);
 
   /// The longest text it can keep in mind.
   static const int longestText = 440;
 
-  OnnxTensor listen(Float32List sound) => _model.listen(sound);
+  OnnxTensor listen(Float32List sound) => model.listen(sound);
+
+  void dispose() => model.dispose();
 
   /// How likely each language is, by code: they add up to 1.
   Map<String, double> languagesOf(OnnxTensor heard) {
-    final reading = WhisperReading(_model, heard);
+    final reading = WhisperReading(model, heard);
     try {
       final odds = reading.read([vocabulary.start]).single;
       return sharesOf(
@@ -95,7 +97,7 @@ class WhisperListener {
     double seconds,
     double temperature,
   ) {
-    final reading = WhisperReading(_model, heard);
+    final reading = WhisperReading(model, heard);
     final rules = _WritingRules(vocabulary, seconds);
     try {
       var odds = reading.read([
@@ -150,7 +152,7 @@ class WhisperListener {
     required String language,
     required double seconds,
   }) {
-    final reading = WhisperReading(_model, heard);
+    final reading = WhisperReading(model, heard);
     try {
       final before = [
         vocabulary.start,

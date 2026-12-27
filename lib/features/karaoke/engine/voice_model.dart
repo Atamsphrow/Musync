@@ -67,11 +67,11 @@ class DemucsVoiceModel implements VoiceModel {
     }
   }
 
-  /// As [HeavyNetwork.tryCard].
-  Future<CardTrial> tryCard(GraphicsCard card) => _network.tryCard(card, {
-    'mix': _sound.shape,
-    'mag': _spectrum.shape,
-  }, _answers);
+  /// As those of [HeavyNetwork].
+  bool get isOnCard => _network.isOnCard;
+  String? findCard(String module) => _network.findCard(module);
+  CardTrial tryCard() =>
+      _network.tryCard({'mix': _sound.shape, 'mag': _spectrum.shape}, _answers);
 
   static Float32List _voiceOf(OnnxTensor stems) {
     final size = stems.floats.length ~/ stems.shape[1];

@@ -39,6 +39,14 @@ const _fast = CardTrial(
   processorTook: Duration(milliseconds: 2600),
 );
 
+const _lyrics = WrittenLyrics(
+  [
+    SungLine('Oh', [SungWord('Oh', 1, 2)]),
+  ],
+  language: 'fr',
+  isKnown: false,
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory folder;
@@ -111,10 +119,12 @@ void main() {
       expect(copy.card?.trusted, use.trusted);
       const lyrics = WriteLyricsJob(
         onnxRuntime: 'o',
-        isPrecise: false,
-        encoder: 'e',
-        decoder: 'd',
-        vocabulary: 'm',
+        lyrics: LyricsBrief(
+          isPrecise: false,
+          encoder: 'e',
+          decoder: 'd',
+          vocabulary: 'm',
+        ),
         voice: 'v',
       );
       expect(WorkerJob.decode(lyrics.encode()).card, isNull);
@@ -274,25 +284,17 @@ void main() {
       installModel(folder, KaraokeModel.lightLyrics);
       await turnOn();
       await removeVoice();
+      // The lyrics written meanwhile are the processor's.
+      workers.single.say(const LyricsWritten(_lyrics));
       await tryCard(_fast);
+      expect((await card()).trials.keys, [KaraokeModel.voice]);
+
+      container.read(karaokeProvider.notifier).writeLyrics(player.song!);
+      await settle();
       expect(workers.last.lyricsJob.card, isNotNull);
       expect(workers.last.lyricsJob.card?.trusted, isNull);
-      workers.last
-        ..say(const TryingCard('Radeon'))
-        ..say(const CardTried(_fast))
-        ..say(
-          const LyricsWritten(
-            WrittenLyrics(
-              [
-                SungLine('Oh', [SungWord('Oh', 1, 2)]),
-              ],
-              language: 'fr',
-              isKnown: false,
-            ),
-          ),
-        )
-        ..say(const WorkFinished());
-      await settle();
+      workers.last.say(const LyricsWritten(_lyrics));
+      await tryCard(_fast);
       expect((await card()).trials.keys, [
         KaraokeModel.voice,
         KaraokeModel.lightLyrics,
@@ -343,26 +345,26 @@ void main() {
       installModel(folder, KaraokeModel.lightLyrics);
       await turnOn();
       await removeVoice();
-      workers.single.say(const TryingCard('Carte'));
+      workers.single
+        ..say(const LyricsWritten(_lyrics))
+        ..say(const TryingCard('Carte'));
       await settle();
-      // The lyrics are waiting for it, and nobody has asked for more.
-      expect(state().lyrics, isA<TryingOutCard>());
-      container.read(karaokeProvider.notifier).cancelLyrics(player.song!);
+      // All there is to hear and to read is there already.
+      expect(state().isVoiceGone, isTrue);
+      expect(state().lyrics, isNull);
+      player.seekTo(Duration.zero).ignore();
       await settle();
       expect(workers.single.isRunning, isTrue);
-      expect(state().lyrics, isNull);
 
-      // They are asked for: the card can wait.
-      container.read(karaokeProvider.notifier).writeLyrics(player.song!);
+      // More is asked for: the card can wait.
+      container
+          .read(karaokeProvider.notifier)
+          .writeLyrics(player.song!, language: 'fr');
       await settle();
       expect(workers, hasLength(2));
+      expect(workers.first.isRunning, isFalse);
       expect(workers.last.lyricsJob.card, isNotNull);
       expect((await card()).trials, isEmpty);
-      workers.last.say(const TryingCard(''));
-      await settle();
-      expect(state().lyrics, isA<TryingOutCard>());
-      workers.last.say(const CardTried(_fast));
-      await settle();
       expect(state().lyrics, isA<ListeningToVoice>());
     });
 
@@ -464,10 +466,9 @@ void main() {
         ..writeAsBytesSync(tinyVoiceModel);
       final card = runtime.findCard(cardLibrary!);
       final network = HeavyNetwork(runtime, model.path);
-      final trial = card == null
+      final trial = network.findCard(cardLibrary!) == null
           ? const CardTrial.none()
-          : await network.tryCard(
-              card,
+          : network.tryCard(
               const {
                 'mix': [1, 2, 343980],
                 'mag': [1, 4, 2048, 336],
@@ -500,13 +501,11 @@ void main() {
         () => runtime.findCard(module.path),
         throwsA(isA<OnnxException>()),
       );
-      final card = runtime.findCard(cardLibrary!);
-      if (card == null) return;
       final model = File(p.join(folder.path, 'modèle.onnx'))
         ..writeAsBytesSync(tinyVoiceModel);
       final network = HeavyNetwork(runtime, model.path);
-      final trial = await network.tryCard(
-        card,
+      if (network.findCard(cardLibrary!) == null) return;
+      final trial = network.tryCard(
         // Not what this network takes.
         const {
           'mix': [1, 2, 7],
@@ -548,8 +547,10 @@ void main() {
 
     test('dans le processus à part, pour les paroles', () async {
       final events = await transcribeOnCard(folder);
-      expect(events.first, isA<TryingCard>());
       expect(events.last, isA<WorkFinished>());
+      // Once the lyrics are there.
+      final trying = events.indexWhere((event) => event is TryingCard);
+      expect(trying, events.indexWhere((event) => event is LyricsWritten) + 1);
       List<String> linesIn(List<WorkerEvent> events) => [
         for (final written in events.whereType<LyricsWritten>())
           for (final line in written.lyrics.lines) line.text,

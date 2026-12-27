@@ -33,7 +33,17 @@ typedef KaraokeNeed = ({Song song, KaraokeTask task, String? language});
 
 /// A need being seen to.
 sealed class KaraokeWork {
-  KaraokeWork(this.need, this.model, this.card, this._process);
+  KaraokeWork(
+    this.need,
+    this.model,
+    this.card,
+    this._process, {
+    this.lyrics,
+    required void Function() onTick,
+  }) : _clock = Timer.periodic(_every, (_) => onTick());
+
+  /// How often the worker is told where the ear is, when nothing happens.
+  static const Duration _every = Duration(seconds: 5);
 
   final KaraokeNeed need;
 
@@ -43,51 +53,80 @@ sealed class KaraokeWork {
   /// The graphics card, if it may be used.
   final CardUse? card;
 
+  /// The lyrics still being written, if any.
+  LyricsToWrite? lyrics;
+
   /// The name of the card while it is being tried.
   String? trying;
   final KaraokeProcess _process;
+  final Timer _clock;
 
   Song get song => need.song;
   Stream<WorkerEvent> get events => _process.events;
 
-  Future<void> stop() => _process.stop();
+  /// All that it sees to.
+  Set<KaraokeNeed> get needs => {need, ?lyrics?.need};
+
+  bool covers(KaraokeNeed need) => needs.contains(need);
+
+  void follow(ListeningPosition position) => _process.tell(position);
+
+  Future<void> stop() {
+    _clock.cancel();
+    return _process.stop();
+  }
 }
 
+/// Sets the voice apart, and writes the lyrics as it comes, if asked to.
 class VoiceWork extends KaraokeWork {
   VoiceWork(
     super.need,
     super.model,
     super.card,
     super.process, {
-    required void Function() onTick,
-  }) : _clock = Timer.periodic(_every, (_) => onTick());
-
-  /// How often the worker is told where the ear is, when nothing happens.
-  static const Duration _every = Duration(seconds: 5);
-
-  final Timer _clock;
+    super.lyrics,
+    required super.onTick,
+  });
 
   /// Null until the song is decoded.
   RemovalProgress? progress;
 
-  void follow(ListeningPosition position) => _process.follow(position);
-
-  @override
-  Future<void> stop() {
-    _clock.cancel();
-    return super.stop();
+  /// Has other [lyrics] written from now on, or none any more.
+  void write(LyricsToWrite? lyrics) {
+    this.lyrics = lyrics;
+    _process.tell(LyricsOrder(lyrics?.brief));
   }
 }
 
+/// Writes the lyrics from a voice that is there already.
 class LyricsWork extends KaraokeWork {
-  LyricsWork(super.need, super.model, super.card, super.process, this.lines);
+  LyricsWork(
+    super.need,
+    super.model,
+    super.card,
+    super.process, {
+    required LyricsToWrite super.lyrics,
+    required super.onTick,
+  });
+}
 
-  /// The text of the file, which the lyrics are made from.
+/// The lyrics asked for by [need].
+class LyricsToWrite {
+  LyricsToWrite(this.need, this.model, this.lines, this.brief);
+
+  final KaraokeNeed need;
+  final KaraokeModel model;
+
+  /// The text of the file, which they are made from.
   final List<String> lines;
+  final LyricsBrief brief;
 
   /// How much is done, from 0 to 1.
-  double listened = 0;
-  WrittenLyrics? lyrics;
+  double done = 0;
+
+  /// Whether they can be [written]: those asked for before may still come.
+  bool accepts(WrittenLyrics written) =>
+      brief.language == null || brief.language == written.language;
 }
 
 final karaokeWorkshopProvider = FutureProvider<KaraokeWorkshop>(
@@ -142,19 +181,41 @@ class KaraokeWorkshop {
     await lyrics.write(song, sungLinesOf(own.unsynced?.text), null);
   }
 
-  /// Has a process of its own see to [need]. The instrumental of [heard],
-  /// which is being listened to, stays whatever happens.
+  /// Has a process of its own see to [need], and to the [lyrics] along with
+  /// the voice. The instrumental of [heard], which is being listened to, stays
+  /// whatever happens.
   Future<KaraokeWork> start(
     KaraokeNeed need, {
+    KaraokeNeed? lyrics,
     required Song? heard,
     required void Function() onTick,
   }) => switch (need.task) {
-    .voice => _removeVoice(need, heard, onTick),
-    .lyrics => _writeLyrics(need),
+    .voice => _removeVoice(need, lyrics, heard, onTick),
+    .lyrics => _writeLyrics(need, onTick),
   };
+
+  /// What it takes to write the lyrics [need] is about.
+  Future<LyricsToWrite> lyricsFor(KaraokeNeed need) async {
+    final model = lyricsModel ?? KaraokeModel.lightLyrics;
+    final own = await Id3Reader.readLyricsFrames(need.song.filePath);
+    final lines = sungLinesOf(own.unsynced?.text);
+    final [encoder, decoder, vocabulary] = [
+      for (final file in model.files) _models.pathOf(model, file),
+    ];
+    final brief = LyricsBrief(
+      isPrecise: model == KaraokeModel.preciseLyrics,
+      encoder: encoder,
+      decoder: decoder,
+      vocabulary: vocabulary,
+      known: lines.isEmpty ? null : lines,
+      language: need.language,
+    );
+    return LyricsToWrite(need, model, lines, brief);
+  }
 
   Future<VoiceWork> _removeVoice(
     KaraokeNeed need,
+    KaraokeNeed? lyricsNeed,
     Song? heard,
     void Function() onTick,
   ) async {
@@ -162,6 +223,7 @@ class KaraokeWorkshop {
     final files = instrumentals.filesOf(need.song);
     instrumentals.trim(kept: heard);
     final card = await _cardFor(model);
+    final lyrics = lyricsNeed == null ? null : await lyricsFor(lyricsNeed);
     final job = RemoveVoiceJob(
       onnxRuntime: _libraries.onnxRuntime,
       card: card,
@@ -170,30 +232,38 @@ class KaraokeWorkshop {
       song: MediaKitPlayer.mpvPath(need.song.filePath),
       folder: files.folder,
       name: files.name,
+      lyrics: lyrics?.brief,
     );
-    return VoiceWork(need, model, card, await _start(job), onTick: onTick);
+    return VoiceWork(
+      need,
+      model,
+      card,
+      await _start(job),
+      lyrics: lyrics,
+      onTick: onTick,
+    );
   }
 
-  Future<LyricsWork> _writeLyrics(KaraokeNeed need) async {
-    final model = lyricsModel ?? KaraokeModel.lightLyrics;
-    final own = await Id3Reader.readLyricsFrames(need.song.filePath);
-    final lines = sungLinesOf(own.unsynced?.text);
-    final [encoder, decoder, vocabulary] = [
-      for (final file in model.files) _models.pathOf(model, file),
-    ];
-    final card = await _cardFor(model);
+  Future<LyricsWork> _writeLyrics(
+    KaraokeNeed need,
+    void Function() onTick,
+  ) async {
+    final lyrics = await lyricsFor(need);
+    final card = await _cardFor(lyrics.model);
     final job = WriteLyricsJob(
       onnxRuntime: _libraries.onnxRuntime,
       card: card,
-      isPrecise: model == KaraokeModel.preciseLyrics,
-      encoder: encoder,
-      decoder: decoder,
-      vocabulary: vocabulary,
+      lyrics: lyrics.brief,
       voice: instrumentals.filesOf(need.song).voice.path,
-      known: lines.isEmpty ? null : lines,
-      language: need.language,
     );
-    return LyricsWork(need, model, card, await _start(job), lines);
+    return LyricsWork(
+      need,
+      lyrics.model,
+      card,
+      await _start(job),
+      lyrics: lyrics,
+      onTick: onTick,
+    );
   }
 
   Future<KaraokeProcess> _start(WorkerJob job) =>

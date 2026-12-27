@@ -6,29 +6,25 @@ import 'dart:typed_data';
 
 import 'package:musync/features/karaoke/engine/pcm_file.dart';
 import 'package:musync/features/karaoke/engine/separation_plan.dart';
-import 'package:musync/features/karaoke/engine/voice_model.dart';
 
 /// Writes over [target], a copy of [source], what is left of it without the
-/// voice. Segments can be done in any order: the outcome is the same.
+/// voice that a `VoiceModel` finds. Segments can be done in any order: the
+/// outcome is the same.
 class VoiceRemover {
+  /// [segment]: how many samples the network takes at once.
   VoiceRemover({
-    required this._model,
+    required int segment,
     required this._source,
     required this._target,
-  }) : plan = SeparationPlan(length: _source.length, segment: _model.segment),
-       _sound = Float32List(2 * _model.segment),
-       _voice = Float32List(2 * _model.segment) {
+  }) : plan = SeparationPlan(length: _source.length, segment: segment) {
     _measure();
   }
 
   static const int _blockSize = 1 << 16;
 
-  final VoiceModel _model;
   final PcmFile _source;
   final PcmFile _target;
   final SeparationPlan plan;
-  final Float32List _sound;
-  final Float32List _voice;
 
   /// The voice where two segments overlap, as found by the first one done:
   /// waiting for the other one. By the index of the later segment.
@@ -54,32 +50,49 @@ class VoiceRemover {
     _deviation = math.sqrt(math.max(0, squares / count - _mean * _mean));
   }
 
-  /// Removes the voice from the segment [index] of [plan].
-  void removeFrom(int index) {
+  /// How loud the whole track is, on average, next to the loudest it could be.
+  double get level => _deviation / 0x8000;
+
+  /// The end of a track is shorter than a segment: it goes in the middle of
+  /// one, with the real sound around it, as in Demucs.
+  int _roomBefore(int index) =>
+      (plan.segment - (plan.endOf(index) - plan.startOf(index))) ~/ 2;
+
+  Int16List _originalOf(int index) =>
+      _source.read(plan.startOf(index) - _roomBefore(index), plan.segment);
+
+  /// What to look for the voice in, for the segment [index] of [plan]: the
+  /// left channel, then the right one.
+  Float32List soundOf(int index) {
+    final segment = plan.segment;
+    final sound = Float32List(2 * segment);
+    if (_deviation == 0) return sound;
+    final original = _originalOf(index);
+    for (var i = 0; i < segment; i++) {
+      sound[i] = (original[2 * i] - _mean) / _deviation;
+      sound[segment + i] = (original[2 * i + 1] - _mean) / _deviation;
+    }
+    return sound;
+  }
+
+  /// Takes out of the segment [index] the voice that was [found] in what
+  /// [soundOf] gave.
+  void remove(int index, Float32List found) {
     final segment = plan.segment;
     final start = plan.startOf(index);
     final length = plan.endOf(index) - start;
-    // The end of a track is shorter: it goes in the middle, with the real
-    // sound around it, as in Demucs.
-    final before = (segment - length) ~/ 2;
-    final original = _source.read(start - before, segment);
-    if (_deviation > 0) {
-      for (var i = 0; i < segment; i++) {
-        _sound[i] = (original[2 * i] - _mean) / _deviation;
-        _sound[segment + i] = (original[2 * i + 1] - _mean) / _deviation;
-      }
-      _model.findVoice(_sound, _voice);
-    }
+    final before = _roomBefore(index);
     final voice = Float32List(2 * length);
     for (var i = 0; i < length; i++) {
-      voice[2 * i] = _voice[before + i] * _deviation;
-      voice[2 * i + 1] = _voice[segment + before + i] * _deviation;
+      voice[2 * i] = found[before + i] * _deviation;
+      voice[2 * i + 1] = found[segment + before + i] * _deviation;
     }
     if (index > 0) _blend(index, voice, 0, isLater: true);
     if (index + 1 < plan.count) {
       final next = plan.startOf(index + 1) - start;
       _blend(index + 1, voice, next, isLater: false);
     }
+    final original = _originalOf(index);
     final rest = Int16List(2 * length);
     for (var i = 0; i < rest.length; i++) {
       rest[i] = (original[2 * before + i] - voice[i]).round().clamp(

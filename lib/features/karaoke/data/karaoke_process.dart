@@ -113,7 +113,7 @@ class KaraokeProcess {
     final patience => _Watch(patience, onSilence),
   };
 
-  void follow(ListeningPosition position) => _write(position.encode());
+  void tell(WorkerOrder order) => _write(order.encode());
 
   void _write(String line) => _process.stdin.writeln(line);
 

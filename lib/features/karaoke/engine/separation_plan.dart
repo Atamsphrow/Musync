@@ -25,6 +25,7 @@ class SeparationPlan {
 
   final int count;
   final Set<int> _done = {};
+  final Set<int> _taken = {};
 
   int get _stride => segment - overlap;
 
@@ -33,6 +34,12 @@ class SeparationPlan {
   int endOf(int index) => math.min(startOf(index) + segment, length);
 
   void markDone(int index) => _done.add(index);
+
+  /// Somebody sees to [index]: it is no longer to be done [nextFor] anyone.
+  void take(int index) => _taken.add(index);
+
+  /// Whoever took [index] could not do it.
+  void giveBack(int index) => _taken.remove(index);
 
   bool get isFinished => _done.length == count;
 
@@ -54,14 +61,31 @@ class SeparationPlan {
   int _segmentAt(int sample) => (sample ~/ _stride).clamp(0, count - 1);
 
   /// What to do next for someone listening at [sample]: what they are about
-  /// to hear, up to the end, then what comes before. Null when all is done.
+  /// to hear, up to the end, then what comes before. Null when all is done, or
+  /// taken.
   int? nextFor(int sample) {
     final current = _segmentAt(sample);
     for (var i = 0; i < count; i++) {
       final index = (current + i) % count;
-      if (!_done.contains(index)) return index;
+      if (!_done.contains(index) && !_taken.contains(index)) return index;
     }
     return null;
+  }
+
+  /// What will not change any more now that [index] is done, and still could
+  /// before: from one sample to another. What it shares with a segment that is
+  /// still to be done waits for it, and so do [margin] samples beside that.
+  (int, int) settledBy(int index, {required int margin}) {
+    final (start, end) = (startOf(index), endOf(index));
+    final isAfterDone = _done.contains(index - 1);
+    final isBeforeDone = _done.contains(index + 1);
+    final from = index == 0
+        ? 0
+        : start + (isAfterDone ? -margin : overlap + margin);
+    final to = index == count - 1
+        ? length
+        : end + (isBeforeDone ? margin : -overlap - margin);
+    return (math.min(from, length), math.min(to, length));
   }
 
   /// Up to where the voice is gone for someone listening from [sample] on;

@@ -13,6 +13,7 @@ import 'package:musync/features/karaoke/engine/letter_matching.dart';
 import 'package:musync/features/karaoke/engine/lyrics_writer.dart';
 import 'package:musync/features/karaoke/engine/missing_words.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
+import 'package:musync/features/karaoke/engine/singing.dart';
 import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
 import 'package:musync/features/karaoke/engine/whisper_listener.dart';
 import 'package:musync/features/karaoke/engine/whisper_vocabulary.dart';
@@ -211,6 +212,9 @@ class _Whisper implements WhisperListener {
   }
 
   @override
+  void dispose() {}
+
+  @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -228,20 +232,32 @@ void main() {
   group('écrit les paroles', () {
     final progress = <double>[];
 
-    WrittenLyrics write(_Whisper whisper, {List<String>? known, String? as}) {
+    /// Where [whisper]'s song is sung.
+    Singing singingOf(_Whisper whisper) {
       final voice = toneIn(
         File('${folder.path}/voix.wav'),
         whisper.startOf(whisper.passages.length),
         whisper.sung,
       );
+      final singing = Singing.findIn(voice);
+      voice.close();
+      return singing;
+    }
+
+    /// What the simulated Whisper is given to listen to.
+    final sound = Float32List(0);
+
+    WrittenLyrics write(_Whisper whisper, {List<String>? known, String? as}) {
+      final singing = singingOf(whisper);
+      final writer = LyricsWriter(whisper, known: known, language: as);
       progress.clear();
       try {
-        return LyricsWriter(
-          whisper,
-          onProgress: progress.add,
-        ).write(voice, known: known, language: as);
+        for (final part in singing.parts) {
+          writer.hear(singing, part, sound);
+        }
+        return writer.finish(singing, onProgress: progress.add);
       } finally {
-        voice.close();
+        writer.dispose();
       }
     }
 
@@ -465,6 +481,156 @@ void main() {
         },
       );
       expect(() => write(whisper), throwsA(isA<UnknownLanguage>()));
+    });
+
+    group('avant d’avoir tout entendu', () {
+      String textOf(WrittenLyrics? lyrics) =>
+          [...?lyrics?.lines.map((line) => line.text)].join(' ');
+
+      test('le début se lit déjà, et n’est pas refait à la fin', () {
+        final whisper = _Whisper(vocabulary, song);
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper);
+        expect(writer.draftOf(singing), isNull);
+        final [first, second, ...rest] = singing.parts;
+        writer.hear(singing, first, sound);
+        // Too little for the language to be clear.
+        expect(writer.draftOf(singing), isNull);
+        writer
+          ..hear(singing, second, sound)
+          ..catchUp(singing);
+        final draft = writer.draftOf(singing)!;
+        expect(textOf(draft), [...song[0], ...song[1]].join(' '));
+        expect(draft.language, 'en');
+        expect(wordsOf(draft).last.end, lessThan(rest.first.start));
+        expect(writer.isBehind(singing), isFalse);
+        for (final part in rest) {
+          writer.hear(singing, part, sound);
+        }
+        final lyrics = writer.finish(singing);
+        expect(textOf(lyrics), lines.join(' '));
+        expect(whisper.asked, List.filled(song.length, 'en'));
+        writer.dispose();
+      });
+
+      test('rien ne se montre dans une langue douteuse', () {
+        final whisper = _Whisper(
+          vocabulary,
+          song,
+          languages: _mostly('en', 0.5),
+        );
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper);
+        for (final part in singing.parts) {
+          writer.hear(singing, part, sound);
+          expect(writer.draftOf(singing), isNull);
+          expect(writer.isBehind(singing), isFalse);
+        }
+        expect(whisper.asked, isEmpty);
+        // All together, it is likely enough.
+        expect(textOf(writer.finish(singing)), lines.join(' '));
+        writer.dispose();
+      });
+
+      test('ni après quelques mots seulement, sauf si on la donne', () {
+        const song = [
+          ['oh yes'],
+          [_verse, _chorus, _second],
+        ];
+        for (final given in [null, 'en']) {
+          final whisper = _Whisper(vocabulary, song);
+          final singing = singingOf(whisper);
+          final writer = LyricsWriter(whisper, language: given)
+            ..hear(singing, singing.parts.first, sound);
+          expect(
+            textOf(writer.draftOf(singing)),
+            given == null ? '' : 'oh yes',
+          );
+          writer.hear(singing, singing.parts.last, sound);
+          // The first words are still to be written then.
+          expect(writer.isBehind(singing), given == null);
+          expect(textOf(writer.draftOf(singing)), endsWith(song[1].join(' ')));
+          writer.catchUp(singing);
+          expect(writer.isBehind(singing), isFalse);
+          expect(
+            textOf(writer.draftOf(singing)),
+            [...song[0], ...song[1]].join(' '),
+          );
+          writer.dispose();
+        }
+      });
+
+      test('si la langue se précise, le début est repris', () {
+        final whisper = _Whisper(
+          vocabulary,
+          const [
+            [_verse, _chorus, _verse],
+            [_second, _chorus, _second, _chorus],
+            [_bridge],
+          ],
+          heardAs: {
+            0: _mostly('es', 0.7),
+            1: _mostly('en', 0.98),
+            2: _mostly('en', 0.9),
+          },
+        );
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper)
+          ..hear(singing, singing.parts[0], sound);
+        expect(writer.draftOf(singing)!.language, 'es');
+        writer.hear(singing, singing.parts[1], sound);
+        final draft = writer.draftOf(singing)!;
+        expect(draft.language, 'en');
+        // Not in one language here and another one there.
+        expect(textOf(draft), startsWith(_second));
+        expect(writer.isBehind(singing), isTrue);
+        writer.catchUp(singing);
+        expect(writer.isBehind(singing), isFalse);
+        expect(textOf(writer.draftOf(singing)), startsWith(_verse));
+        expect(whisper.asked, ['es', 'en', 'en']);
+        writer.dispose();
+      });
+
+      test('claire une fois, la langue le reste tant qu’elle domine', () {
+        final whisper = _Whisper(
+          vocabulary,
+          const [
+            [_verse, _chorus, _verse],
+            [_second, _chorus],
+            [_bridge, _verse, _second, _chorus, _bridge, _verse],
+          ],
+          heardAs: {
+            0: _mostly('es', 0.7),
+            // Less clear, all in all.
+            1: _mostly('es', 0.35),
+            2: _mostly('en', 0.99),
+          },
+        );
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper)
+          ..hear(singing, singing.parts[0], sound)
+          ..hear(singing, singing.parts[1], sound);
+        expect(textOf(writer.draftOf(singing)), endsWith(_chorus));
+        expect(whisper.asked, ['es', 'es']);
+        writer.hear(singing, singing.parts[2], sound);
+        expect(writer.draftOf(singing)!.language, 'en');
+        writer.dispose();
+      });
+
+      test('celles que l’on a se lisent déjà : elles attendent la fin', () {
+        final whisper = _Whisper(vocabulary, song);
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper, known: lines);
+        for (final part in singing.parts) {
+          writer.hear(singing, part, sound);
+          expect(writer.draftOf(singing), isNull);
+          expect(writer.isBehind(singing), isFalse);
+        }
+        expect(whisper.asked, hasLength(song.length));
+        expectComplete(writer.finish(singing), lines);
+        expect(whisper.asked, hasLength(song.length));
+        writer.dispose();
+      });
     });
 
     test('n’écrit qu’une fois ce que deux passages entendent', () {

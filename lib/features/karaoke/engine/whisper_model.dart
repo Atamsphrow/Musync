@@ -52,24 +52,22 @@ class WhisperModel {
     GraphicsCard? card,
   }) : _spectrogram = MelSpectrogram(size.bands),
        _encoder = HeavyNetwork(_runtime, encoder, card: card),
-       _decoderPath = decoder;
+       _decoder = _runtime.openModel(
+         decoder,
+         // Runs this file's 8-bit parts as they are: rewriting them for the
+         // processor takes longer than it saves.
+         config: const {'session.disable_quant_qdq': '1'},
+         // A quarter less memory in all, for hardly more time.
+         leanMemory: true,
+       );
 
   final OnnxRuntime _runtime;
   final WhisperSize size;
   final MelSpectrogram _spectrogram;
   final HeavyNetwork _encoder;
-  final String _decoderPath;
-  OnnxSession? _openDecoder;
 
   /// Always on the processor: its many small steps gain nothing elsewhere.
-  /// Not opened before there is something to read: the card's trial takes
-  /// memory enough.
-  OnnxSession get _decoder => _openDecoder ??= _runtime.openModel(
-    _decoderPath,
-    // Runs this file's 8-bit parts as they are: rewriting them for the
-    // processor takes longer than it saves.
-    config: const {'session.disable_quant_qdq': '1'},
-  );
+  final OnnxSession _decoder;
 
   /// Listens to [sound], 30 seconds at most. To be disposed of.
   OnnxTensor listen(Float32List sound) {
@@ -85,13 +83,15 @@ class WhisperModel {
   List<int> get _pictureShape => [1, size.bands, MelSpectrogram.columns];
   static const List<String> _heard = ['last_hidden_state'];
 
-  /// As [HeavyNetwork.tryCard], for what [listen] does.
-  Future<CardTrial> tryCard(GraphicsCard card) =>
-      _encoder.tryCard(card, {'input_features': _pictureShape}, _heard);
+  /// As those of [HeavyNetwork], for what [listen] does.
+  bool get isOnCard => _encoder.isOnCard;
+  String? findCard(String module) => _encoder.findCard(module);
+  CardTrial tryCard() =>
+      _encoder.tryCard({'input_features': _pictureShape}, _heard);
 
   void dispose() {
     _encoder.dispose();
-    _openDecoder?.dispose();
+    _decoder.dispose();
   }
 }
 

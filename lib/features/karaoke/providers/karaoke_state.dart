@@ -64,14 +64,17 @@ class SeparatingVoice extends LyricsStage {
   final double share;
 }
 
-/// The graphics card is being tried, once and for all.
-class TryingOutCard extends LyricsStage {
-  const TryingOutCard();
-}
-
 /// [share] of the work on the voice is done, from 0 to 1.
 class ListeningToVoice extends LyricsStage {
   const ListeningToVoice(this.share);
+
+  final double share;
+}
+
+/// Both at once: the voice is listened to as it comes. [share] of the whole is
+/// done, from 0 to 1.
+class ListeningAlong extends LyricsStage {
+  const ListeningAlong(this.share);
 
   final double share;
 }

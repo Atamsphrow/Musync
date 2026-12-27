@@ -149,14 +149,18 @@ void main() {
       installModel(folder, KaraokeModel.lightLyrics);
       karaoke().prepareQueue();
       await settle();
-      await finish();
-      expect(workers.last.lyricsJob.known, isNull);
+      expect(workers.last.lyrics!.known, isNull);
+      workers.last
+        ..open(count: 10)
+        ..say(const LyricsProgress(0.1));
+      await settle();
       expect(seen()!.ready, 0);
-      final voiceOnly = seen()!.share;
+      final before = seen()!.share;
       workers.last.say(const LyricsProgress(0.5));
       await settle();
-      expect(seen()!.share, greaterThan(voiceOnly));
+      expect(seen()!.share, greaterThan(before));
       workers.last
+        ..finishVoice()
         ..say(
           const LyricsWritten(
             WrittenLyrics(

@@ -5,11 +5,21 @@ import 'dart:math' as math;
 
 import 'package:musync/features/karaoke/engine/card_trial.dart';
 import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
+import 'package:musync/features/karaoke/engine/worker_jobs.dart';
+
+/// This computer's graphics card, if it is the one known to do well.
+GraphicsCard? trustedCard(OnnxRuntime runtime, CardUse? use) {
+  final trusted = use?.trusted;
+  if (use == null || trusted == null) return null;
+  final card = runtime.findCard(use.module);
+  return card?.name == trusted ? card : null;
+}
 
 /// A model that keeps the whole processor busy for seconds at a time.
 class HeavyNetwork {
   HeavyNetwork(this._runtime, this._path, {GraphicsCard? card})
-    : _session = _open(_runtime, _path, card);
+    : isOnCard = card != null,
+      _session = _open(_runtime, _path, card);
 
   static OnnxSession _open(
     OnnxRuntime runtime,
@@ -28,59 +38,52 @@ class HeavyNetwork {
 
   final OnnxRuntime _runtime;
   final String _path;
-  OnnxSession _session;
+
+  /// The graphics card runs it, and not the processor.
+  final bool isOnCard;
+  final OnnxSession _session;
+  GraphicsCard? _found;
 
   /// Runs it, as [OnnxSession.run] does.
   List<OnnxTensor> run(Map<String, OnnxTensor> inputs, List<String> outputs) =>
       _session.run(inputs, outputs);
 
-  /// Has [card] do what the processor does, on noise of these [shapes], and
-  /// leaves the network to it if it is worth it.
-  ///
-  /// It lets go between two steps, some seconds long each.
-  Future<CardTrial> tryCard(
-    GraphicsCard card,
-    Map<String, List<int>> shapes,
-    List<String> outputs,
-  ) async {
+  /// Looks for the graphics card, through ONNX Runtime's [module] for them:
+  /// its name, if there is one.
+  String? findCard(String module) => (_found = _runtime.findCard(module))?.name;
+
+  /// Has the card that was found do what the processor does, on noise of these
+  /// [shapes].
+  CardTrial tryCard(Map<String, List<int>> shapes, List<String> outputs) {
+    final card = _found!;
     final question = {
       for (final MapEntry(:key, :value) in shapes.entries) key: _noise(value),
     };
     var expected = const <OnnxTensor>[];
     var answer = const <OnnxTensor>[];
-    OnnxSession? other;
+    OnnxSession? onCard;
     try {
       final watch = Stopwatch()..start();
       expected = _session.run(question, outputs);
       final processorTook = watch.elapsed;
-      await _pause();
-      final onCard = other = _open(_runtime, _path, card);
-      await _pause();
+      onCard = _open(_runtime, _path, card);
       // The first time, the card also gets ready.
       _disposeAll(onCard.run(question, outputs));
-      await _pause();
       watch.reset();
       answer = onCard.run(question, outputs);
-      final trial = CardTrial(
+      return CardTrial(
         card: card.name,
         isRight: _isSame(answer, expected),
         took: watch.elapsed,
         processorTook: processorTook,
       );
-      if (trial.isWorthIt) {
-        other = _session;
-        _session = onCard;
-      }
-      return trial;
     } on OnnxException catch (error) {
       return CardTrial.failed(card.name, error: error.message);
     } finally {
-      other?.dispose();
+      onCard?.dispose();
       _disposeAll([...question.values, ...expected, ...answer]);
     }
   }
-
-  static Future<void> _pause() => Future.delayed(Duration.zero);
 
   static bool _isSame(List<OnnxTensor> answer, List<OnnxTensor> expected) {
     for (final (i, tensor) in expected.indexed) {

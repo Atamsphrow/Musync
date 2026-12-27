@@ -12,7 +12,6 @@ import 'package:musync/features/karaoke/data/generated_lyrics_store.dart';
 import 'package:musync/features/karaoke/data/instrumental_cache.dart';
 import 'package:musync/features/karaoke/data/karaoke_models.dart';
 import 'package:musync/features/karaoke/data/karaoke_process.dart';
-import 'package:musync/features/karaoke/engine/worker_messages.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/ui/karaoke_setup.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
@@ -113,13 +112,13 @@ void main() {
       workers.single.files.instrumental.path,
     );
 
-    // The lyrics follow, once their model is there.
+    // The lyrics are written as well, once their model is there.
+    expect(workers.single.lyrics, isNull);
     store.finish();
-    workers.single.finish();
-    await waitForWorkers(tester, 2);
-    workers.last.say(const LyricsProgress(0.5));
-    await waitFor(tester, find.text('50 %'));
-    expect(find.text('Étape 2 sur 2 : Musync écoute la voix'), findsOneWidget);
+    await waitFor(tester, find.textContaining('écoute la voix à mesure'));
+    await waitFor(tester, find.textContaining(RegExp(r'^\d+ %$')));
+    expect(workers.single.lyrics, isNotNull);
+    expect(workers, hasLength(1));
 
     await pressK(tester, find.byTooltip('Karaoké (K)'));
     expect(JustAudioMediaKit.soundOf?.call('/music/0.mp3'), isNull);
