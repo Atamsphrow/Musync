@@ -97,6 +97,49 @@ void main() {
     expect(workers, hasLength(1));
   });
 
+  test('la file change : c’est le nouveau suivant qui se prépare', () async {
+    karaoke().toggle();
+    await settle();
+    final [_, second, third] = [...player.songs];
+    Future<void> playAfter(Song song) async {
+      player.playAfter(song);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await settle();
+    }
+
+    // While the song being played is worked on, it goes on.
+    await playAfter(third);
+    expect(workers, hasLength(1));
+    expect(workers.single.isRunning, isTrue);
+    workers.single
+      ..open()
+      ..finish();
+    await settle();
+    expect(workers.last.voiceJob.song, third.filePath);
+
+    // While the wrong one is.
+    await playAfter(second);
+    expect(workers, hasLength(3));
+    expect(workers[1].isRunning, isFalse);
+    expect(workers.last.voiceJob.song, second.filePath);
+
+    // The player goes through another one: nothing is lost for so little.
+    player.playAfter(third);
+    await playAfter(second);
+    expect(workers, hasLength(3));
+    expect(workers.last.isRunning, isTrue);
+    workers.last
+      ..open()
+      ..finish();
+    await settle();
+    expect(workers, hasLength(3));
+
+    // And while nothing is left to do.
+    await playAfter(third);
+    expect(workers, hasLength(4));
+    expect(workers.last.voiceJob.song, third.filePath);
+  });
+
   test('un saut devant le travail rend la voix le temps qu’il suive', () async {
     karaoke().toggle();
     await settle();

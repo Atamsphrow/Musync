@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
+import 'package:musync/core/platform/internet.dart';
 import 'package:musync/core/router/app_router.dart';
 import 'package:musync/features/desktop/ui/action_menu.dart';
 import 'package:musync/features/desktop/ui/desktop_navigation.dart';
@@ -36,16 +37,17 @@ class LyricsStrip extends ConsumerWidget {
     final song = ref.watch(currentSongProvider);
     final shown = ref.watch(currentLyricsProvider).valueOrNull;
     final stage = ref.watch(karaokeProvider.select((it) => it.lyrics));
+    final hasText = shown?.unsynced?.isNotEmpty ?? false;
     final content = switch ((stage, shown?.synced)) {
       _ when song == null => null,
       (final LyricsFailed failure, _) => _Failure(failure, song: song),
-      (final stage?, _) => _Progress(stage, song: song),
+      (final stage?, _) => _Progress(stage, song: song, hasText: hasText),
       // Still those of the song before.
       _ when shown == null || shown.song != song => null,
       (_, GeneratedLyrics()) when !withOrigin => null,
       (_, final GeneratedLyrics lyrics) => _Origin(lyrics, song: song),
       (_, final own?) when own.isNotEmpty => null,
-      _ => _Offer(song: song, hasText: shown.unsynced?.isNotEmpty ?? false),
+      _ => _Offer(song: song, hasText: hasText),
     };
     if (content == null) return const SizedBox.shrink();
     return KaraokeStrip(child: content);
@@ -79,10 +81,11 @@ class _Offer extends ConsumerWidget {
 }
 
 class _Progress extends ConsumerWidget {
-  const _Progress(this.stage, {required this.song});
+  const _Progress(this.stage, {required this.song, required this.hasText});
 
   final LyricsStage stage;
   final Song song;
+  final bool hasText;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -101,7 +104,10 @@ class _Progress extends ConsumerWidget {
         share,
       ),
       ListeningAlong(:final share) => (
-        'Musync écoute la voix à mesure qu’elle est séparée',
+        // Nothing will come from elsewhere: no need to wait for it.
+        ref.watch(isOfflineProvider) && !hasText
+            ? 'Pas d’Internet : Musync écrit les paroles à l’écoute'
+            : 'Musync écoute la voix à mesure qu’elle est séparée',
         share,
       ),
       AwaitingModel() || LyricsFailed() => (

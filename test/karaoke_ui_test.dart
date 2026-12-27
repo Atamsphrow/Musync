@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/id3/id3_reader.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/platform/desktop.dart';
+import 'package:musync/core/platform/internet.dart';
 import 'package:musync/features/desktop/ui/karaoke_view.dart';
 import 'package:musync/features/karaoke/data/generated_lyrics.dart';
 import 'package:musync/features/karaoke/data/instrumental_cache.dart';
@@ -60,6 +61,16 @@ class _Karaoke extends KaraokeNotifier {
       calls.add('supprimer ${song.id}');
   @override
   Future<void> clearInstrumentals() async => calls.add('vider');
+}
+
+class _NoInternet extends InternetCheck {
+  const _NoInternet();
+
+  @override
+  bool? atOnce() => false;
+
+  @override
+  Future<bool> forSure() async => false;
 }
 
 class _Models extends KaraokeModelsNotifier {
@@ -486,6 +497,30 @@ void main() {
       await settle(tester);
       expect(karaoke.calls, ['écrire 1 null']);
       await finish(tester);
+    });
+
+    testWidgets('dit tout de suite que rien ne viendra d’Internet', (
+      tester,
+    ) async {
+      const text = 'Pas d’Internet : Musync écrit les paroles à l’écoute';
+      const writing = KaraokeState(lyrics: ListeningAlong(0.1));
+      for (final (unsynced, shows) in [
+        (null, findsOneWidget),
+        // They are there already: they have only to be placed.
+        (const UnsyncedLyrics('Un\nDeux'), findsNothing),
+      ]) {
+        await open(
+          tester,
+          state: writing,
+          unsynced: unsynced,
+          overrides: [
+            internetCheckProvider.overrideWithValue(const _NoInternet()),
+          ],
+        );
+        expect(strip(text), shows);
+        await finish(tester);
+        await tester.pumpWidget(const SizedBox());
+      }
     });
 
     testWidgets('propose de caler un texte simple', (tester) async {

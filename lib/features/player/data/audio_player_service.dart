@@ -449,6 +449,11 @@ class AudioPlayerService {
     return _queue[index];
   }
 
+  /// [nextSong] whenever it is another one: the queue, the shuffled order or
+  /// the repeat mode may change it while the current song goes on.
+  Stream<Song?> get nextSongStream =>
+      _player.sequenceStateStream.map((_) => nextSong).distinct();
+
   /// Persists the queue, the current index in it and the shuffle/repeat
   /// modes, so the next launch restores the whole playback state — not just
   /// the track. Fire-and-forget: the store never throws, and playback must

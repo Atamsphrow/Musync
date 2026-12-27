@@ -83,6 +83,9 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   /// The queue, when it is to be made ready ahead of time.
   QueuePlan? _plan;
 
+  /// Running while the player makes up its mind about the next song.
+  Timer? _settling;
+
   /// What taking the voice away takes of the work on a song, about.
   static const double _voiceShare = 0.7;
 
@@ -111,9 +114,11 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     final subscriptions = [
       _player.playerStateStream.listen((_) => _onMoved()),
       _player.positionDiscontinuityStream.listen((_) => _onMoved()),
+      _player.nextSongStream.listen((_) => _onNextChanged()),
     ];
     ref.onDispose(() {
       _isDisposed = true;
+      _settling?.cancel();
       JustAudioMediaKit.soundOf = null;
       JustAudioMediaKit.pitchOf = null;
       for (final subscription in subscriptions) {
@@ -244,6 +249,13 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     if (_isDisposed) return;
     _refresh();
     _scheduleIfUseful();
+  }
+
+  /// Another song comes next: it is the one to make ready. Not at once: the
+  /// player may go through others while its queue is being changed.
+  void _onNextChanged() {
+    _settling?.cancel();
+    _settling = Timer(const Duration(milliseconds: 300), _scheduleIfUseful);
   }
 
   /// Lyrics were found for [song] meanwhile, online for instance: nobody

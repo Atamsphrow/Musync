@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/internet.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/core/services/media_store.dart';
 import 'package:musync/core/utils/snackbar.dart';
@@ -98,7 +99,7 @@ class BackgroundLyricsService {
 
   /// [isOnline]: whether the lyrics can be searched for.
   BackgroundLyricsService(this._ref, {Future<bool> Function()? isOnline})
-    : _isOnline = isOnline ?? _hasInternet;
+    : _isOnline = isOnline ?? const InternetCheck().forSure;
 
   final Future<bool> Function() _isOnline;
 
@@ -493,22 +494,4 @@ class BackgroundLyricsService {
       appMessengerKey.currentState?.showOnly(SnackBar(content: Text(message)));
     }
   }
-
-  /// True when the lyrics API host resolves: the device is really online.
-  ///
-  /// No new dependency for this: resolving the host we are about to call is
-  /// the most honest connectivity check there is.
-  static Future<bool> _hasInternet() async {
-    try {
-      final addresses = await InternetAddress.lookup(
-        'lrclib.net',
-      ).timeout(const Duration(seconds: 5));
-      return addresses.isNotEmpty;
-    } on SocketException catch (_) {
-      return false;
-    } on TimeoutException catch (_) {
-      return false;
-    }
-  }
-
 }

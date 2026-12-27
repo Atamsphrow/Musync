@@ -35,6 +35,17 @@ class QueuePlayer extends FakePlayer {
   @override
   Song? get nextSong =>
       currentIndex + 1 < songs.length ? songs[currentIndex + 1] : null;
+  final _nexts = StreamController<Song?>.broadcast();
+  @override
+  Stream<Song?> get nextSongStream => _nexts.stream;
+
+  /// « Lire ensuite » : [song] now comes after the one being played.
+  void playAfter(Song song) {
+    songs
+      ..remove(song)
+      ..insert(currentIndex + 1, song);
+    _nexts.add(song);
+  }
 
   @override
   Future<void> seekTo(Duration position) async {

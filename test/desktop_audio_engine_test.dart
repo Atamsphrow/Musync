@@ -486,22 +486,59 @@ void main() {
       await plays(0, 0);
     });
 
-    test('Musync nomme le morceau manquant, pas celui qui joue', () async {
+    /// Musync's own player, on the real engine.
+    AudioPlayerService startMusync() {
       debugIsDesktopOverride = true;
       addTearDown(() => debugIsDesktopOverride = null);
       SharedPreferences.setMockInitialValues({});
       final service = AudioPlayerService();
       addTearDown(service.dispose);
+      return service;
+    }
+
+    Song song(int id, String name) => Song(
+      id: id,
+      title: name,
+      artist: 'Artiste',
+      album: 'Album',
+      filePath: '${folder.path}${Platform.pathSeparator}$name',
+      duration: 1100,
+    );
+
+    test('Musync annonce le morceau suivant dès qu’il change', () async {
+      final service = startMusync();
+      Song? next;
+      service.nextSongStream.listen((song) => next = song);
+      final queue = [for (var i = 0; i < 4; i++) song(i, 'été $i.wav')];
+      Future<void> comes(Song? expected, String why) async {
+        await until(() => next == expected, '${expected?.title} : $why');
+        expect(service.nextSong, expected, reason: why);
+      }
+
+      await service.playSong(queue[1], queue: queue, index: 1);
+      await service.pause();
+      await comes(queue[2], 'la file');
+      await service.playNext(queue[0]);
+      await comes(queue[0], 'lire ensuite');
+      await service.reorderQueue(3, 1); // 1 3 0 2
+      await comes(queue[3], 'file réordonnée');
+      await service.removeFromQueue(1);
+      await comes(queue[0], 'suivant retiré');
+      await service.removeFromQueue(1);
+      await service.removeFromQueue(1);
+      await comes(null, 'fin de la file');
+      await service.cycleRepeatMode();
+      await comes(queue[1], 'la file répétée');
+      await service.addToQueue([queue[2]]);
+      await comes(queue[2], 'morceau ajouté');
+      await service.cycleRepeatMode();
+      await comes(queue[1], 'un seul morceau répété');
+    });
+
+    test('Musync nomme le morceau manquant, pas celui qui joue', () async {
+      final service = startMusync();
       final failures = <PlaybackFailure>[];
       service.playbackFailures.listen(failures.add);
-      Song song(int id, String name) => Song(
-        id: id,
-        title: name,
-        artist: 'Artiste',
-        album: 'Album',
-        filePath: '${folder.path}${Platform.pathSeparator}$name',
-        duration: 1100,
-      );
       final queue = [
         song(1, 'été 1.wav'),
         song(2, 'cassé.mp3'),
