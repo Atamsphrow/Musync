@@ -26,8 +26,12 @@ double karaokeLyricsSize(double width) => (width * 0.036).clamp(40.0, 84.0);
 class KaraokeView extends ConsumerStatefulWidget {
   const KaraokeView({super.key});
 
-  /// How long the controls and the pointer stay once the mouse is still.
-  static const Duration idleAfter = Duration(seconds: 3);
+  /// How long the controls and the pointer stay once the mouse is still: no
+  /// more than it takes to tell that it is.
+  static const Duration idleAfter = Duration(milliseconds: 500);
+
+  /// The same over the controls: time to aim, then to press.
+  static const Duration idleOnControlsAfter = Duration(seconds: 2);
 
   @override
   ConsumerState<KaraokeView> createState() => _KaraokeViewState();
@@ -37,6 +41,7 @@ class _KaraokeViewState extends ConsumerState<KaraokeView> {
   Timer? _idle;
   bool _controls = true;
   bool _onControls = false;
+  bool _isPressed = false;
   Offset? _mouse;
 
   @override
@@ -53,9 +58,14 @@ class _KaraokeViewState extends ConsumerState<KaraokeView> {
 
   void _restartIdle() {
     _idle?.cancel();
-    _idle = Timer(KaraokeView.idleAfter, () {
-      if (mounted && !_onControls) setState(() => _controls = false);
-    });
+    // While a button is down — the progress bar being moved — nothing goes.
+    if (_isPressed) return;
+    _idle = Timer(
+      _onControls ? KaraokeView.idleOnControlsAfter : KaraokeView.idleAfter,
+      () {
+        if (mounted) setState(() => _controls = false);
+      },
+    );
   }
 
   void _wake(Offset position) {
@@ -67,9 +77,14 @@ class _KaraokeViewState extends ConsumerState<KaraokeView> {
     if (!_controls) setState(() => _controls = true);
   }
 
-  void _holdControls(bool hold) {
-    _onControls = hold;
-    if (!hold) _restartIdle();
+  void _press({required bool isDown}) {
+    _isPressed = isDown;
+    _restartIdle();
+  }
+
+  void _overControls(bool isOver) {
+    _onControls = isOver;
+    if (_controls) _restartIdle();
   }
 
   @override
@@ -88,7 +103,12 @@ class _KaraokeViewState extends ConsumerState<KaraokeView> {
     );
     return Listener(
       onPointerHover: (event) => _wake(event.position),
-      onPointerDown: (event) => _wake(event.position),
+      onPointerDown: (event) {
+        _wake(event.position);
+        _press(isDown: true);
+      },
+      onPointerUp: (_) => _press(isDown: false),
+      onPointerCancel: (_) => _press(isDown: false),
       child: Scaffold(
         backgroundColor: scheme.surface,
         body: DecoratedBox(
@@ -125,20 +145,20 @@ class _KaraokeViewState extends ConsumerState<KaraokeView> {
                     child: _Fade(
                       // With nothing to sing yet, the wait stays in sight.
                       shown: _controls || isWriting && !hasLyrics,
-                      onHover: _holdControls,
+                      onHover: _overControls,
                       child: const LyricsStrip(withOrigin: false),
                     ),
                   ),
                 ),
                 _Fading(
                   shown: _controls,
-                  onHover: _holdControls,
+                  onHover: _overControls,
                   alignment: Alignment.topCenter,
                   child: _Header(song: song),
                 ),
                 _Fading(
                   shown: _controls,
-                  onHover: _holdControls,
+                  onHover: _overControls,
                   alignment: Alignment.bottomCenter,
                   child: _Controls(song: song),
                 ),
@@ -221,7 +241,7 @@ class _Fade extends StatelessWidget {
       excluding: !shown,
       child: AnimatedOpacity(
         opacity: shown ? 1 : 0,
-        duration: Duration(milliseconds: shown ? 150 : 400),
+        duration: Duration(milliseconds: shown ? 120 : 160),
         child: MouseRegion(
           onEnter: (_) => onHover(true),
           onExit: (_) => onHover(false),

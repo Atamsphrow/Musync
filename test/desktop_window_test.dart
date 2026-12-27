@@ -278,9 +278,7 @@ void main() {
       final exit = find.byTooltip('Quitter le plein écran (Échap)');
       bool exitWorks() => exit.hitTestable().evaluate().isNotEmpty;
 
-      expect(exitWorks(), isTrue);
-      await tester.pump(KaraokeView.idleAfter);
-      await settle(tester);
+      // Ouvert au clavier : rien à faire disparaître bien longtemps.
       expect(exitWorks(), isFalse);
       expect(hidden, findsOneWidget);
 
@@ -292,16 +290,37 @@ void main() {
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: const Offset(600, 300));
       await mouse.moveTo(const Offset(640, 360));
-      await settle(tester);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
       expect(exitWorks(), isTrue);
       expect(hidden, findsNothing);
       expect(opacity(), 1);
 
-      // Posée sur les commandes, la souris les retient.
+      // Dès qu'elle s'arrête, plus rien.
+      await tester.pump(KaraokeView.idleAfter);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(exitWorks(), isFalse);
+
+      // Posée sur les commandes, elle les retient le temps de cliquer.
+      await mouse.moveTo(const Offset(600, 300));
+      await tester.pump();
       await mouse.moveTo(tester.getCenter(exit));
       await tester.pump(KaraokeView.idleAfter * 2);
-      await settle(tester);
       expect(exitWorks(), isTrue);
+      await tester.pump(KaraokeView.idleOnControlsAfter);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(exitWorks(), isFalse);
+
+      // Enfoncée, sur la barre de progression surtout, elle les garde.
+      await mouse.moveTo(const Offset(20, 380));
+      await tester.pump();
+      await mouse.down(const Offset(20, 380));
+      await tester.pump(KaraokeView.idleOnControlsAfter * 2);
+      expect(exitWorks(), isTrue);
+      await mouse.up();
+      await tester.pump(KaraokeView.idleOnControlsAfter);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(exitWorks(), isFalse);
       await finish(tester);
     });
   });
@@ -345,7 +364,7 @@ void main() {
     ) async {
       final windows = _Windows(tester);
       final player = await pumpWindows(tester);
-      await tester.tap(find.byTooltip('Paroles flottantes (Ctrl+Maj+L)'));
+      await tester.tap(find.byTooltip('Paroles flottantes (F)'));
       await settle(tester);
       player.calls.clear();
       for (final event in ['playPause', 'next', 'previous']) {
@@ -354,7 +373,7 @@ void main() {
       expect(player.calls, ['pause', 'next', 'previous']);
       await windows.say('lyricsEvent', 'close');
       expect(windows.argumentsOf('closeLyrics'), hasLength(1));
-      expect(find.byTooltip('Paroles flottantes (Ctrl+Maj+L)'), findsOneWidget);
+      expect(find.byTooltip('Paroles flottantes (F)'), findsOneWidget);
       await finish(tester);
     });
 
@@ -388,7 +407,7 @@ void main() {
     ) async {
       _Windows(tester, lyrics: false);
       await pumpWindows(tester);
-      await tester.tap(find.byTooltip('Paroles flottantes (Ctrl+Maj+L)'));
+      await tester.tap(find.byTooltip('Paroles flottantes (F)'));
       await settle(tester);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getBool(FloatingLyricsNotifier.shownKey), isFalse);
@@ -405,16 +424,9 @@ void main() {
           ),
         ],
       );
-      expect(find.byTooltip('Paroles flottantes (Ctrl+Maj+L)'), findsNothing);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(DesktopPlayerBar),
-          matching: find.byTooltip('Plus d’actions'),
-        ),
-      );
-      await settle(tester);
-      expect(find.text('Sing en plein écran'), findsOneWidget);
-      expect(find.text('Paroles flottantes'), findsNothing);
+      expect(find.byTooltip('Paroles flottantes (F)'), findsNothing);
+      await press(tester, LogicalKeyboardKey.keyF);
+      expect(find.byType(SnackBar), findsNothing);
       await finish(tester);
     });
   });

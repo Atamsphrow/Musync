@@ -205,21 +205,13 @@ void main() {
   }
 
   group('« Karaoké »', () {
-    testWidgets('la touche K, le bouton et le menu', (tester) async {
+    testWidgets('la touche K et le bouton', (tester) async {
       await open(tester);
       await pressKey(tester, LogicalKeyboardKey.keyK);
       expect(karaoke.calls, ['toggle']);
       await tester.tap(find.byType(VoiceButton));
       await settle(tester);
       expect(karaoke.calls, ['toggle', 'toggle']);
-
-      await tester.tap(find.byTooltip('Plus d’actions'));
-      await settle(tester);
-      await press(tester, 'Karaoké');
-      expect(karaoke.calls, hasLength(3));
-      await tester.tap(find.byTooltip('Plus d’actions'));
-      await settle(tester);
-      expect(find.text('Arrêter le karaoké'), findsOneWidget);
       await finish(tester);
     });
 
@@ -773,10 +765,6 @@ void main() {
     testWidgets('s’appelle comme le mode en cours', (tester) async {
       await open(tester);
       Future<void> check(String name) async {
-        await tester.tap(find.byTooltip('Plus d’actions'));
-        await settle(tester);
-        expect(find.text('$name en plein écran'), findsOneWidget);
-        await pressKey(tester, LogicalKeyboardKey.escape);
         await tester.tap(find.byTooltip('Agrandir les paroles'));
         await settle(tester);
         expect(find.byTooltip('$name en plein écran (F11)'), findsOneWidget);

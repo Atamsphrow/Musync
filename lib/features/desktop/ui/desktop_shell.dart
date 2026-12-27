@@ -75,7 +75,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final fullScreen = ref.watch(fullScreenProvider);
 
     return DesktopShortcuts(
-      routes: _routes,
       onTogglePanel: _togglePanel,
       child: Material(
         color: scheme.surface,

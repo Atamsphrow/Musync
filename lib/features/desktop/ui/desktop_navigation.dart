@@ -13,17 +13,13 @@ import 'package:musync/features/library/ui/library_sections.dart';
 final GlobalKey<NavigatorState> contentNavigatorKey =
     GlobalKey<NavigatorState>();
 
-/// The route on top of the central area — [current] — kept by the navigator
-/// itself, so the shell knows whether the library is what the user sees.
+/// Tells [contentRouteProvider] the page on top of the central area.
 class ContentRoutes extends NavigatorObserver {
   ContentRoutes(this._ref);
 
   final WidgetRef _ref;
 
   Route<dynamic>? _current;
-  Route<dynamic>? get current => _current;
-
-  bool get atLibrary => _current?.isFirst ?? true;
 
   void _onTop(Route<dynamic>? route) {
     // A menu or a dialog of the central area is not a screen.

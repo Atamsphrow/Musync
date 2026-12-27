@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/platform/desktop.dart';
+import 'package:musync/features/desktop/ui/keys_list.dart';
 import 'package:musync/features/library/data/desktop/music_folders_store.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/providers/library_provider.dart';
@@ -72,5 +73,27 @@ void main() {
     await show();
     expect(find.text('Fondu entre morceaux'), findsOneWidget);
     expect(find.text('Paroles partout'), findsNothing);
+  });
+
+  testWidgets('Lecture : la liste des touches, sur PC seulement', (
+    tester,
+  ) async {
+    for (final isOnDesktop in [false, true]) {
+      debugIsDesktopOverride = isOnDesktop;
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          child: const MaterialApp(home: Scaffold(body: PlaybackTab())),
+        ),
+      );
+      await tester.pump();
+      final keys = find.byType(KeysList, skipOffstage: false);
+      expect(keys, isOnDesktop ? findsOneWidget : findsNothing);
+      if (!isOnDesktop) continue;
+      await tester.ensureVisible(keys);
+      await tester.pump();
+      expect(find.text('Espace'), findsOneWidget);
+      expect(find.text('Retrouver le morceau dans la liste'), findsOneWidget);
+    }
   });
 }

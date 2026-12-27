@@ -85,8 +85,8 @@ class _FloatingLyricsButton extends ConsumerWidget {
       isSelected: shown,
       icon: const Icon(Icons.picture_in_picture_alt),
       tooltip: shown
-          ? 'Fermer les paroles flottantes (Ctrl+Maj+L)'
-          : 'Paroles flottantes (Ctrl+Maj+L)',
+          ? 'Fermer les paroles flottantes (F)'
+          : 'Paroles flottantes (F)',
       onPressed: () => unawaited(notifier.toggle()),
     );
   }

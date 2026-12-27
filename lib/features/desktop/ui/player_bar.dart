@@ -9,10 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/platform/desktop_window.dart';
 import 'package:musync/features/desktop/providers/desktop_providers.dart';
-import 'package:musync/features/desktop/providers/floating_lyrics_provider.dart';
 import 'package:musync/features/desktop/providers/tray_provider.dart';
 import 'package:musync/features/desktop/ui/action_menu.dart';
-import 'package:musync/features/desktop/ui/desktop_navigation.dart';
 import 'package:musync/features/desktop/ui/framed_cover.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/karaoke/ui/karaoke_actions.dart';
@@ -175,64 +173,38 @@ class _Tools extends ConsumerWidget {
   final SidePanel? shownPanel;
   final void Function(SidePanel panel) onTogglePanel;
 
-  void _openMenu(BuildContext context, WidgetRef ref) {
+  /// What has a button or a key is not in there.
+  void _openMenu(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool hasVoiceButton,
+  }) {
     final song = this.song;
     final box = context.findRenderObject()! as RenderBox;
-    final floating = ref.read(floatingLyricsProvider.notifier);
+    final window = ref.read(desktopWindowProvider);
     unawaited(
       showActionMenu(context, box.localToGlobal(Offset.zero), [
-        if (song != null) ...[
-          MenuAction(Icons.my_location, 'Retrouver dans la liste', () async {
-            if (await showLibrary(ref)) {
-              sendLibraryCommand(ref, LibraryCommand.locateCurrent);
-            }
-          }),
-          null,
-          ...songToolActions(ref, song),
+        if (song != null) ...[...songToolActions(ref, song), null],
+        if (!hasVoiceButton)
           MenuAction(
-            Icons.block,
-            'Paroles incorrectes',
-            () => unawaited(markLyricsMismatch(context, ref, song)),
+            Icons.mic_external_on_outlined,
+            ref.read(karaokeProvider).isOn
+                ? 'Arrêter le karaoké (K)'
+                : 'Karaoké (K)',
+            () => unawaited(toggleVoice(context, ref)),
           ),
-          null,
-        ],
-        MenuAction(
-          Icons.mic_external_on_outlined,
-          ref.read(karaokeProvider).isOn ? 'Arrêter le karaoké' : 'Karaoké',
-          () => unawaited(toggleVoice(context, ref)),
-        ),
-        MenuAction(
-          Icons.fullscreen,
-          '${ref.read(singingModeProvider)} en plein écran',
-          ref.read(fullScreenProvider.notifier).toggle,
-        ),
-        if (floating.isAvailable)
-          MenuAction(
-            Icons.picture_in_picture_alt,
-            ref.read(floatingLyricsProvider)
-                ? 'Fermer les paroles flottantes'
-                : 'Paroles flottantes',
-            () => unawaited(floating.toggle()),
-          ),
-        null,
-        MenuAction(
-          Icons.timer_outlined,
-          'Minuteur d’arrêt',
-          () => showSleepTimerSheet(context),
-        ),
         MenuAction(
           Icons.playlist_play,
           'Files d’attente enregistrées',
           () => unawaited(showQueuesSheet(context)),
         ),
         // Closing the window is not enough then.
-        if (floating.isAvailable &&
-            (ref.read(closeToTrayProvider) ?? false)) ...[
+        if (window.isAvailable && (ref.read(closeToTrayProvider) ?? false)) ...[
           null,
           MenuAction(
             Icons.power_settings_new,
             'Quitter Musync',
-            () => unawaited(ref.read(desktopWindowProvider).quit()),
+            () => unawaited(window.quit()),
           ),
         ],
       ]),
@@ -265,14 +237,15 @@ class _Tools extends ConsumerWidget {
       builder: (context, constraints) {
         final room =
             constraints.maxWidth - _margin - button * (timerActive ? 5 : 4);
+        final hasVoiceButton = room >= button;
         return Padding(
           padding: const EdgeInsets.only(right: _margin),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              // Set from the search bar, « !minuteur 20 min ».
               if (timerActive) const SleepTimerButton(),
-              // The menu has it too.
-              if (room >= button) const VoiceButton(),
+              if (hasVoiceButton) const VoiceButton(),
               toggle(
                 SidePanel.lyrics,
                 Icons.lyrics_outlined,
@@ -285,7 +258,8 @@ class _Tools extends ConsumerWidget {
                   iconSize: 20,
                   icon: const Icon(Icons.more_horiz),
                   tooltip: 'Plus d’actions',
-                  onPressed: () => _openMenu(context, ref),
+                  onPressed: () =>
+                      _openMenu(context, ref, hasVoiceButton: hasVoiceButton),
                 ),
               ),
             ],

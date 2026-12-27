@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:musync/core/utils/snackbar.dart';
 
 void main() {
-  testWidgets('un message avec un bouton s’en va tout seul', (tester) async {
+  testWidgets('un message s’en va en moins de trois secondes, même avec un '
+      'bouton', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         builder: (_, child) =>
@@ -25,9 +26,9 @@ void main() {
     );
 
     show();
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 1700));
     expect(find.text('Paroles ajoutées.'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();

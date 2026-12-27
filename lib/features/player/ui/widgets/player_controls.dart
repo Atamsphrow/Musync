@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 
 class PlayerControls extends ConsumerWidget {
@@ -100,7 +101,7 @@ class PlayerControls extends ConsumerWidget {
         IconButton(
           iconSize: skipSize,
           icon: Icon(Icons.skip_previous, color: scheme.onSurface),
-          tooltip: 'Précédent',
+          tooltip: isDesktop ? 'Précédent (P)' : 'Précédent',
           onPressed: () => run(playerService.previous),
         ),
         // The one filled, high-emphasis control on the screen.
@@ -141,7 +142,7 @@ class PlayerControls extends ConsumerWidget {
         IconButton(
           iconSize: skipSize,
           icon: Icon(Icons.skip_next, color: scheme.onSurface),
-          tooltip: 'Suivant',
+          tooltip: isDesktop ? 'Suivant (N)' : 'Suivant',
           onPressed: () => run(playerService.next),
         ),
         IconButton(
