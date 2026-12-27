@@ -26,6 +26,20 @@ void main() {
     );
   });
 
+  test('no version number is written anywhere else', () {
+    // The lyrics sites were told « Musync/1.0.0 » long after that one.
+    expect(AppInfo.userAgent, startsWith('Musync/${AppInfo.version} '));
+    final written = RegExp(r'Musync[/ ]v?[0-9]+\.[0-9]');
+    final culprits = [
+      for (final file in Directory('lib').listSync(recursive: true))
+        if (file is File &&
+            file.path.endsWith('.dart') &&
+            written.hasMatch(file.readAsStringSync()))
+          file.path,
+    ];
+    expect(culprits, isEmpty);
+  });
+
   test('the package id matches the Android manifest', () {
     // The one the launcher and the play store know it by; worth showing
     // correctly next to the owner's name.

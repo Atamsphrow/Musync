@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:musync/core/app_info.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/features/lyrics/data/filename_guess.dart';
 import 'package:musync/features/lyrics/data/lyrics_confidence.dart';
@@ -29,8 +30,7 @@ class LrcRedSource extends LyricsSource {
   /// The public instance.
   static const String defaultBaseUrl = 'https://lrc.red';
 
-  static const String _userAgent =
-      'Musync/1.0.0 (https://github.com/atamsphrow/musync)';
+  static const String _userAgent = AppInfo.userAgent;
 
   static const Duration _timeout = Duration(seconds: 12);
 

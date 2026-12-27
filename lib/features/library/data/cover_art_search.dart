@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:musync/core/app_info.dart';
 import 'package:musync/core/services/debug_log.dart';
 import 'package:musync/features/lyrics/data/lyrics_confidence.dart';
 
@@ -66,7 +67,9 @@ bool looksLikeCoverImage(List<int> bytes) {
 class CoverArtSearch {
   final http.Client client;
   static const Duration _timeout = Duration(seconds: 15);
-  static const Map<String, String> _headers = {'User-Agent': 'Musync/1.0'};
+  static const Map<String, String> _headers = {
+    'User-Agent': '${AppInfo.name}/${AppInfo.version}',
+  };
 
   const CoverArtSearch(this.client);
 

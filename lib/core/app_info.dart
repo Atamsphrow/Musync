@@ -18,6 +18,11 @@ abstract final class AppInfo {
   /// disagree.
   static const String version = '2.18.0';
 
+  /// How Musync names itself to the lyrics sites, which ask for it: their
+  /// people can then write about an app that misbehaves, rather than block it.
+  static const String userAgent =
+      '$name/$version (https://github.com/atamsphrow/musync)';
+
   static const String tagline =
       'Lecteur audio et éditeur de paroles synchronisées';
 }
