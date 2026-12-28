@@ -15,7 +15,7 @@ import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/ui/widgets/synced_lyrics_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _back = 'Revenir à la ligne en cours';
+const _back = 'Revenir à la ligne en cours (R)';
 
 /// Lines [from] to [to] of a song that has one every five seconds. Some are
 /// long enough to take several rows.

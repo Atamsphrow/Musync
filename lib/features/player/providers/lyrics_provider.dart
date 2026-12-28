@@ -423,3 +423,7 @@ final currentLineIndexProvider = StreamProvider.autoDispose<int?>((ref) {
     return lastIndex = synced.getLineAt(position);
   }).distinct();
 });
+
+/// How many times the line being sung was asked for from elsewhere than the
+/// lyrics, as with a key: each time, those scrolled by hand go back to it.
+final backToLineProvider = StateProvider<int>((ref) => 0);

@@ -93,7 +93,7 @@ void main() {
       await tester.ensureVisible(keys);
       await tester.pump();
       expect(find.text('Espace'), findsOneWidget);
-      expect(find.text('Retrouver le morceau dans la liste'), findsOneWidget);
+      expect(find.text('Retrouver le morceau ou la ligne'), findsOneWidget);
     }
   });
 }

@@ -12,6 +12,7 @@ import 'package:musync/features/desktop/providers/media_controls_provider.dart';
 import 'package:musync/features/desktop/ui/desktop_navigation.dart';
 import 'package:musync/features/karaoke/ui/karaoke_actions.dart';
 import 'package:musync/features/library/providers/library_selection_provider.dart';
+import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 import 'package:musync/features/player/ui/widgets/player_controls.dart';
 
@@ -25,7 +26,7 @@ const List<(String, String)> desktopKeys = [
   ('K', 'Karaoké'),
   ('F', 'Paroles flottantes'),
   ('F11', 'Plein écran'),
-  ('R', 'Retrouver le morceau dans la liste'),
+  ('R', 'Retrouver le morceau ou la ligne'),
   ('M', 'Couper le son'),
   ('Ctrl + ↑ ↓', 'Volume'),
   ('Ctrl + F', 'Rechercher'),
@@ -191,9 +192,29 @@ class _DesktopShortcutsState extends ConsumerState<DesktopShortcuts> {
           unawaited(ref.read(desktopVolumeProvider.notifier).toggleMute());
     }
     if (key == LogicalKeyboardKey.keyR) {
-      return () => unawaited(_tellLibrary(LibraryCommand.locateCurrent));
+      return _findCurrent;
     }
     return null;
+  }
+
+  /// Back to what is being played, in what is shown: the line being sung where
+  /// the lyrics take all the room, the song in its list otherwise — and the
+  /// line too, in the lyrics beside it.
+  void _findCurrent() {
+    ref.read(backToLineProvider.notifier).state++;
+    if (!_areLyricsLarge) {
+      unawaited(_tellLibrary(LibraryCommand.locateCurrent));
+    }
+  }
+
+  /// Whether lyrics that follow the music are what the window shows.
+  bool get _areLyricsLarge {
+    final isLarge =
+        ref.read(fullScreenProvider) ||
+        ref.read(nowPlayingOpenProvider) &&
+            ref.read(sidePanelProvider) != SidePanel.queue;
+    final synced = ref.read(currentLyricsProvider).valueOrNull?.synced;
+    return isLarge && (synced?.isNotEmpty ?? false);
   }
 
   void _toggleFloatingLyrics() =>

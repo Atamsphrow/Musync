@@ -1249,12 +1249,17 @@ class _PlainLyrics extends ConsumerWidget {
     return Column(
       children: [
         Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-            child: Text(
-              ref.watch(shownTextProvider(text)),
-              textAlign: textAlign,
-              style: style,
+          // Without the scrollbar a PC would draw beside them.
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context)
+                .copyWith(scrollbars: false),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Text(
+                ref.watch(shownTextProvider(text)),
+                textAlign: textAlign,
+                style: style,
+              ),
             ),
           ),
         ),

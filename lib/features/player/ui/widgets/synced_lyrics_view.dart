@@ -334,6 +334,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(backToLineProvider, (_, _) => _resumeFollow());
     final textTheme = Theme.of(context).textTheme;
     final currentIndex = _currentIndex();
     final currentWord = ref.watch(currentWordIndexProvider).valueOrNull;
@@ -457,7 +458,9 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                           key: const ValueKey('resume-follow'),
                           onPressed: _resumeFollow,
                           icon: const Icon(Icons.my_location, size: 18),
-                          label: const Text('Revenir à la ligne en cours'),
+                          label: Text(
+                            'Revenir à la ligne en cours${_large ? ' (R)' : ''}',
+                          ),
                         )
                       : const SizedBox.shrink(),
                 ),
