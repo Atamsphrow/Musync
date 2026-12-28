@@ -1100,10 +1100,18 @@ class LyricsPane extends ConsumerWidget {
 
   // No key: the AnimatedSwitcher keys the GestureDetector wrapping this pane,
   // since that is the child it actually swaps.
-  const LyricsPane({super.key, required this.song, this.fontSize});
+  const LyricsPane({
+    super.key,
+    required this.song,
+    this.fontSize,
+    this.coveredBelow = 0,
+  });
 
   /// See [SyncedLyricsView.fontSize].
   final double? fontSize;
+
+  /// See [SyncedLyricsView.coveredBelow].
+  final double coveredBelow;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1172,6 +1180,7 @@ class LyricsPane extends ConsumerWidget {
             song: synced is GeneratedLyrics ? null : song,
             unsynced: pair.unsynced,
             fontSize: fontSize,
+            coveredBelow: coveredBelow,
           );
         }
 

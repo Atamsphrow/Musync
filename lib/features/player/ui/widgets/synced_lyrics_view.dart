@@ -36,6 +36,10 @@ class SyncedLyricsView extends ConsumerStatefulWidget {
   /// the view from the first to the last one.
   final double? fontSize;
 
+  /// What may come over the bottom of the view: the button that goes back to
+  /// the line being sung stays above it.
+  final double coveredBelow;
+
   const SyncedLyricsView({
     super.key,
     required this.lyrics,
@@ -43,6 +47,7 @@ class SyncedLyricsView extends ConsumerStatefulWidget {
     this.song,
     this.unsynced,
     this.fontSize,
+    this.coveredBelow = 0,
   });
 
   @override
@@ -443,7 +448,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
             Positioned(
               left: 0,
               right: 0,
-              bottom: 12,
+              bottom: widget.coveredBelow + 12,
               child: Center(
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 200),

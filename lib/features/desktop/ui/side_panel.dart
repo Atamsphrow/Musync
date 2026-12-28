@@ -76,6 +76,7 @@ class PlayingPanelBody extends ConsumerWidget {
     required this.panel,
     required this.fontSize,
     this.withStrip = true,
+    this.coveredBelow = 0,
   });
 
   final SidePanel panel;
@@ -83,6 +84,9 @@ class PlayingPanelBody extends ConsumerWidget {
 
   /// Whether [LyricsStrip] and [VoiceStrip] go under the lyrics.
   final bool withStrip;
+
+  /// See [LyricsPane.coveredBelow].
+  final double coveredBelow;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -96,7 +100,11 @@ class PlayingPanelBody extends ConsumerWidget {
     }
     final song = ref.watch(currentSongProvider);
     if (song == null) return const _NothingPlaying();
-    final lyrics = LyricsPane(song: song, fontSize: fontSize);
+    final lyrics = LyricsPane(
+      song: song,
+      fontSize: fontSize,
+      coveredBelow: coveredBelow,
+    );
     if (!withStrip) return lyrics;
     return Column(
       children: [

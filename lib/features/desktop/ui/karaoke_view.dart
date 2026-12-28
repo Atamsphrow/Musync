@@ -38,6 +38,9 @@ class KaraokeView extends ConsumerStatefulWidget {
 }
 
 class _KaraokeViewState extends ConsumerState<KaraokeView> {
+  /// What [LyricsStrip] takes at most, above the controls.
+  static const double _stripRoom = 96;
+
   Timer? _idle;
   bool _controls = true;
   bool _onControls = false;
@@ -135,6 +138,10 @@ class _KaraokeViewState extends ConsumerState<KaraokeView> {
                     panel: SidePanel.lyrics,
                     fontSize: karaokeLyricsSize(constraints.maxWidth),
                     withStrip: false,
+                    // Whether they are shown or not: the mouse that aims at
+                    // the button brings them.
+                    coveredBelow:
+                        _Controls.height + (isWriting ? _stripRoom : 0),
                   ),
                 ),
                 Positioned(
