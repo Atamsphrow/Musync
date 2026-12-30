@@ -39,13 +39,20 @@ class KaraokeState {
   /// What is being done for the lyrics, if anything.
   final LyricsStage? lyrics;
 
-  /// How far the queue has got, once it was asked to be made ready.
+  /// How far the songs made ready ahead of time have got, if there are any.
   final QueuePreparation? preparation;
 }
 
 /// How many songs of the queue are ready and how many could not be, out of
-/// [total]; [share] of the whole work is done, from 0 to 1.
-typedef QueuePreparation = ({int ready, int failed, int total, double share});
+/// [total]; [share] of the whole work is done, from 0 to 1. Unless it
+/// [isWhole], there is no room for the rest of the queue for now.
+typedef QueuePreparation = ({
+  int ready,
+  int failed,
+  int total,
+  double share,
+  bool isWhole,
+});
 
 /// How far the writing of a song's lyrics has got.
 sealed class LyricsStage {

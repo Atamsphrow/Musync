@@ -16,7 +16,6 @@ import 'package:musync/features/karaoke/engine/worker_messages.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/karaoke/providers/queue_plan.dart';
-import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
 
 import 'desktop_shell_harness.dart';
@@ -48,26 +47,43 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('les morceaux', () {
-    List<int> chosen(List<Song> queue, int from) => [
-      for (final song in QueuePlan.of(queue, from: from).left) song.id,
+    List<int> chosen(QueuePlan plan) => [
+      for (final song in plan.songs) song.id,
     ];
 
-    test('de celui qui joue à la fin, puis ceux d’avant', () {
-      expect(chosen(demoSongs(5), 3), [4, 5, 1, 2, 3]);
-      expect(chosen(demoSongs(3), -1), [1, 2, 3]);
+    test('chacun une fois, dans l’ordre', () {
       final [first, second, _] = demoSongs(3);
-      expect(chosen([first, second, first], 0), [1, 2]);
-      expect(chosen(const [], 0), isEmpty);
+      final plan = QueuePlan.of([second, first, second]);
+      expect(chosen(plan), [2, 1]);
+      expect(plan.left, plan.songs);
+      expect(plan.isWhole, isTrue);
+      expect(QueuePlan.of(const []).isOver, isTrue);
     });
 
     test('ce que le disque peut garder : deux heures de musique', () {
       const hour = 3600000;
-      final songs = [
+      final plan = QueuePlan.of([
         for (final (i, song) in demoSongs(4).indexed)
           song.copyWith(duration: i == 1 ? hour * 2 : hour ~/ 2),
-      ];
+      ]);
       // One that does not fit is left out, not those after it.
-      expect(chosen(songs, 0), [1, 3, 4]);
+      expect(chosen(plan), [1, 3, 4]);
+      expect(plan.isWhole, isFalse);
+      // Nobody knows how long these are: they take room all the same.
+      final unknown = QueuePlan.of([
+        for (final song in demoSongs(100)) song.copyWith(duration: 0),
+      ]);
+      expect(unknown.total, 24);
+    });
+
+    test('où ils en sont', () {
+      final plan = QueuePlan.of(demoSongs(5));
+      final [_, _, _, fourth, fifth] = plan.songs;
+      final later = plan.at(left: [fourth, fifth], failed: 1);
+      expect(later.ready, 2);
+      expect(later.total, 5);
+      expect(later.isOver, isFalse);
+      expect(later.at(left: const [], failed: 1).isOver, isTrue);
     });
   });
 
@@ -117,7 +133,7 @@ void main() {
       installModel(folder, KaraokeModel.voice);
       karaoke().prepareQueue();
       await settle();
-      expect(seen(), (ready: 0, failed: 0, total: 3, share: 0));
+      expect(seen(), (ready: 0, failed: 0, total: 3, share: 0, isWhole: true));
       expect(worked(), player.songs[0].filePath);
       workers.last.open(count: 10);
       await settle();
@@ -130,7 +146,7 @@ void main() {
       expect(worked(), player.songs[2].filePath);
       await finish();
       expect(workers, hasLength(3));
-      expect(seen(), (ready: 3, failed: 0, total: 3, share: 1));
+      expect(seen(), (ready: 3, failed: 0, total: 3, share: 1, isWhole: true));
       final state = container.read(karaokeProvider);
       expect(state.isOn, isFalse);
       expect(JustAudioMediaKit.soundOf!(player.songs[0].filePath), isNull);
@@ -142,6 +158,24 @@ void main() {
       await settle();
       expect(container.read(karaokeProvider).isVoiceGone, isTrue);
       expect(workers, hasLength(3));
+    });
+
+    test('de celui qui joue à la fin, puis ceux d’avant', () async {
+      installModel(folder, KaraokeModel.voice);
+      player.change(player.songs[1], playing: true);
+      karaoke().prepareQueue();
+      await settle();
+      await finish();
+      await finish();
+      await finish();
+      final [first, second, third] = player.songs;
+      expect(
+        [for (final worker in workers) worker.voiceJob.song],
+        [
+          for (final song in [second, third, first]) song.filePath,
+        ],
+      );
+      expect(seen()!.ready, 3);
     });
 
     test('avec les paroles de ceux qui n’en ont pas', () async {
@@ -223,7 +257,7 @@ void main() {
       expect(worked(), player.songs[1].filePath);
       await finish();
       await finish();
-      expect(seen(), (ready: 2, failed: 1, total: 3, share: 1));
+      expect(seen(), (ready: 2, failed: 1, total: 3, share: 1, isWhole: true));
       // Asked for again, it is tried again.
       karaoke().prepareQueue();
       await settle();
@@ -240,24 +274,6 @@ void main() {
       container.invalidate(karaokeModelsProvider);
       await settle();
       expect(worked(), player.songs[0].filePath);
-    });
-
-    test('ceux déjà prêts ne s’effacent pas pour faire de la place', () async {
-      installModel(folder, KaraokeModel.voice);
-      final cache = await container.read(instrumentalCacheProvider.future);
-      final ready = cache.filesOf(player.songs[0]);
-      ready.instrumental.writeAsStringSync('musique');
-      ready.voice
-        ..writeAsStringSync('voix')
-        ..setLastModifiedSync(DateTime(2020));
-      karaoke().prepareQueue();
-      await settle();
-      expect(worked(), player.songs[1].filePath);
-      expect(
-        ready.voice.lastModifiedSync().isAfter(DateTime(2021)),
-        isTrue,
-        reason: 'les plus anciens partent les premiers',
-      );
     });
   });
 
@@ -288,7 +304,13 @@ void main() {
       await show(
         tester,
         const KaraokeState(
-          preparation: (ready: 1, failed: 0, total: 12, share: 0.1),
+          preparation: (
+            ready: 1,
+            failed: 0,
+            total: 12,
+            share: 0.1,
+            isWhole: true,
+          ),
         ),
       );
       expect(find.text('Karaoké : 1 morceau prêt sur 12'), findsOne);
@@ -304,7 +326,13 @@ void main() {
       await show(
         tester,
         const KaraokeState(
-          preparation: (ready: 11, failed: 1, total: 12, share: 1),
+          preparation: (
+            ready: 11,
+            failed: 1,
+            total: 12,
+            share: 1,
+            isWhole: true,
+          ),
         ),
       );
       expect(
@@ -313,6 +341,30 @@ void main() {
       );
       await tester.tap(find.byTooltip('Fermer'));
       expect(karaoke.calls, ['arrêter']);
+    });
+
+    const long = (ready: 30, failed: 0, total: 30, share: 1.0, isWhole: false);
+
+    testWidgets('trop longue, elle se prépare à mesure', (tester) async {
+      await show(tester, const KaraokeState(isOn: true, preparation: long));
+      expect(
+        find.text(
+          'Karaoké : 30 morceaux prêts. La suite se prépare pendant l’écoute.',
+        ),
+        findsOne,
+      );
+      // There will be more to do: closing it would stop that.
+      expect(find.byTooltip('Fermer'), findsNothing);
+    });
+
+    testWidgets('trop longue, sans le karaoké : deux heures', (tester) async {
+      await show(tester, const KaraokeState(preparation: long));
+      expect(
+        find.text(
+          'Karaoké : 30 morceaux prêts, deux heures de musique au plus',
+        ),
+        findsOne,
+      );
     });
   });
 }

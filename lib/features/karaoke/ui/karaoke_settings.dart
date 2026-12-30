@@ -33,10 +33,10 @@ class KaraokeSettings extends ConsumerWidget {
               const SizedBox(height: 2),
               Text(
                 'Le bouton « Karaoké » (touche K) joue l’instrumental à la '
-                'place du morceau, et prépare le suivant pendant ce temps. '
-                'S’il n’y a pas de paroles synchronisées, Musync peut aussi '
-                'les écrire en écoutant la voix. Tout se fait sur cet '
-                'ordinateur.',
+                'place du morceau, et prépare toute la suite de la file '
+                'pendant ce temps. S’il n’y a pas de paroles synchronisées, '
+                'Musync peut aussi les écrire en écoutant la voix. Tout se '
+                'fait sur cet ordinateur.',
                 style: textTheme.bodySmall,
               ),
             ],

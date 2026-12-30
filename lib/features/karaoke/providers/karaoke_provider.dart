@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -80,10 +81,18 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   /// Those they do not want the lyrics of.
   final Set<Song> _declined = {};
 
-  /// The queue, when it is to be made ready ahead of time.
+  /// The queue as it was when the user asked for it to be made ready, with
+  /// « Karaoké » on or not.
+  List<Song> _requested = const [];
+
+  /// Whether the songs to come are made ready one after the other, for as long
+  /// as « Karaoké » is on: until the user has had enough of it.
+  bool _isGoingOn = true;
+
+  /// What is made ready ahead of time, if anything.
   QueuePlan? _plan;
 
-  /// Running while the player makes up its mind about the next song.
+  /// Running while the player makes up its mind about the songs to come.
   Timer? _settling;
 
   /// What taking the voice away takes of the work on a song, about.
@@ -114,7 +123,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     final subscriptions = [
       _player.playerStateStream.listen((_) => _onMoved()),
       _player.positionDiscontinuityStream.listen((_) => _onMoved()),
-      _player.nextSongStream.listen((_) => _onNextChanged()),
+      _player.songsToComeStream.listen((_) => _onQueueChanged()),
     ];
     ref.onDispose(() {
       _isDisposed = true;
@@ -151,6 +160,8 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
       if (state.isOn && work?.song == _player.currentSong) ...?work?.needs,
     ];
     state = KaraokeState(isOn: !state.isOn);
+    _isGoingOn = true;
+    _plan = _planNow();
     _refresh();
     unawaited(_schedule());
   }
@@ -191,24 +202,33 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   }
 
   /// Has the queue made ready for the karaoke ahead of time, one song after
-  /// the other. The model has to be there, or on its way.
+  /// the other: from the one being played to the last, then those before it.
+  /// The model has to be there, or on its way.
   void prepareQueue() {
     _failures.clear();
-    _plan = QueuePlan.of(_player.queue, from: _player.currentIndex);
+    final queue = _player.queue;
+    final current = math.max(0, _player.currentIndex);
+    _requested = [...queue.skip(current), ...queue.take(current)];
+    _isGoingOn = true;
+    _plan = _planNow();
     _refresh();
     unawaited(_schedule());
   }
 
-  /// Leaves the queue at what is ready.
+  /// Leaves the queue at what is ready. With « Karaoké » on, the next song
+  /// still is made ready.
   void stopPreparing() {
+    _requested = const [];
+    _isGoingOn = false;
     _plan = null;
     _refresh();
     unawaited(_schedule());
   }
 
   /// Deletes the instrumentals made so far, but those being listened to or
-  /// worked on.
+  /// about to be. The room is not taken again at once.
   Future<void> clearInstrumentals() async {
+    stopPreparing();
     final workshop = await ref.read(karaokeWorkshopProvider.future);
     await _lock.synchronized(() async {
       workshop.instrumentals.clear(
@@ -251,9 +271,9 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     _scheduleIfUseful();
   }
 
-  /// Another song comes next: it is the one to make ready. Not at once: the
+  /// Other songs come next: they are the ones to make ready. Not at once: the
   /// player may go through others while its queue is being changed.
-  void _onNextChanged() {
+  void _onQueueChanged() {
     _settling?.cancel();
     _settling = Timer(const Duration(milliseconds: 300), _scheduleIfUseful);
   }
@@ -275,7 +295,10 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     if (_isDisposed) return;
     if (supply.ready > (before?.ready ?? 0)) _failures.clear();
     if (!supply.hasVoice || !supply.hasLyrics) _asked.clear();
-    if (!supply.hasVoice) _plan = null;
+    if (!supply.hasVoice) {
+      _requested = const [];
+      _plan = null;
+    }
     if (!supply.hasVoice && state.isOn) state = const KaraokeState();
     _refresh();
     _scheduleIfUseful();
@@ -336,12 +359,13 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     final underWay = work != null && plan.left.contains(work.song)
         ? _shareOf(work)
         : 0;
-    final QueuePlan(:ready, :failed, :total) = plan;
+    final QueuePlan(:ready, :failed, :total, :isWhole) = plan;
     return (
       ready: ready,
       failed: failed,
       total: total,
       share: total == 0 ? 1 : (ready + failed + underWay) / total,
+      isWhole: isWhole,
     );
   }
 
@@ -418,13 +442,25 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     if (needs.isNotEmpty) await _start(needs.first, workshop);
   });
 
-  /// Whether [work] is to go on: it is only left for the song being played.
-  /// When nothing else is to be done, the card may as well be tried.
-  bool _isBest(KaraokeWork work, List<KaraokeNeed> needs) => needs.isEmpty
-      ? work.trying != null
-      : needs.any(work.covers) &&
-            (work.covers(needs.first) ||
-                needs.first.song != _player.currentSong);
+  /// Whether [work] is to go on. When somebody waits for it, it is only left
+  /// for the song being played; otherwise, for any song somebody waits for.
+  bool _isBest(KaraokeWork work, List<KaraokeNeed> needs) {
+    final current = _player.currentSong;
+    final first = needs.firstOrNull;
+    // The rest is done, and the others can wait for the card to be tried.
+    if (work.trying != null) return first == null || first.song != current;
+    if (first == null || !needs.any(work.covers)) return false;
+    if (work.covers(first)) return true;
+    return _isAwaited(work.song)
+        ? first.song != current
+        : !_isAwaited(first.song);
+  }
+
+  /// Whether [song] is not only one of those made ready ahead of time.
+  bool _isAwaited(Song song) =>
+      song == _player.currentSong ||
+      state.isOn && song == _player.nextSong ||
+      _asked.containsKey(song);
 
   /// Has [work] write the lyrics that are needed now along with the voice, or
   /// none any more.
@@ -452,33 +488,53 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
 
   /// What is to be done: for the song being played, for the next one, so that
   /// nobody has to wait for it, for those the user asked for, then for the rest
-  /// of the queue if it is to be made ready.
+  /// of what is to be made ready.
   Future<List<KaraokeNeed>> _needsNow(KaraokeWorkshop workshop) async {
     final current = _player.currentSong;
     final heard = state.isOn ? {?current, ?_player.nextSong} : const <Song>{};
-    return [
+    final needs = {
       for (final song in {...heard, ..._asked.keys})
         ...await _needsOf(song, workshop, isHeard: heard.contains(song)),
       if (_work case final work? when work.song == current)
         ..._kept.where(work.covers),
       ...await _plannedNeeds(workshop),
-    ];
+    };
+    return [...needs];
   }
 
-  /// What the next song of the plan needs. Those that need nothing more leave
-  /// it on the way.
+  /// What is to be made ready ahead of time as things are.
+  QueuePlan? _planNow() {
+    final toCome = state.isOn && _isGoingOn
+        ? _player.songsToCome
+        : const <Song>[];
+    final songs = [
+      if (toCome.isNotEmpty) ...[?_player.currentSong, ...toCome],
+      ..._requested,
+    ];
+    return songs.isEmpty ? null : QueuePlan.of(songs);
+  }
+
+  /// What the songs of the plan need, the next one first; and where they are.
   Future<List<KaraokeNeed>> _plannedNeeds(KaraokeWorkshop workshop) async {
-    if (!workshop.canRemoveVoice) return const [];
-    while (_plan?.left.firstOrNull != null) {
-      final song = _plan!.left.first;
-      final needs = await _needsOf(song, workshop, isHeard: true);
-      if (needs.isNotEmpty) return needs;
-      final isReady = workshop.instrumentals.has(song);
-      // Not to be the first to go when room is made for the others.
-      if (isReady) workshop.instrumentals.touch(song);
-      _plan = _plan?.without(song, isReady: isReady);
+    final plan = _planNow();
+    if (plan == null || !workshop.canRemoveVoice) {
+      _plan = plan;
+      return const [];
     }
-    return const [];
+    final needs = <KaraokeNeed>[];
+    final left = <Song>[];
+    var failed = 0;
+    for (final song in plan.songs) {
+      final its = await _needsOf(song, workshop, isHeard: true);
+      needs.addAll(its);
+      if (its.isNotEmpty) {
+        left.add(song);
+      } else if (!workshop.instrumentals.has(song)) {
+        failed++;
+      }
+    }
+    _plan = plan.at(left: left, failed: failed);
+    return needs;
   }
 
   Future<List<KaraokeNeed>> _needsOf(
@@ -513,7 +569,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
       work = await workshop.start(
         need,
         lyrics: _lyricsAlong(need.song),
-        heard: _player.currentSong,
+        kept: {?_player.currentSong, ...?_plan?.songs},
         onTick: _onMoved,
       );
     } on ProcessException catch (error) {

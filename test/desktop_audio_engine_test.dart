@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
@@ -505,35 +506,62 @@ void main() {
       duration: 1100,
     );
 
-    test('Musync annonce le morceau suivant dès qu’il change', () async {
+    test('Musync annonce les morceaux à venir dès qu’ils changent', () async {
       final service = startMusync();
-      Song? next;
-      service.nextSongStream.listen((song) => next = song);
+      var told = const <Song>[];
+      service.songsToComeStream.listen((songs) => told = songs);
       final queue = [for (var i = 0; i < 4; i++) song(i, 'été $i.wav')];
-      Future<void> comes(Song? expected, String why) async {
-        await until(() => next == expected, '${expected?.title} : $why');
-        expect(service.nextSong, expected, reason: why);
+      Future<void> come(List<int> expected, String why, {int? next}) async {
+        List<int> ids(List<Song> songs) => [for (final song in songs) song.id];
+        await until(() => listEquals(ids(told), expected), '$expected : $why');
+        expect(ids(service.songsToCome), expected, reason: why);
+        expect(service.nextSong?.id, next ?? expected.firstOrNull, reason: why);
       }
 
       await service.playSong(queue[1], queue: queue, index: 1);
       await service.pause();
-      await comes(queue[2], 'la file');
+      await come([2, 3], 'la file');
       await service.playNext(queue[0]);
-      await comes(queue[0], 'lire ensuite');
+      await come([0, 2, 3], 'lire ensuite');
       await service.reorderQueue(3, 1); // 1 3 0 2
-      await comes(queue[3], 'file réordonnée');
+      await come([3, 0, 2], 'file réordonnée');
+      await service.reorderQueue(2, 3); // 1 3 2 0
+      await come([3, 2, 0], 'la suite seule réordonnée');
       await service.removeFromQueue(1);
-      await comes(queue[0], 'suivant retiré');
+      await come([2, 0], 'suivant retiré');
       await service.removeFromQueue(1);
       await service.removeFromQueue(1);
-      await comes(null, 'fin de la file');
+      await come([], 'fin de la file');
       await service.cycleRepeatMode();
-      await comes(queue[1], 'la file répétée');
-      await service.addToQueue([queue[2]]);
-      await comes(queue[2], 'morceau ajouté');
+      await come([], 'la file répétée, d’un seul morceau', next: 1);
+      await service.addToQueue([queue[2], queue[3]]);
+      await service.next();
+      await come([3, 1], 'la file répétée : ceux d’avant reviennent');
       await service.cycleRepeatMode();
-      await comes(queue[1], 'un seul morceau répété');
+      await come([3], 'un seul morceau répété', next: 2);
     });
+
+    test(
+      'Musync annonce les morceaux à venir dans l’ordre aléatoire',
+      () async {
+        final service = startMusync();
+        final queue = [for (var i = 0; i < 4; i++) song(i, 'été $i.wav')];
+        await service.playSong(queue[1], queue: queue, index: 1);
+        await service.pause();
+        await service.toggleShuffle();
+        final played = <Song>[service.currentSong!];
+        while (service.songsToCome.isNotEmpty) {
+          final toCome = service.songsToCome;
+          expect(service.nextSong, toCome.first);
+          expect({...played, ...toCome}, queue.toSet());
+          await service.next();
+          await until(() => service.currentSong == toCome.first, 'le suivant');
+          expect(service.songsToCome, toCome.skip(1));
+          played.add(toCome.first);
+        }
+        expect(played, hasLength(4));
+      },
+    );
 
     test('Musync nomme le morceau manquant, pas celui qui joue', () async {
       final service = startMusync();

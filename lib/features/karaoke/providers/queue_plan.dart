@@ -1,52 +1,68 @@
-/// PC : les morceaux de la file d'attente à préparer d'avance pour le karaoké.
+/// PC : les morceaux à préparer d'avance pour le karaoké, et où ils en sont.
 library;
-
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:musync/features/library/data/models/song.dart';
 
 @immutable
 class QueuePlan {
-  const QueuePlan._(this.left, {required this.total, this.failed = 0});
+  const QueuePlan._(
+    this.songs, {
+    required this.left,
+    required this.isWhole,
+    this.failed = 0,
+  });
 
-  /// The songs of [queue] from the one at [from] on, then those before it: as
-  /// many as can be kept.
-  factory QueuePlan.of(List<Song> queue, {required int from}) {
-    final start = math.max(0, from);
+  /// As many of [songs] as can be kept: the first ones before the others.
+  factory QueuePlan.of(Iterable<Song> songs) {
     final chosen = <Song>{};
     var length = Duration.zero;
-    for (final song in [...queue.skip(start), ...queue.take(start)]) {
-      final next = length + Duration(milliseconds: song.duration);
-      if (next > _most || !chosen.add(song)) continue;
+    var isWhole = true;
+    for (final song in songs) {
+      if (chosen.contains(song)) continue;
+      final next = length + _lengthOf(song);
+      if (next > _most) {
+        isWhole = false;
+        continue;
+      }
+      chosen.add(song);
       length = next;
     }
-    return QueuePlan._([...chosen], total: chosen.length);
+    final all = [...chosen];
+    return QueuePlan._(all, left: all, isWhole: isWhole);
   }
 
   /// How much music is prepared at most: a gigabyte and a half, out of the two
   /// the instrumentals may take.
   static const Duration _most = Duration(hours: 2);
 
-  /// Those that are not ready yet, the next first.
-  final List<Song> left;
-  final int total;
+  /// Of a song that does not say.
+  static const Duration _usual = Duration(minutes: 5);
 
-  /// How many could not be.
+  static Duration _lengthOf(Song song) =>
+      song.duration > 0 ? Duration(milliseconds: song.duration) : _usual;
+
+  /// The next one first.
+  final List<Song> songs;
+
+  /// Those that are not ready yet.
+  final List<Song> left;
+
+  /// Whether none had to be left out.
+  final bool isWhole;
+
+  /// How many could not be made ready.
   final int failed;
+
+  int get total => songs.length;
 
   bool get isOver => left.isEmpty;
 
   /// How many are ready.
   int get ready => total - left.length - failed;
 
-  /// Nothing more is to be done for [song].
-  QueuePlan without(Song song, {required bool isReady}) => QueuePlan._(
-    [
-      for (final other in left)
-        if (other != song) other,
-    ],
-    total: total,
-    failed: failed + (isReady ? 0 : 1),
-  );
+  /// The same, once it is known which songs are [left], and that [failed] of
+  /// the others will not be ready.
+  QueuePlan at({required List<Song> left, required int failed}) =>
+      QueuePlan._(songs, left: left, isWhole: isWhole, failed: failed);
 }

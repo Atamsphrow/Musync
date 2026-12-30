@@ -67,23 +67,27 @@ class InstrumentalCache {
 
   /// Deletes everything but what was made of [kept].
   void clear({Iterable<Song> kept = const []}) {
-    final names = {for (final song in kept) filesOf(song).name};
+    final names = _namesOf(kept);
     for (final file in _files()) {
       if (!names.contains(_songOf(file))) _delete(file);
     }
   }
 
+  Set<String> _namesOf(Iterable<Song> songs) => {
+    for (final song in songs) filesOf(song).name,
+  };
+
   /// Makes room for one more, the songs not listened to for the longest going
-  /// first — but [kept], which is being listened to.
-  void trim({Song? kept}) {
-    final keptName = kept == null ? null : filesOf(kept).name;
+  /// first — but [kept], which are being listened to or about to be.
+  void trim({Iterable<Song> kept = const []}) {
+    final names = _namesOf(kept);
     var size = this.size;
     final voices = _voices()
       ..sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
     for (final voice in voices) {
       if (size <= limit) return;
       final name = _songOf(voice);
-      if (name == keptName) continue;
+      if (names.contains(name)) continue;
       for (final file in _files().where((file) => _songOf(file) == name)) {
         size -= file.lengthSync();
         _delete(file);

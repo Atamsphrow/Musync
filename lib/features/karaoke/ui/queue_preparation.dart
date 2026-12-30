@@ -26,23 +26,28 @@ class PrepareQueueButton extends ConsumerWidget {
   }
 }
 
-/// Nothing at all when the queue was not to be prepared.
+/// Nothing at all when nothing is made ready ahead of time.
 class QueuePreparationStrip extends ConsumerWidget {
   const QueuePreparationStrip({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final preparation = ref.watch(
-      karaokeProvider.select((it) => it.preparation),
+    final (preparation, isOn) = ref.watch(
+      karaokeProvider.select((it) => (it.preparation, it.isOn)),
     );
     if (preparation == null) return const SizedBox.shrink();
-    final (:ready, :failed, :total, :share) = preparation;
+    final (:ready, :failed, :total, :share, :isWhole) = preparation;
     final isOver = ready + failed == total;
     final songs = '$ready ${ready > 1 ? 'morceaux prêts' : 'morceau prêt'}';
     final text =
         'Karaoké : $songs'
         '${isOver ? '' : ' sur $total'}'
-        '${failed == 0 ? '' : ', $failed en échec (voir le Journal)'}';
+        '${failed == 0 ? '' : ', $failed en échec (voir le Journal)'}'
+        '${isWhole
+            ? ''
+            : isOn
+            ? '. La suite se prépare pendant l’écoute.'
+            : ', deux heures de musique au plus'}';
     return KaraokeStrip(
       child: Row(
         children: [
@@ -51,13 +56,16 @@ class QueuePreparationStrip extends ConsumerWidget {
                 ? KaraokeStripText(text)
                 : KaraokeStripProgress(text, share: share),
           ),
-          const SizedBox(width: 4),
-          IconButton(
-            iconSize: 20,
-            icon: const Icon(Icons.close),
-            tooltip: isOver ? 'Fermer' : 'Arrêter',
-            onPressed: ref.read(karaokeProvider.notifier).stopPreparing,
-          ),
+          // With « Karaoké » on, there may be more to do later.
+          if (!isOver || !isOn) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              iconSize: 20,
+              icon: const Icon(Icons.close),
+              tooltip: isOver ? 'Fermer' : 'Arrêter',
+              onPressed: ref.read(karaokeProvider.notifier).stopPreparing,
+            ),
+          ],
         ],
       ),
     );

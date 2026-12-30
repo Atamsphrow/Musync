@@ -33,18 +33,30 @@ class QueuePlayer extends FakePlayer {
   Stream<PositionDiscontinuity> get positionDiscontinuityStream =>
       _jumps.stream;
   @override
-  Song? get nextSong =>
-      currentIndex + 1 < songs.length ? songs[currentIndex + 1] : null;
-  final _nexts = StreamController<Song?>.broadcast();
+  Song? get nextSong => songsToCome.firstOrNull;
   @override
-  Stream<Song?> get nextSongStream => _nexts.stream;
+  List<Song> get songsToCome => [...songs.skip(currentIndex + 1)];
+  final _toCome = StreamController<List<Song>>.broadcast();
+  @override
+  Stream<List<Song>> get songsToComeStream => _toCome.stream;
 
   /// « Lire ensuite » : [song] now comes after the one being played.
-  void playAfter(Song song) {
+  void playAfter(Song song) => _reorder(() {
     songs
       ..remove(song)
       ..insert(currentIndex + 1, song);
-    _nexts.add(song);
+  });
+
+  /// [song] is now the last one.
+  void playLast(Song song) => _reorder(() {
+    songs
+      ..remove(song)
+      ..add(song);
+  });
+
+  void _reorder(void Function() change) {
+    change();
+    _toCome.add(songsToCome);
   }
 
   @override

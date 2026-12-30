@@ -204,7 +204,7 @@ void main() {
       write(a, age: 3);
       write(b, age: 2);
       write(c, age: 1);
-      cache.trim(kept: a);
+      cache.trim(kept: [a]);
       expect(
         [
           for (final song in [a, b, c]) cache.has(song),

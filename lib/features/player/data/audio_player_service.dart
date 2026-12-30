@@ -449,10 +449,27 @@ class AudioPlayerService {
     return _queue[index];
   }
 
-  /// [nextSong] whenever it is another one: the queue, the shuffled order or
-  /// the repeat mode may change it while the current song goes on.
-  Stream<Song?> get nextSongStream =>
-      _player.sequenceStateStream.map((_) => nextSong).distinct();
+  /// The songs that come after the current one, in the order they will be
+  /// played: shuffle included, and back to the first ones when the queue is
+  /// repeated. While a single song is, the rest of the queue is still there to
+  /// go on with.
+  List<Song> get songsToCome {
+    final order = _player.effectiveIndices ?? const <int>[];
+    final place = order.indexOf(_player.currentIndex ?? -1);
+    if (place < 0) return const [];
+    return [
+      for (final index in [
+        ...order.skip(place + 1),
+        if (_player.loopMode == LoopMode.all) ...order.take(place),
+      ])
+        if (index < _queue.length) _queue[index],
+    ];
+  }
+
+  /// [songsToCome] whenever they are other ones: the queue, the shuffled order
+  /// or the repeat mode may change them while the current song goes on.
+  Stream<List<Song>> get songsToComeStream =>
+      _player.sequenceStateStream.map((_) => songsToCome).distinct(listEquals);
 
   /// Persists the queue, the current index in it and the shuffle/repeat
   /// modes, so the next launch restores the whole playback state — not just

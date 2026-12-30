@@ -128,16 +128,6 @@ void main() {
     await playAfter(second);
     expect(workers, hasLength(3));
     expect(workers.last.isRunning, isTrue);
-    workers.last
-      ..open()
-      ..finish();
-    await settle();
-    expect(workers, hasLength(3));
-
-    // And while nothing is left to do.
-    await playAfter(third);
-    expect(workers, hasLength(4));
-    expect(workers.last.voiceJob.song, third.filePath);
   });
 
   test('un saut devant le travail rend la voix le temps qu’il suive', () async {
@@ -178,8 +168,7 @@ void main() {
     expect(soundOf(next), isNull);
     workers.last.finish();
     await settle();
-    expect(soundOf(next), workers.last.files.instrumental.path);
-    expect(workers, hasLength(2), reason: 'un seul d’avance');
+    expect(soundOf(next), workers[1].files.instrumental.path);
     player.change(next, playing: true);
     await settle();
     expect(state().isVoiceGone, isTrue);

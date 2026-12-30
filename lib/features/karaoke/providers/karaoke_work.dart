@@ -182,15 +182,15 @@ class KaraokeWorkshop {
   }
 
   /// Has a process of its own see to [need], and to the [lyrics] along with
-  /// the voice. The instrumental of [heard], which is being listened to, stays
-  /// whatever happens.
+  /// the voice. The instrumentals of [kept], which are being listened to or
+  /// about to be, stay whatever happens.
   Future<KaraokeWork> start(
     KaraokeNeed need, {
     KaraokeNeed? lyrics,
-    required Song? heard,
+    required Set<Song> kept,
     required void Function() onTick,
   }) => switch (need.task) {
-    .voice => _removeVoice(need, lyrics, heard, onTick),
+    .voice => _removeVoice(need, lyrics, kept, onTick),
     .lyrics => _writeLyrics(need, onTick),
   };
 
@@ -216,12 +216,12 @@ class KaraokeWorkshop {
   Future<VoiceWork> _removeVoice(
     KaraokeNeed need,
     KaraokeNeed? lyricsNeed,
-    Song? heard,
+    Set<Song> kept,
     void Function() onTick,
   ) async {
     const model = KaraokeModel.voice;
     final files = instrumentals.filesOf(need.song);
-    instrumentals.trim(kept: heard);
+    instrumentals.trim(kept: kept);
     final card = await _cardFor(model);
     final lyrics = lyricsNeed == null ? null : await lyricsFor(lyricsNeed);
     final job = RemoveVoiceJob(
