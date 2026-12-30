@@ -130,7 +130,7 @@ void main() {
     expect(workers.last.isRunning, isTrue);
   });
 
-  test('un saut devant le travail rend la voix le temps qu’il suive', () async {
+  test('un saut devant le travail : la voix revient, sans bascule', () async {
     karaoke().toggle();
     await settle();
     workers.single.open(count: 5);
@@ -139,7 +139,8 @@ void main() {
     await player.seekTo(const Duration(minutes: 2));
     await settle();
     expect(state().isVoiceGone, isFalse);
-    expect(soundOf(player.song!), isNull);
+    // Where the voice still is, both are the same.
+    expect(soundOf(player.song!), workers.single.files.instrumental.path);
     final told = WorkerOrder.decode(workers.single.orders.last);
     expect((told as ListeningPosition).position, const Duration(minutes: 2));
     for (var i = 20; i < 23; i++) {
@@ -162,8 +163,7 @@ void main() {
     expect(workers.first.isRunning, isFalse);
     final next = player.songs[1];
     expect(workers.last.voiceJob.song, next.filePath);
-    // Half done, it is not what a song that starts by itself is heard through.
-    workers.last.open(count: 20);
+    workers.last.open();
     await settle();
     expect(soundOf(next), isNull);
     workers.last.finish();

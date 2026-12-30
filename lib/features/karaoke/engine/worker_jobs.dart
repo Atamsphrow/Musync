@@ -126,6 +126,7 @@ class RemoveVoiceJob extends WorkerJob {
     required this.song,
     required this.folder,
     required this.name,
+    this.pace,
     this.lyrics,
   });
 
@@ -135,6 +136,10 @@ class RemoveVoiceJob extends WorkerJob {
       song = json['song'] as String,
       folder = json['folder'] as String,
       name = json['name'] as String,
+      pace = switch (json['pace']) {
+        final int pace => Duration(milliseconds: pace),
+        _ => null,
+      },
       lyrics = LyricsBrief._fromJson(json['lyrics']),
       super._fromJson();
 
@@ -144,6 +149,9 @@ class RemoveVoiceJob extends WorkerJob {
   final String song;
   final String folder;
   final String name;
+
+  /// How long this computer usually takes for a segment, if known.
+  final Duration? pace;
 
   /// To be written from the voice while it comes, unless they are not wanted.
   final LyricsBrief? lyrics;
@@ -156,6 +164,7 @@ class RemoveVoiceJob extends WorkerJob {
     'song': song,
     'folder': folder,
     'name': name,
+    'pace': pace?.inMilliseconds,
     'lyrics': lyrics,
   };
 }

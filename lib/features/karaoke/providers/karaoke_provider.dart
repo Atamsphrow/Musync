@@ -25,6 +25,7 @@ import 'package:musync/features/karaoke/providers/karaoke_work.dart';
 import 'package:musync/features/karaoke/providers/lyrics_draft.dart';
 import 'package:musync/features/karaoke/providers/queue_plan.dart';
 import 'package:musync/features/karaoke/providers/song_keys.dart';
+import 'package:musync/features/karaoke/providers/voice_pace.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/data/audio_player_service.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
@@ -57,8 +58,18 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   final Lock _lock = Lock();
   KaraokeWorkshop? _workshop;
   KaraokeWork? _work;
-  bool _isClear = false;
   bool _isDisposed = false;
+
+  /// The song whose instrumental is played, if it is: from the moment the voice
+  /// is gone from some of it, and to the end. Where it still is there, both are
+  /// the same.
+  Song? _takenOver;
+
+  /// Running until the voice goes, or comes back.
+  Timer? _turning;
+
+  /// After this much more, it has for sure.
+  static const Duration _turn = Duration(milliseconds: 150);
 
   /// What is left to do, the most urgent first.
   List<KaraokeNeed> _needs = const [];
@@ -108,7 +119,6 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     ref
       ..listen(currentSongProvider, (before, song) {
         if (before?.filePath == song?.filePath) return;
-        _isClear = false;
         scheduleMicrotask(_onSongChanged);
       })
       ..listen(_providedProvider, (_, song) {
@@ -128,6 +138,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     ref.onDispose(() {
       _isDisposed = true;
       _settling?.cancel();
+      _turning?.cancel();
       JustAudioMediaKit.soundOf = null;
       JustAudioMediaKit.pitchOf = null;
       for (final subscription in subscriptions) {
@@ -247,16 +258,24 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     if (!state.isOn || cache == null) return null;
     final current = _player.currentSong;
     if (current != null && _isAt(current, path)) {
-      return _isClear || cache.has(current)
+      return _takenOver == current || cache.has(current)
           ? cache.filesOf(current).instrumental.path
           : null;
     }
     for (final song in _player.queue) {
       if (!_isAt(song, path)) continue;
-      return cache.has(song) ? cache.filesOf(song).instrumental.path : null;
+      return cache.has(song) || _isReadyToStart(song)
+          ? cache.filesOf(song).instrumental.path
+          : null;
     }
     return null;
   }
+
+  /// Whether [song] can start without the voice, although that is still being
+  /// taken away from the rest: as seen one second later, not to change our mind
+  /// once it is being played.
+  bool _isReadyToStart(Song song) =>
+      _removalOf(song)?.takesOverAt(const Duration(seconds: 1)) ?? false;
 
   /// How many times higher than recorded it plays [path].
   double _pitchOf(String path) =>
@@ -330,26 +349,42 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     final song = _player.currentSong;
     final cache = _workshop?.instrumentals;
     final isDone = song != null && cache != null && cache.has(song);
-    final progress = _removalOf(song);
+    final progress = isDone ? null : _removalOf(song);
     final position = _player.position;
-    final isClear =
+    final isPlayed =
         state.isOn &&
         (isDone ||
-            (progress?.isClearFrom(position, already: _isClear) ?? false));
-    if (isClear && !_isClear && isDone) cache.touch(song);
-    _isClear = isClear;
+            progress != null &&
+                (_takenOver == song || progress.takesOverAt(position)));
+    if (isDone && isPlayed && _takenOver != song) cache.touch(song);
+    _takenOver = isPlayed ? song : null;
     JustAudioMediaKit.soundChanged();
+    final isGone = isPlayed && (progress?.isGoneAt(position) ?? true);
+    _awaitTurn(isPlayed ? progress?.untilTurn(position) : null);
     state = KaraokeState(
       isOn: state.isOn,
-      isVoiceGone: isClear,
-      progress: isDone ? null : progress?.done,
-      wait: isClear || !state.isOn
+      isVoiceGone: isGone,
+      isVoiceBack:
+          isPlayed && !isGone && (progress?.hasGoneBefore(position) ?? false),
+      progress: progress?.done,
+      wait: isGone || !state.isOn
           ? null
-          : progress?.waitFrom(position, playing: _player.isPlaying),
+          : progress?.waitFrom(
+              position,
+              playing: _player.isPlaying,
+              hasTakenOver: isPlayed,
+            ),
       failure: _failures[(song, KaraokeTask.voice)]?.reason,
       lyrics: song == null ? null : _stageOf(song),
       preparation: _preparation,
     );
+  }
+
+  /// Says so when the voice goes or comes back, in [delay].
+  void _awaitTurn(Duration? delay) {
+    _turning?.cancel();
+    if (delay == null || !_player.isPlaying) return;
+    _turning = Timer(delay + _turn, _refresh);
   }
 
   QueuePreparation? get _preparation {
@@ -433,10 +468,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
         await _adapt(work, workshop);
         return _refresh();
       }
-      _work = null;
-      _showDraft(null);
-      await work.stop();
-      _discardHalf(work.song, workshop);
+      await _leave(work);
     }
     _refresh();
     if (needs.isNotEmpty) await _start(needs.first, workshop);
@@ -480,10 +512,17 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
             .firstOrNull
       : null;
 
-  /// Half of an instrumental is of no use.
-  static void _discardHalf(Song song, KaraokeWorkshop workshop) {
-    final cache = workshop.instrumentals;
-    if (!cache.has(song)) cache.remove(song);
+  /// Has nobody on [work] any more. Half of an instrumental is of no use; the
+  /// player goes back to the song before it is deleted.
+  Future<void> _leave(KaraokeWork work) async {
+    if (work == _work) {
+      _showDraft(null);
+      _work = null;
+      _refresh();
+    }
+    await work.stop();
+    final cache = _workshop?.instrumentals;
+    if (cache != null && !cache.has(work.song)) cache.remove(work.song);
   }
 
   /// What is to be done: for the song being played, for the next one, so that
@@ -587,9 +626,10 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     if (work != _work) return;
     switch ((work, event)) {
       case (final VoiceWork work, final InstrumentalOpened opened):
-        work.progress = RemovalProgress(opened);
+        work.open(opened);
       case (final VoiceWork work, final SegmentDone done):
         work.progress?.add(done);
+        _keepPace(work);
       case (_, LyricsProgress(:final share)):
         work.lyrics?.done = share;
       case (_, LyricsDrafted(:final lyrics)):
@@ -616,6 +656,14 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
   }
 
   GraphicsCardNotifier get _card => ref.read(graphicsCardProvider.notifier);
+
+  /// Remembers how long the processor takes. With a card to help it, that is
+  /// known from its trial.
+  void _keepPace(VoiceWork work) {
+    final pace = work.progress?.pace;
+    if (pace == null || work.card?.trusted != null) return;
+    unawaited(ref.read(voicePaceProvider.notifier).keep(pace));
+  }
 
   /// What there is so far of the lyrics being written.
   void _showDraft(WrittenLyrics? lyrics) {
@@ -699,15 +747,7 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
 
   /// The worker is done with [work], one way or the other: on to the next.
   Future<void> _end(KaraokeWork work) async {
-    await _lock.synchronized(() async {
-      await work.stop();
-      if (work == _work) {
-        _showDraft(null);
-        _work = null;
-      }
-      final workshop = _workshop;
-      if (workshop != null) _discardHalf(work.song, workshop);
-    });
+    await _lock.synchronized(() => _leave(work));
     await _schedule();
   }
 

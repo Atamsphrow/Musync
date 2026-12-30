@@ -106,7 +106,7 @@ class VoiceRemover {
 
   /// Passes from the segment before [later] to [later] over what they share,
   /// which starts at [at] in [voice]. When the other one is still to be done,
-  /// keeps this one's share for it instead.
+  /// keeps this one's share for it, and passes to the song as it is.
   void _blend(int later, Float32List voice, int at, {required bool isLater}) {
     final mine = Float32List.sublistView(
       voice,
@@ -116,12 +116,25 @@ class VoiceRemover {
     final other = _shared.remove(later);
     if (other == null) {
       _shared[later] = Float32List.fromList(mine);
+      _easeIn(mine, isLater: isLater);
       return;
     }
     for (var i = 0; i < mine.length; i++) {
       final passed = (i ~/ 2 + 1) / (plan.overlap + 1);
       final weight = isLater ? passed : 1 - passed;
       mine[i] = weight * mine[i] + (1 - weight) * other[i];
+    }
+  }
+
+  /// Leaves the voice in at the outer edge of [mine], little by little: it may
+  /// be listened to before the segment on the other side is done. A quarter of
+  /// a second.
+  void _easeIn(Float32List mine, {required bool isLater}) {
+    final length = plan.overlap ~/ 8;
+    for (var i = 0; i < length; i++) {
+      final at = 2 * (isLater ? i : plan.overlap - 1 - i);
+      mine[at] *= i / length;
+      mine[at + 1] *= i / length;
     }
   }
 }

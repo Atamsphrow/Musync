@@ -4,6 +4,17 @@ library;
 
 import 'dart:math' as math;
 
+/// How many samples a [duration] of what the karaoke works on takes.
+int samplesIn(Duration duration) =>
+    duration.inMicroseconds * _rate ~/ Duration.microsecondsPerSecond;
+
+/// How long that many [samples] last.
+Duration durationOf(int samples) =>
+    Duration(microseconds: samples * Duration.microsecondsPerSecond ~/ _rate);
+
+/// Per second: the rate of an instrumental.
+const int _rate = 44100;
+
 /// A track cut into the overlapping segments the voice is removed from, one
 /// after the other.
 class SeparationPlan {
@@ -41,6 +52,9 @@ class SeparationPlan {
   /// Whoever took [index] could not do it.
   void giveBack(int index) => _taken.remove(index);
 
+  /// Whether [index] is done, or about to be.
+  bool isSeenTo(int index) => _done.contains(index) || _taken.contains(index);
+
   bool get isFinished => _done.length == count;
 
   /// From 0 to 1.
@@ -52,21 +66,22 @@ class SeparationPlan {
   /// How many segments are left to do to listen from [sample] to the end.
   int leftFrom(int sample) {
     var left = 0;
-    for (var index = _segmentAt(sample); index < count; index++) {
+    for (var index = segmentAt(sample); index < count; index++) {
       if (!_done.contains(index)) left++;
     }
     return left;
   }
 
-  int _segmentAt(int sample) => (sample ~/ _stride).clamp(0, count - 1);
+  /// The segment [sample] is in; the later one, where two overlap.
+  int segmentAt(int sample) => (sample ~/ _stride).clamp(0, count - 1);
 
   /// What to do next for someone listening at [sample]: what they are about
   /// to hear, up to the end, then what comes before. The [spared] first ones
   /// are left to others. Null when nothing else is left to do.
   int? nextFor(int sample, {int spared = 0}) {
-    final current = _segmentAt(sample);
+    final current = segmentAt(sample);
     return [for (var i = 0; i < count; i++) (current + i) % count]
-        .where((index) => !_done.contains(index) && !_taken.contains(index))
+        .where((index) => !isSeenTo(index))
         .elementAtOrNull(spared);
   }
 
@@ -89,12 +104,24 @@ class SeparationPlan {
   /// Up to where the voice is gone for someone listening from [sample] on;
   /// [sample] itself when it still is there.
   int clearUntil(int sample) {
-    var index = _segmentAt(sample);
+    var index = segmentAt(sample);
     if (!_done.contains(index)) index--;
     if (!_done.contains(index) || endOf(index) <= sample) return sample;
     while (_done.contains(index + 1)) {
       index++;
     }
     return endOf(index);
+  }
+
+  /// Where the voice goes, then where it comes back, for someone listening
+  /// from [sample] on. Null when it stays to the end.
+  (int, int)? clearAfter(int sample) {
+    final end = clearUntil(sample);
+    if (end > sample) return (sample, end);
+    for (var index = segmentAt(sample) + 1; index < count; index++) {
+      if (!_done.contains(index)) continue;
+      return (startOf(index), clearUntil(startOf(index)));
+    }
+    return null;
   }
 }

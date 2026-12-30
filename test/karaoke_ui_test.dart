@@ -265,6 +265,21 @@ void main() {
         null,
       );
       await check(
+        const KaraokeState(
+          isOn: true,
+          isVoiceBack: true,
+          progress: 0.5,
+          wait: Duration(seconds: 27),
+        ),
+        'La voix revient, et repart dans 27 s',
+        0.5,
+      );
+      await check(
+        const KaraokeState(isOn: true, isVoiceBack: true, progress: 0.9),
+        'La voix revient jusqu’à la fin du morceau',
+        0.9,
+      );
+      await check(
         const KaraokeState(isOn: true, failure: 'Ce fichier est illisible.'),
         'Ce fichier est illisible.',
         null,

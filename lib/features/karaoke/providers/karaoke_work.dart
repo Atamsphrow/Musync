@@ -18,6 +18,7 @@ import 'package:musync/features/karaoke/engine/sung_lyrics.dart';
 import 'package:musync/features/karaoke/engine/worker_messages.dart';
 import 'package:musync/features/karaoke/providers/graphics_card.dart';
 import 'package:musync/features/karaoke/providers/karaoke_models_provider.dart';
+import 'package:musync/features/karaoke/providers/voice_pace.dart';
 import 'package:musync/features/library/data/models/song.dart';
 
 enum KaraokeTask {
@@ -85,11 +86,18 @@ class VoiceWork extends KaraokeWork {
     super.card,
     super.process, {
     super.lyrics,
+    this._pace,
     required super.onTick,
   });
 
+  /// How long a segment is expected to take, if known.
+  final Duration? _pace;
+
   /// Null until the song is decoded.
   RemovalProgress? progress;
+
+  void open(InstrumentalOpened opened) =>
+      progress = RemovalProgress(opened, pace: _pace);
 
   /// Has other [lyrics] written from now on, or none any more.
   void write(LyricsToWrite? lyrics) {
@@ -137,6 +145,7 @@ final karaokeWorkshopProvider = FutureProvider<KaraokeWorkshop>(
     libraries: ref.watch(karaokeLibrariesProvider),
     cardFor: (model) async =>
         (await ref.read(graphicsCardProvider.future)).useFor(model),
+    usualPace: () => ref.read(voicePaceProvider.future),
     startProcess: ref.watch(karaokeProcessStarterProvider),
   ),
 );
@@ -149,6 +158,7 @@ class KaraokeWorkshop {
     required this._models,
     required this._libraries,
     required this._cardFor,
+    required this._usualPace,
     required this._startProcess,
   });
 
@@ -157,6 +167,7 @@ class KaraokeWorkshop {
   final ModelStore _models;
   final KaraokeLibraries _libraries;
   final Future<CardUse?> Function(KaraokeModel) _cardFor;
+  final Future<Duration?> Function() _usualPace;
   final Future<Process> Function() _startProcess;
 
   bool get canRemoveVoice => _models.has(KaraokeModel.voice);
@@ -223,6 +234,8 @@ class KaraokeWorkshop {
     final files = instrumentals.filesOf(need.song);
     instrumentals.trim(kept: kept);
     final card = await _cardFor(model);
+    // The processor begins alone.
+    final pace = card?.processorTook ?? await _usualPace();
     final lyrics = lyricsNeed == null ? null : await lyricsFor(lyricsNeed);
     final job = RemoveVoiceJob(
       onnxRuntime: _libraries.onnxRuntime,
@@ -232,6 +245,7 @@ class KaraokeWorkshop {
       song: MediaKitPlayer.mpvPath(need.song.filePath),
       folder: files.folder,
       name: files.name,
+      pace: pace,
       lyrics: lyrics?.brief,
     );
     return VoiceWork(
@@ -240,6 +254,7 @@ class KaraokeWorkshop {
       card,
       await _start(job),
       lyrics: lyrics,
+      pace: pace,
       onTick: onTick,
     );
   }

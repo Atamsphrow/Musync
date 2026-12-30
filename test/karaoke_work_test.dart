@@ -55,81 +55,135 @@ void main() {
     // Segments of 7.8 s, one starting every 5.85 s: 41 for four minutes.
     const opened = InstrumentalOpened(length: 240 * 44100, segment: 343980);
     const at = Duration(seconds: 10);
-    RemovalProgress after(int count, Duration took) {
-      final progress = RemovalProgress(opened);
-      for (var i = 0; i < count; i++) {
-        progress.add(SegmentDone(i, took));
+    // The time that goes by, for what is under way.
+    late DateTime now;
+    setUp(() => now = DateTime(2026));
+    RemovalProgress start({Duration? pace}) =>
+        RemovalProgress(opened, pace: pace, now: () => now);
+    RemovalProgress having(Iterable<int> segments, Duration took) {
+      final progress = start();
+      for (final index in segments) {
+        progress.add(SegmentDone(index, took));
       }
       return progress;
     }
 
-    test('dès que la voix ne peut plus revenir', () {
+    RemovalProgress after(int count, Duration took) =>
+        having(Iterable.generate(count), took);
+    Duration seconds(double value) =>
+        Duration(milliseconds: (value * 1000).round());
+
+    test('dès que la voix est partie pour un moment', () {
       const fast = Duration(seconds: 2);
-      expect(after(1, fast).isClearFrom(Duration.zero, already: false), isTrue);
+      expect(start().takesOverAt(Duration.zero), isFalse);
+      expect(after(1, fast).takesOverAt(Duration.zero), isTrue);
       // Clear up to 13.65 s: not four seconds ahead.
-      expect(after(2, fast).isClearFrom(at, already: false), isFalse);
-      expect(after(3, fast).isClearFrom(at, already: false), isTrue);
-      // Once there, it stays for as long as the voice is not back.
-      expect(after(2, fast).isClearFrom(at, already: true), isTrue);
-      expect(
-        after(
-          2,
-          fast,
-        ).isClearFrom(const Duration(milliseconds: 12500), already: true),
-        isFalse,
-      );
+      expect(after(2, fast).takesOverAt(at), isFalse);
+      expect(after(3, fast).takesOverAt(at), isTrue);
     });
 
-    test('pas encore, sur un ordinateur trop lent pour rester devant', () {
-      const slow = Duration(seconds: 6);
-      expect(after(3, slow).isClearFrom(at, already: false), isFalse);
-      expect(after(36, slow).isClearFrom(at, already: false), isTrue);
-    });
-
-    test('ni avant de pouvoir attendre le passage suivant', () {
+    test('pas avant de pouvoir attendre le passage suivant', () {
       // Clear up to 19.5 s. The next segment is done in time, but for what
       // the player reads in advance and some delay.
       const slow = Duration(seconds: 4);
-      bool isClear(RemovalProgress progress, double at) => progress.isClearFrom(
-        Duration(milliseconds: (at * 1000).round()),
-        already: false,
-      );
-      expect(isClear(after(3, slow), 13.4), isTrue);
-      expect(isClear(after(3, slow), 13.6), isFalse);
+      expect(after(3, slow).takesOverAt(seconds(13.4)), isTrue);
+      expect(after(3, slow).takesOverAt(seconds(13.6)), isFalse);
       // Two at work: one is done every two seconds, but not on the dot.
-      final together = RemovalProgress(opened);
+      final together = start();
       for (var i = 0; i < 3; i++) {
         together.add(SegmentDone(i, const Duration(seconds: 2), next: slow));
       }
-      expect(isClear(together, 13.4), isTrue);
-      expect(isClear(together, 13.6), isFalse);
-      expect(isClear(after(3, const Duration(seconds: 2)), 13.6), isTrue);
+      expect(together.takesOverAt(seconds(13.4)), isTrue);
+      expect(together.takesOverAt(seconds(13.6)), isFalse);
+      expect(after(3, seconds(2)).takesOverAt(seconds(13.6)), isTrue);
     });
 
+    test('tout de suite, sur un ordinateur plus lent que la musique', () {
+      // Nothing better is to come before the voice is back.
+      final slow = after(3, const Duration(seconds: 13));
+      expect(slow.takesOverAt(at), isTrue);
+      expect(slow.takesOverAt(seconds(15)), isTrue);
+      expect(slow.takesOverAt(seconds(16)), isFalse);
+    });
+
+    test('et d’avance, quand la voix ne part que plus loin', () {
+      // From 35.1 to 48.75 s.
+      final further = having([6, 7], const Duration(seconds: 9));
+      expect(further.takesOverAt(at), isTrue);
+      expect(further.isGoneAt(at), isFalse);
+      expect(further.isGoneAt(seconds(36)), isTrue);
+      expect(further.isGoneAt(seconds(47)), isTrue);
+      // About to be back: the player has read that far already.
+      expect(further.isGoneAt(seconds(47.5)), isFalse);
+      expect(further.takesOverAt(seconds(49)), isFalse);
+    });
+
+    test('la fin du morceau n’a rien à attendre', () {
+      final end = having([40], const Duration(seconds: 9));
+      expect(end.isGoneAt(seconds(239.5)), isTrue);
+      expect(end.takesOverAt(seconds(239.5)), isTrue);
+      expect(end.isGoneAt(seconds(241)), isFalse);
+      final all = after(41, const Duration(seconds: 2));
+      expect(all.isFinished, isTrue);
+      expect(all.isGoneAt(Duration.zero), isTrue);
+    });
+
+    Duration? wait(
+      RemovalProgress progress,
+      Duration position, {
+      bool playing = true,
+      bool hasTakenOver = false,
+    }) => progress.waitFrom(
+      position,
+      playing: playing,
+      hasTakenOver: hasTakenOver,
+    );
+
     test('l’allure de l’ordinateur est connue d’avance, ou devinée', () {
-      Duration wait(Duration? pace) => RemovalProgress(
-        opened,
-        pace: pace,
-      ).waitFrom(Duration.zero, playing: true);
-      expect(wait(null), wait(const Duration(seconds: 3)));
-      expect(wait(null), const Duration(seconds: 6));
-      expect(
-        wait(const Duration(seconds: 5)),
-        greaterThan(const Duration(seconds: 20)),
-      );
+      Duration? before(Duration? pace) =>
+          wait(start(pace: pace), Duration.zero);
+      expect(before(null), const Duration(seconds: 2));
+      expect(before(const Duration(seconds: 1)), const Duration(seconds: 1));
+      // Too late for the first segment: the voice goes with the next one.
+      expect(before(const Duration(seconds: 5)), seconds(5.85));
     });
 
     test('dit combien de temps attendre', () {
       const fast = Duration(seconds: 2);
-      expect(after(3, fast).waitFrom(at, playing: true), Duration.zero);
-      expect(after(2, fast).waitFrom(at, playing: true), fast);
-      // At 6 s for 5.85 s of music it is ahead only at the very end, unless
-      // the music waits.
-      final slow = after(3, const Duration(seconds: 6));
-      final playing = slow.waitFrom(at, playing: true);
-      final paused = slow.waitFrom(at, playing: false);
-      expect(playing, greaterThan(const Duration(minutes: 3)));
-      expect(paused, lessThan(const Duration(seconds: 90)));
+      expect(wait(after(3, fast), at), Duration.zero);
+      expect(wait(after(2, fast), at), fast);
+      // From 29.25 s on, not to be too late once more.
+      final slow = having([20], const Duration(seconds: 9));
+      expect(wait(slow, at), seconds(19.25));
+      // Paused, there is nothing to run after: twice as long as a segment
+      // takes, since the first one is nearly over.
+      expect(wait(slow, at, playing: false), const Duration(seconds: 18));
+    });
+
+    test('ou quand la voix repart, une fois l’instrumental joué', () {
+      // From 0 to 13.65 s, then from 35.1 to 48.75 s.
+      const pace = Duration(seconds: 20);
+      final slow = having([0, 1, 6, 7], pace);
+      expect(wait(slow, at, hasTakenOver: true), Duration.zero);
+      expect(wait(slow, seconds(20), hasTakenOver: true), seconds(15.1));
+      // Not enough is left of the first stretch to take over for it.
+      expect(wait(slow, seconds(11)), seconds(24.1));
+    });
+
+    test('le compte à rebours avance pendant qu’un passage se fait', () {
+      final slow = having([20], const Duration(seconds: 9));
+      final before = wait(slow, at)!;
+      now = now.add(const Duration(seconds: 5));
+      final after = wait(slow, at + const Duration(seconds: 5))!;
+      expect(before - after, const Duration(seconds: 5));
+      // It is late: it will still come.
+      now = now.add(const Duration(seconds: 6));
+      expect(wait(slow, seconds(21))!.isNegative, isFalse);
+    });
+
+    test('rien à attendre quand la voix ne partira plus', () {
+      final slow = start(pace: const Duration(seconds: 30));
+      expect(wait(slow, seconds(236)), isNull);
     });
 
     test('le travail peut attendre s’il a pris assez d’avance', () {
@@ -150,13 +204,21 @@ void main() {
       expect(ahead.pace, fast);
     });
 
+    test('sait si l’ordinateur va plus vite que la musique', () {
+      expect(start().keepsUp, isTrue);
+      expect(after(1, seconds(4.6)).keepsUp, isTrue);
+      // It would only just, as long as nothing else is to be done.
+      expect(after(1, seconds(4.7)).keepsUp, isFalse);
+    });
+
     test('un morceau plus court qu’un segment', () {
       final progress = RemovalProgress(
         const InstrumentalOpened(length: 44100, segment: 343980),
       );
-      expect(progress.isClearFrom(Duration.zero, already: false), isFalse);
+      expect(progress.takesOverAt(Duration.zero), isFalse);
       progress.add(const SegmentDone(0, Duration(seconds: 2)));
-      expect(progress.isClearFrom(Duration.zero, already: false), isTrue);
+      expect(progress.takesOverAt(Duration.zero), isTrue);
+      expect(progress.isGoneAt(Duration.zero), isTrue);
       expect(progress.isFinished, isTrue);
     });
   });

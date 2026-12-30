@@ -14,6 +14,7 @@ import 'package:musync/features/karaoke/engine/worker_messages.dart';
 import 'package:musync/features/karaoke/providers/karaoke_provider.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'desktop_shell_harness.dart';
 import 'helpers/karaoke_fakes.dart';
@@ -54,6 +55,7 @@ void main() {
   }
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     folder = Directory.systemTemp.createTempSync('suite');
     installModel(folder, KaraokeModel.voice);
   });

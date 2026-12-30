@@ -10,6 +10,7 @@ class KaraokeState {
   const KaraokeState({
     this.isOn = false,
     this.isVoiceGone = false,
+    this.isVoiceBack = false,
     this.progress,
     this.wait,
     this.failure,
@@ -20,8 +21,12 @@ class KaraokeState {
   /// « Karaoké » is asked for, for this song and the next ones.
   final bool isOn;
 
-  /// The instrumental is what is heard.
+  /// The voice is not heard any more.
   final bool isVoiceGone;
+
+  /// It had gone, and is heard again for now: it is taken away more slowly than
+  /// the music goes, or not in order.
+  final bool isVoiceBack;
 
   /// The instrumental is there, to the last note.
   bool get isDone => isVoiceGone && progress == null;

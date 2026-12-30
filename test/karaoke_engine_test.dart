@@ -270,6 +270,19 @@ void main() {
       expect(work.clearUntil(250), 250);
       expect(work.progress, closeTo(2 / 3, 1e-9));
     });
+
+    test('sait où elle ne s’entendra plus', () {
+      final work = plan();
+      expect(work.clearAfter(0), isNull);
+      work.markDone(1);
+      expect(work.clearAfter(0), (300, 700));
+      expect(work.clearAfter(299), (300, 700));
+      expect(work.clearAfter(450), (450, 700));
+      expect(work.clearAfter(700), isNull);
+      work.markDone(2);
+      expect(work.clearAfter(0), (300, 1000));
+      expect(work.clearAfter(1000), isNull);
+    });
   });
 
   group('fichier WAV', () {
@@ -370,6 +383,22 @@ void main() {
       final rest = separate(sound, order: [0]);
       expect(rest.sublist(2 * 400), sound.sublist(2 * 400));
       expect(rest.sublist(0, 2 * 400), isNot(sound.sublist(0, 2 * 400)));
+    });
+
+    test('elle s’en va et revient en douceur à côté d’un passage pas fait', () {
+      final steady = Int16List.fromList([
+        for (var i = 0; i < 1000; i++) ...[i.isEven ? 8000 : -8000, 0],
+      ]);
+      final rest = separate(steady, order: [1]);
+      // How much of the voice was taken away, from 0 to 1.
+      double takenAt(int i) => 1 - (rest[2 * i].abs() - 6000) / 2000;
+      expect(takenAt(300), closeTo(0, 0.01));
+      expect(takenAt(306), closeTo(0.5, 0.05));
+      expect([for (var i = 312; i < 688; i++) takenAt(i)], everyElement(1));
+      expect(takenAt(693), closeTo(0.5, 0.05));
+      expect(takenAt(699), closeTo(0, 0.01));
+      expect(separate(steady, order: [1, 0, 2]), separate(steady));
+      expect(separate(steady, order: [0, 2, 1]), separate(steady));
     });
 
     test('un morceau muet ou très court ne pose pas de problème', () {

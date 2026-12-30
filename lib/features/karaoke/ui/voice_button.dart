@@ -42,15 +42,18 @@ final voiceStatusProvider = Provider<VoiceStatus>((ref) {
   if (!isPlaying) {
     return idle('Karaoké activé : les morceaux seront joués sans la voix');
   }
-  final wait = karaoke.wait;
-  return (
-    text: wait == null
-        ? 'La voix va partir'
-        : 'La voix part dans ${delayOf(wait)}',
-    isBusy: true,
-    share: karaoke.progress,
-  );
+  return (text: _delayIn(karaoke), isBusy: true, share: karaoke.progress);
 });
+
+/// How long until the voice goes, or goes again.
+String _delayIn(KaraokeState karaoke) => switch (karaoke) {
+  KaraokeState(isVoiceBack: true, wait: null) =>
+    'La voix revient jusqu’à la fin du morceau',
+  KaraokeState(isVoiceBack: true, :final wait?) =>
+    'La voix revient, et repart dans ${delayOf(wait)}',
+  KaraokeState(:final wait?) => 'La voix part dans ${delayOf(wait)}',
+  _ => 'La voix va partir',
+};
 
 class VoiceButton extends ConsumerWidget {
   const VoiceButton({super.key, this.iconSize = 20});

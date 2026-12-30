@@ -16,6 +16,7 @@ import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
 import 'package:musync/features/karaoke/engine/pcm_file.dart';
 import 'package:musync/features/karaoke/engine/removal_lanes.dart';
 import 'package:musync/features/karaoke/engine/removal_progress.dart';
+import 'package:musync/features/karaoke/engine/removal_route.dart';
 import 'package:musync/features/karaoke/engine/separated_voice.dart';
 import 'package:musync/features/karaoke/engine/separation_plan.dart';
 import 'package:musync/features/karaoke/engine/singing.dart';
@@ -34,16 +35,10 @@ class VoiceRemoval {
   final RemoveVoiceJob _job;
   final void Function(WorkerEvent event) _say;
 
-  /// How far ahead of the ear the player reads.
-  static const Duration _readAhead = Duration(milliseconds: 1500);
-
   /// A voice this much quieter than the song is only what is left of the
   /// music: ten times less in most songs, while somebody sings from three
   /// times this on.
   static const double _quietShare = 0.02;
-
-  /// How long the card takes to get ready, about.
-  static const Duration _cardOpening = Duration(seconds: 10);
 
   /// How long a passage takes next to a segment, about: to have the voice kept
   /// far enough away before the first one.
@@ -147,7 +142,7 @@ class VoiceRemoval {
     _sound = _voice.sound;
     _singing = Singing(_sound.length, least: _quietShare * _remover.level);
     final opened = InstrumentalOpened(length: _plan.length, segment: segment);
-    _progress = RemovalProgress(opened, pace: _job.card?.processorTook);
+    _progress = RemovalProgress(opened, pace: _job.pace);
     _say(opened);
   }
 
@@ -185,12 +180,10 @@ class VoiceRemoval {
   /// to happen while somebody waits for it to take the voice away and to write
   /// the first words, unless it would be too slow on its own.
   bool get _isTurnOfCard {
-    if (_listening == null) return true;
-    final ear = _earIn(Duration.zero);
-    if (_progress.waitFrom(ear, playing: true) > _cardOpening) return true;
+    if (_listening == null || !_progress.keepsUp) return true;
     final hasWords = _desk?.hasBegun ?? false;
     if (_wanted != null && _singing.isSung && !hasWords) return false;
-    return _progress.canWait(ear, _paceOf(_processor));
+    return _progress.canWait(_earIn(Duration.zero), _paceOf(_processor));
   }
 
   Future<void> _tryCard() async {
@@ -255,11 +248,16 @@ class VoiceRemoval {
   /// The segment [lane] is to do next, if the others are not to do the rest
   /// sooner.
   int? _nextFor(RemovalLane lane) {
-    final pace = _paceOf(lane);
-    final heard = _earIn(pace) + _readAhead;
-    return _plan.nextFor(
-      heard.inMilliseconds * _original.rate ~/ 1000,
-      spared: _lanes.doneBefore(lane, now: DateTime.now(), estimate: pace),
+    final own = _paceOf(lane);
+    final route = RemovalRoute(
+      first: own,
+      pace: _progress.pace,
+      isPlaying: _listening?.playing ?? false,
+    );
+    return route.next(
+      _plan,
+      samplesIn(_earIn(Duration.zero)),
+      spared: _lanes.doneBefore(lane, now: DateTime.now(), estimate: own),
     );
   }
 
