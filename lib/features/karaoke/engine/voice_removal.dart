@@ -16,7 +16,6 @@ import 'package:musync/features/karaoke/engine/onnx_runtime.dart';
 import 'package:musync/features/karaoke/engine/pcm_file.dart';
 import 'package:musync/features/karaoke/engine/removal_lanes.dart';
 import 'package:musync/features/karaoke/engine/removal_progress.dart';
-import 'package:musync/features/karaoke/engine/removal_route.dart';
 import 'package:musync/features/karaoke/engine/separated_voice.dart';
 import 'package:musync/features/karaoke/engine/separation_plan.dart';
 import 'package:musync/features/karaoke/engine/singing.dart';
@@ -27,8 +26,7 @@ import 'package:musync/features/karaoke/engine/worker_messages.dart';
 
 /// Does a [RemoveVoiceJob].
 ///
-/// What the ear is about to reach comes first. The voice must not come back:
-/// the lyrics are only seen to while it is far enough away.
+/// What the ear is about to reach comes first, as [RemovalProgress] says.
 class VoiceRemoval {
   VoiceRemoval(this._job, this._say) : _wanted = _job.lyrics;
 
@@ -209,6 +207,7 @@ class VoiceRemoval {
     while (true) {
       // Lets the latest orders in.
       await Future<void>.delayed(Duration.zero);
+      _progress.writing = _writing;
       final writes = lane == _processor;
       if (writes) _seeToDesk();
       final isWriting = writes && _wanted != null;
@@ -216,7 +215,7 @@ class VoiceRemoval {
       if (isWriting && _mayWrite(isFree: next == null)) {
         await _forLyrics((desk) {
           _begin(lane, desk.cost);
-          return desk.advance(_secondsIn(_earIn(desk.cost)));
+          return desk.advance(_secondsIn(_earIn(_timeFor(desk))));
         });
       } else if (next != null) {
         await _removeFrom(next, lane);
@@ -245,13 +244,25 @@ class VoiceRemoval {
   /// How long [lane] will probably take for a segment.
   Duration _paceOf(RemovalLane lane) => lane.pace ?? _progress.pace;
 
+  /// How long a passage takes the processor.
+  Duration _passageOf(LyricsBrief brief) =>
+      _desk?.pace ??
+      _paceOf(_processor) * (brief.isPrecise ? _precisePassage : _lightPassage);
+
+  WritingPace? get _writing => switch (_wanted) {
+    null => null,
+    final wanted => WritingPace(
+      _passageOf(wanted),
+      share: _processor.pace == null ? 1 : _lanes.shareOf(_processor),
+    ),
+  };
+
   /// The segment [lane] is to do next, if the others are not to do the rest
   /// sooner.
   int? _nextFor(RemovalLane lane) {
     final own = _paceOf(lane);
-    final route = RemovalRoute(
-      first: own,
-      pace: _progress.pace,
+    final route = _progress.routeFrom(
+      own,
       isPlaying: _listening?.playing ?? false,
     );
     return route.next(
@@ -279,7 +290,12 @@ class VoiceRemoval {
     _singing.add(_sound, from, to);
     if (_plan.isFinished) _finishVoice();
     lane.pace = watch.elapsed;
-    final done = SegmentDone(index, _lanes.pace, next: _lanes.longestWait);
+    final done = SegmentDone(
+      index,
+      _lanes.pace,
+      next: _lanes.longestWait,
+      writing: _writing,
+    );
     _progress.add(done);
     _say(done);
     _tell();
@@ -315,7 +331,7 @@ class VoiceRemoval {
       if (_plan.isFinished) _miss(wanted, const NoLyricsHeard(), .empty);
       return;
     }
-    if (!_progress.canWait(_earIn(Duration.zero), Duration.zero)) return;
+    if (!_progress.canWrite(_earIn(Duration.zero), Duration.zero)) return;
     _openFor = wanted;
     unawaited(_openDesk(wanted));
   }
@@ -328,9 +344,7 @@ class VoiceRemoval {
         _singing,
         soundOf: (part) => soundOf(_sound, part),
         say: _say,
-        took:
-            _paceOf(_processor) *
-            (brief.isPrecise ? _precisePassage : _lightPassage),
+        took: _passageOf(brief),
         isKnown: brief.known != null,
       );
       if (_openFor == brief) {
@@ -350,18 +364,28 @@ class VoiceRemoval {
     final desk = _desk;
     if (desk == null) return false;
     final ear = _earIn(Duration.zero);
-    final loss = desk.cost * _lanes.shareOf(_processor);
-    if (!isFree && !_progress.canWait(ear, loss)) return false;
+    if (!isFree && !_progress.canWrite(ear, desk.cost)) return false;
+    final time = _timeFor(desk);
     if (_listening != null && !_plan.isFinished) {
       // Once written, a passage has to be there before it is heard: it cannot
       // always wait for its end.
       _singing.hurry(
         _secondsIn(ear),
-        _secondsIn(_earIn(desk.cost + _paceOf(_processor))),
+        _secondsIn(_earIn(time + _paceOf(_processor))),
       );
     }
-    return desk.hasWork;
+    // What would come too late can wait, when there is not enough time for
+    // everything.
+    return isFree || !_progress.isRushed
+        ? desk.hasWork
+        : desk.hasWorkAfter(_secondsIn(_earIn(time)));
   }
+
+  /// How long to allow for a passage. It had better be late at times than be
+  /// cut short when there is not enough time for everything: a short one takes
+  /// nearly as long as a whole one.
+  Duration _timeFor(LyricsDesk desk) =>
+      _progress.isRushed ? desk.pace : desk.cost;
 
   static double _secondsIn(Duration duration) =>
       duration.inMicroseconds / Duration.microsecondsPerSecond;

@@ -10,6 +10,12 @@ import 'package:musync/features/karaoke/engine/worker_messages.dart';
 ///
 /// Where the voice is still there, the instrumental is the song itself: it can
 /// be played as soon as the voice is gone somewhere, and to the end.
+///
+/// When the computer takes the voice away and writes the lyrics faster than
+/// the music, the voice comes first: it must not come back, and the lyrics
+/// follow while it is far enough away. A slower one cannot keep both up. It
+/// sees to each stretch far enough ahead instead, for its lyrics to be there
+/// in time as well.
 class RemovalProgress {
   /// [pace]: how long a segment usually takes on this computer, if known.
   RemovalProgress(
@@ -30,12 +36,18 @@ class RemovalProgress {
   /// What the work may be late by on what is left of it.
   static const double _delay = 1.25;
 
+  /// How many more segments it takes, usually, to get to the end of a passage.
+  static const int _segmentsToEnd = 2;
+
   final SeparationPlan _plan;
   final DateTime Function() _now;
 
   /// How long one segment takes, as of late. A guess to begin with.
   Duration _pace;
   bool _isPaceKnown = false;
+
+  /// Null when there are no lyrics to write.
+  WritingPace? writing;
 
   /// How long the segment under way takes, and since when it is.
   late Duration _next = _pace;
@@ -51,6 +63,7 @@ class RemovalProgress {
   void add(SegmentDone event) {
     _plan.markDone(event.index);
     _next = event.next;
+    writing = event.writing;
     _since = _now();
     _pace = _isPaceKnown ? _pace * 0.7 + event.took * 0.3 : event.took;
     _isPaceKnown = true;
@@ -60,7 +73,29 @@ class RemovalProgress {
   Duration get pace => _pace;
 
   /// Whether the voice goes faster than the music, even with some delay.
-  bool get keepsUp => _pace * _delay < durationOf(_plan.startOf(1));
+  bool get keepsUp => _pace * _delay < _step;
+
+  /// Whether the music goes faster than the voice and the lyrics together.
+  bool get isRushed => writing != null && _fullPace * _delay >= _step;
+
+  /// How long a segment takes with its lyrics.
+  Duration get _fullPace => _pace + (writing?.perSegment ?? Duration.zero);
+
+  /// How much further each segment goes.
+  Duration get _step => durationOf(_plan.startOf(1));
+
+  /// Which way to go through the song for someone who will be done with the
+  /// next segment [first] from now.
+  RemovalRoute routeFrom(Duration first, {required bool isPlaying}) =>
+      switch (writing) {
+        final writing? when isRushed => RemovalRoute(
+          // The passage has to be heard to its end, then written.
+          first: first + _pace * _segmentsToEnd + writing.passage,
+          pace: _fullPace,
+          isPlaying: isPlaying,
+        ),
+        _ => RemovalRoute(first: first, pace: _pace, isPlaying: isPlaying),
+      };
 
   /// Of the whole song, from 0 to 1.
   double get done => _plan.progress;
@@ -139,7 +174,7 @@ class RemovalProgress {
         // Nothing else will be done before.
         if (playing && rest != null && rest <= next) return wait + rest;
       }
-      final route = RemovalRoute(first: next, pace: _pace, isPlaying: playing);
+      final route = routeFrom(next, isPlaying: playing);
       final index = route.next(plan, sample);
       if (index == null) return null;
       plan.markDone(index);
@@ -152,6 +187,11 @@ class RemovalProgress {
     final left = _next - _now().difference(_since);
     return left.isNegative ? Duration.zero : left;
   }
+
+  /// Whether the voice can be left alone for [time] to see to the lyrics, by
+  /// someone listening from [position] on.
+  bool canWrite(Duration position, Duration time) =>
+      isRushed || canWait(position, time * (writing?.share ?? 1));
 
   /// Whether the voice would still stay away from [position] on if nothing
   /// more was done to it for a [pause].

@@ -84,7 +84,8 @@ class LyricsDesk {
   /// What a passage may take more than the ones before it.
   static const double _delay = 1.5;
 
-  /// How long to allow for [advance].
+  /// How long a passage takes, about, then how long to allow for [advance].
+  Duration get pace => _took;
   Duration get cost => _took * _delay;
 
   /// Whether it has listened to a passage already.
@@ -92,6 +93,10 @@ class LyricsDesk {
 
   /// Whether there is anything to do for now.
   bool get hasWork => _isBehind || _left.isNotEmpty;
+
+  /// Whether any of it is still sung at the [second] of the song or later.
+  bool hasWorkAfter(double second) =>
+      _isBehind || _left.any((part) => part.end > second);
 
   Iterable<SungPart> get _left =>
       _singing.parts.where((part) => !_heard.contains(part));

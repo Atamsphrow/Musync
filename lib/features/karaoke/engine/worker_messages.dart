@@ -29,11 +29,13 @@ sealed class WorkerEvent {
         'done': final int index,
         'took': final int took,
         'next': final int next,
+        'writing': final writing,
       } =>
         SegmentDone(
           index,
           Duration(milliseconds: took),
           next: Duration(milliseconds: next),
+          writing: WritingPace._fromJson(writing),
         ),
       {'listened': final num share} => LyricsProgress(share.toDouble()),
       {'draft': final draft} => LyricsDrafted(WrittenLyrics.fromJson(draft)),
@@ -75,7 +77,7 @@ class InstrumentalOpened extends WorkerEvent {
 
 /// The voice is gone from one more segment.
 class SegmentDone extends WorkerEvent {
-  const SegmentDone(this.index, this.took, {Duration? next})
+  const SegmentDone(this.index, this.took, {Duration? next, this.writing})
     : next = next ?? took;
 
   final int index;
@@ -86,11 +88,46 @@ class SegmentDone extends WorkerEvent {
   /// How long it may be until the next one is done.
   final Duration next;
 
+  /// Null when there are no lyrics to write.
+  final WritingPace? writing;
+
   @override
   Map<String, Object?> _toJson() => {
     'done': index,
     'took': took.inMilliseconds,
     'next': next.inMilliseconds,
+    'writing': writing,
+  };
+}
+
+/// How much time the lyrics take, next to the voice.
+class WritingPace {
+  const WritingPace(this.passage, {this.share = 1});
+
+  static WritingPace? _fromJson(Object? json) => switch (json) {
+    {'passage': final int passage, 'share': final num share} => WritingPace(
+      Duration(milliseconds: passage),
+      share: share.toDouble(),
+    ),
+    _ => null,
+  };
+
+  /// A segment goes 5.85 s further, and a passage some 25 s.
+  static const double _passagesPerSegment = 0.24;
+
+  /// How long one passage takes to be listened to and written.
+  final Duration passage;
+
+  /// How much of the voice is taken away by the one who writes, from 0 to 1.
+  final double share;
+
+  /// How much longer a segment takes with its lyrics, for all of them
+  /// together.
+  Duration get perSegment => passage * (_passagesPerSegment * share);
+
+  Map<String, Object?> toJson() => {
+    'passage': passage.inMilliseconds,
+    'share': share,
   };
 }
 
