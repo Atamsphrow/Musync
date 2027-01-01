@@ -1,5 +1,5 @@
-/// PC : les paroles se lisent pendant que Musync les écrit. Celles qui
-/// arrivent, au-dessus comme au-dessous, ne déplacent pas ce qu'on lit.
+/// PC : les paroles se lisent pendant que Musync les écrit, ou les cale. Celles
+/// qui arrivent, au-dessus comme au-dessous, ne déplacent pas ce qu'on lit.
 library;
 
 import 'dart:async';
@@ -37,6 +37,25 @@ GeneratedLyrics _lines(int from, int to, {String name = 'Ligne'}) =>
       ),
       hadText: false,
     );
+
+/// Twenty lines of a text, one every five seconds: only those in [placed] have
+/// their times yet.
+GeneratedLyrics _text(Set<int> placed) => GeneratedLyrics(
+  WrittenLyrics(
+    [
+      for (var i = 0; i < 20; i++)
+        SungLine('Ligne $i', [
+          if (placed.contains(i)) ...[
+            SungWord('Ligne', 5.0 * i, 5.0 * i + 1),
+            SungWord('$i', 5.0 * i + 1, 5.0 * i + 2),
+          ],
+        ]),
+    ],
+    language: 'fr',
+    isKnown: true,
+  ),
+  hadText: true,
+);
 
 void main() {
   late ValueNotifier<SyncedLyrics> lyrics;
@@ -175,5 +194,68 @@ void main() {
     final line = find.textContaining(RegExp(r'^Vers 4\b'), findRichText: true);
     expect(tester.getCenter(line).dy, closeTo(300, 1));
     await finish(tester);
+  });
+
+  group('un texte que Musync cale', () {
+    test('est là en entier, et ne s’allume que là où il est calé', () {
+      final lyrics = _text({4, 5, 8});
+      expect(lyrics.lines.map((line) => line.text), [
+        for (var i = 0; i < 20; i++) 'Ligne $i',
+      ]);
+      expect(
+        [
+          for (var i = 0; i < 20; i++)
+            if (!lyrics.isWaiting(i)) i,
+        ],
+        [4, 5, 8],
+      );
+      expect(
+        {
+          for (var second = 0; second < 600; second++)
+            lyrics.getLineAt(Duration(seconds: second)),
+        },
+        {null, 4, 5, 8},
+      );
+      expect(lyrics, _text({4, 5, 8}));
+      expect(lyrics, isNot(_text({4, 5, 8, 9})));
+    });
+
+    testWidgets('ne bouge pas quand d’autres lignes se calent', (tester) async {
+      await open(tester, _text({8, 9}), 9);
+      expect(heightOf(tester, 9), closeTo(300, 1));
+      await write(tester, _text({0, 1, 2, 8, 9, 10, 11}));
+      for (var i = 0; i < 4; i++) {
+        expect(heightOf(tester, 9), closeTo(300, 1));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      // Times put right by more than a little are still those of this text.
+      await scroll(tester, 200);
+      final height = heightOf(tester, 12);
+      await write(tester, _text({for (var i = 0; i < 20; i++) i}));
+      expect(heightOf(tester, 12), closeTo(height, 0.5));
+      expect(find.text(_back), findsOneWidget);
+      await finish(tester);
+    });
+
+    testWidgets('ses lignes se cliquent une fois calées', (tester) async {
+      await open(tester, _text({8, 9}), 9);
+      Finder around(int line, Type type) => find.ancestor(
+        of: find.textContaining(RegExp('^Ligne $line\\b'), findRichText: true),
+        matching: find.byType(type),
+      );
+      double opacityOf(int line) => tester
+          .widget<AnimatedOpacity>(around(line, AnimatedOpacity).first)
+          .opacity;
+      bool canBeTapped(int line) =>
+          tester.widget<InkWell>(around(line, InkWell).first).onTap != null;
+
+      expect((canBeTapped(9), opacityOf(9)), (true, 1));
+      expect(canBeTapped(10), isFalse);
+      expect(opacityOf(10), lessThan(1));
+      await write(tester, _text({8, 9, 10}));
+      await tester.pumpAndSettle();
+      expect((canBeTapped(10), opacityOf(10)), (true, 1));
+      await finish(tester);
+    });
   });
 }

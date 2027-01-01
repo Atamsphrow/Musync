@@ -43,6 +43,50 @@ List<SungWord> completed(
   return _inOrder(all);
 }
 
+/// The [lines] of a song that is still being listened to: those [found], at
+/// least in part, with all their words, and the others without any when they
+/// [mayCome] later. That is asked of all the words missing between two found
+/// ones, from the first to the one after the last.
+List<SungLine> completedSoFar(
+  List<String> lines,
+  List<String> words,
+  List<SungWord?> found, {
+  required List<int> lineEnds,
+  required double length,
+  required bool Function(int from, int to) mayCome,
+}) {
+  final isToCome = List.filled(words.length, false);
+  for (var from = 0; from < words.length; from++) {
+    if (found[from] != null) continue;
+    final next = found.indexWhere((word) => word != null, from);
+    final to = next < 0 ? words.length : next;
+    if (mayCome(from, to)) isToCome.fillRange(from, to, true);
+    from = to;
+  }
+  var last = 0;
+  final ranges = [for (final end in lineEnds) (last, last = end)];
+  bool isPlaced((int, int) range) =>
+      isToCome.sublist(range.$1, range.$2).contains(false);
+
+  // The words of the others are left out: they have no moment yet.
+  final placed = ranges.where(isPlaced).toList();
+  var count = 0;
+  final sung = completed(
+    [for (final (from, to) in placed) ...words.sublist(from, to)],
+    [for (final (from, to) in placed) ...found.sublist(from, to)],
+    lineEnds: [for (final (from, to) in placed) count += to - from],
+    length: length,
+  ).iterator;
+  return [
+    for (final (i, range) in ranges.indexed)
+      SungLine(lines[i], [
+        if (isPlaced(range))
+          for (var word = range.$1; word < range.$2; word++)
+            (sung..moveNext()).current,
+      ]),
+  ];
+}
+
 /// The words [from] to [to], line by line.
 List<List<String>> _linesOf(
   List<String> words,

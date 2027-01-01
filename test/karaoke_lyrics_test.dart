@@ -198,6 +198,26 @@ void main() {
         expect(found(), about([1.6, 18.4, 24.6, 35.4]));
       });
 
+      test('sait combien il reste à écouter', () {
+        Unheard left(double from, double to) => singing.unheardIn(
+          (from * MelSpectrogram.rate).round(),
+          (to * MelSpectrogram.rate).round(),
+        );
+        listenTo(voice(60, [(10, 15), (40, 42)]));
+        add(0, 30);
+        final all = left(0, 60);
+        expect(all.sung, closeTo(5, 0.1));
+        expect(all.unknown, 30);
+        // Somebody sings most of the time.
+        expect(all.likely, closeTo(5 + 18, 0.1));
+        expect(all.longest, closeTo(35, 0.1));
+        expect(left(0, 9).longest, 0);
+        expect(left(12, 13).likely, 1);
+        add(30, 60);
+        expect(left(0, 60).unknown, 0);
+        expect(left(0, 60).sung, closeTo(7, 0.2));
+      });
+
       test('ce qui est déjà trouvé ne bouge plus', () {
         listenTo(voice(60, [(3, 8), (30, 40), (44, 58)]));
         add(28, 45);

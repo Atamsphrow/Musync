@@ -13,6 +13,12 @@ const Duration _slack = Duration(seconds: 1);
 /// The line of [before] nearest to the one at [index] that is still in [after].
 /// Null when none is: they are those of another song.
 KeptLine? keptLine(SyncedLyrics before, SyncedLyrics after, int index) {
+  // Only their times are new, as when a text is given some.
+  if (index >= 0 &&
+      index < before.length &&
+      before.toPlainText() == after.toPlainText()) {
+    return (before: index, after: index);
+  }
   final nearest = [for (var i = 0; i < before.length; i++) i]
     ..sort((a, b) => (a - index).abs().compareTo((b - index).abs()));
   for (final i in nearest) {

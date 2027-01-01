@@ -43,7 +43,8 @@ class SungLine {
 
   final String text;
 
-  /// Side by side, they are [text] without its spaces.
+  /// Side by side, they are [text] without its spaces. None while nobody knows
+  /// yet when the line is sung.
   final List<SungWord> words;
 
   List<Object?> toJson() => [text, words];

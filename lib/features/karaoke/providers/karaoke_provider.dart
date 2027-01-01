@@ -670,7 +670,6 @@ class KaraokeNotifier extends Notifier<KaraokeState> {
     final song = _work?.song;
     ref.read(lyricsDraftProvider.notifier).state = lyrics == null
         ? null
-        // The text of a file is never shown before it is complete.
         : (song: song!, lyrics: GeneratedLyrics(lyrics, hadText: false));
   }
 

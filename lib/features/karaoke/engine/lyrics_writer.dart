@@ -50,6 +50,16 @@ class _Passage {
 
   /// The same line by line, once they are asked for.
   List<SungLine>? lines;
+
+  /// How well known words fit here, from one of them to another, and when they
+  /// are sung if all of them are. Then those that are, as far as is known.
+  final Map<(int, int), List<WordFit>> fits = {};
+  final Map<(int, int), List<SungWord>> times = {};
+  FoundWords? found;
+
+  List<SungWord> timesOf(List<String> words, int from, int to) => from == to
+      ? const []
+      : times[(from, to)] ??= reader.timeWords(words.sublist(from, to));
 }
 
 /// Writes the lyrics of a song passage after passage, while the rest of its
@@ -121,11 +131,13 @@ class LyricsWriter {
     ];
   }
 
-  /// What was written so far, to be read while the rest comes. Null while the
-  /// language is not clear, and for known lyrics.
+  /// What there is so far, to be read while the rest comes: null while the
+  /// language is not clear. Known lyrics are all there, those not found yet
+  /// without their words.
   WrittenLyrics? draftOf(Singing singing) {
     _forgetOthers(singing);
-    final language = _known == null ? _languageSoFar(singing) : null;
+    if (_known case final known?) return _knownSoFar(known, singing);
+    final language = _languageSoFar(singing);
     if (language == null) return null;
     final lines = _linesOf(singing, [
       for (final (_, passage) in _inOrder)
@@ -168,6 +180,7 @@ class LyricsWriter {
             known,
             singing,
             passages,
+            isOver: true,
             onProgress: (share) => onProgress?.call((1 + share) / 2),
           );
     final isKnown =
@@ -204,7 +217,10 @@ class LyricsWriter {
       ..reader = reader
       ..text = reader.write()
       ..language = language
-      ..lines = null;
+      ..lines = null
+      ..fits.clear()
+      ..times.clear()
+      ..found = null;
   }
 
   /// The language to write in for now, if any.
@@ -298,16 +314,14 @@ class LyricsWriter {
     final words = lyrics.words;
     final found = List<SungWord?>.filled(words.length, null);
     for (final (i, (from, to)) in placement.find().indexed) {
-      if (from == to) continue;
-      final (_, passage) = passages[i];
-      found.setAll(from, passage.reader.timeWords(words.sublist(from, to)));
+      found.setAll(from, passages[i].$2.timesOf(words, from, to));
     }
     if (found.nonNulls.isEmpty) return const [];
     final sung = completed(
       words,
       _tightened(found, lyrics.lineEnds, singing),
       lineEnds: lyrics.lineEnds,
-      length: singing.loudness.length / Singing.framesPerSecond,
+      length: _lengthOf(singing),
     );
     var from = 0;
     return [
@@ -316,12 +330,62 @@ class LyricsWriter {
     ];
   }
 
+  /// Known [lyrics] with the times of the words found in what was heard so
+  /// far. Null when there are none, or when nothing of them was heard.
+  WrittenLyrics? _knownSoFar(_KnownLyrics lyrics, Singing singing) {
+    if (_heard.isEmpty) return null;
+    final passages = _inOrder;
+    final languages = _languagesOf(singing);
+    final spoken = _given ?? _likeliest(languages);
+    final placement = _placementOf(lyrics, singing, passages, isOver: false);
+    if (placement.isTooSoon ||
+        languages[spoken]! > _sureOfLanguage && placement.isAnotherSong) {
+      return null;
+    }
+    final words = lyrics.words;
+    final found = List<SungWord?>.filled(words.length, null);
+    // In which passage each one is.
+    final places = List<int?>.filled(words.length, null);
+    for (final (i, place) in placement.findSoFar([
+      for (final (_, passage) in passages) passage.found,
+    ]).indexed) {
+      final (_, passage) = passages[i];
+      passage.found = place;
+      final (from, to) = place.sung;
+      found.setAll(from, passage.timesOf(words, from, to));
+      places.fillRange(from, to, i);
+    }
+    if (found.nonNulls.isEmpty) return null;
+    return WrittenLyrics(
+      completedSoFar(
+        lyrics.lines,
+        words,
+        _tightened(found, lyrics.lineEnds, singing),
+        lineEnds: lyrics.lineEnds,
+        length: _lengthOf(singing),
+        mayCome: (from, to) => placement.isLeftBetween(
+          from == 0 ? null : places[from - 1],
+          places.elementAtOrNull(to),
+        ),
+      ),
+      language: spoken,
+      isKnown: true,
+    );
+  }
+
+  static double _lengthOf(Singing singing) =>
+      singing.loudness.length / Singing.framesPerSecond;
+
+  /// [isOver]: nobody sings anywhere else than in [passages].
   LyricsPlacement _placementOf(
     _KnownLyrics lyrics,
     Singing singing,
     List<(SungPart, _Passage)> passages, {
-    required void Function(double share) onProgress,
+    required bool isOver,
+    void Function(double share)? onProgress,
   }) {
+    Unheard unheardIn(int from, int to) =>
+        isOver ? Unheard.nothing : singing.unheardIn(from, to);
     final vocabulary = listener.vocabulary;
     final words = lyrics.words;
     // Every passage is read once, then some of them again.
@@ -332,17 +396,23 @@ class LyricsWriter {
       lineEnds: lyrics.lineEnds,
       sizes: [for (final word in words) vocabulary.encode(' $word').length],
       passages: [
-        for (final (part, passage) in passages)
+        for (final (i, (part, passage)) in passages.indexed)
           HeardPassage(
             vocabulary.decode(passage.text.tokens),
             sungFor: singing.timeSungIn(part),
+            before: unheardIn(i == 0 ? 0 : passages[i - 1].$1.to, part.from),
           ),
       ],
+      rest: unheardIn(
+        passages.last.$1.to,
+        singing.loudness.length * Singing.frame,
+      ),
       fit: (passage, from, to) {
-        final (_, read) = passages[passage];
-        final fits = read.reader.fit(words.sublist(from, to));
-        onProgress(math.min(1, ++readings / expected));
-        return fits;
+        final _Passage(:fits, :reader) = passages[passage].$2;
+        if (fits[(from, to)] case final known?) return known;
+        final read = fits[(from, to)] = reader.fit(words.sublist(from, to));
+        onProgress?.call(math.min(1, ++readings / expected));
+        return read;
       },
     );
   }

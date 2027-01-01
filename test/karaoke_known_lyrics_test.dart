@@ -3,6 +3,7 @@
 /// écrase les autres.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -132,8 +133,10 @@ class _Whisper implements WhisperListener {
             : before.starts[_ownWordsOf(passage - 1)] - before.starts.first);
   }
 
+  /// The passages come one after the other, unless [sound] says which it is.
   @override
-  OnnxTensor listen(Float32List sound) => _Passage(passages[_next++]);
+  OnnxTensor listen(Float32List sound) =>
+      _Passage(passages[sound.isEmpty ? _next++ : sound.first.toInt()]);
 
   @override
   Map<String, double> languagesOf(OnnxTensor heard) =>
@@ -616,19 +619,203 @@ void main() {
         expect(writer.draftOf(singing)!.language, 'en');
         writer.dispose();
       });
+    });
 
-      test('celles que l’on a se lisent déjà : elles attendent la fin', () {
+    group('celles que l’on a se placent à mesure', () {
+      /// The lines that have their times, and that all of them are there.
+      List<String> placedIn(WrittenLyrics? draft, List<String> known) {
+        expect(draft!.isKnown, isTrue);
+        expect(draft.lines.map((line) => line.text), known);
+        final placed = [
+          for (final line in draft.lines)
+            if (line.words.isNotEmpty) line,
+        ];
+        for (final line in placed) {
+          expect(line.words.map((word) => word.text).join(' '), line.text);
+        }
+        return [for (final line in placed) line.text];
+      }
+
+      /// Which passage is to be heard.
+      Float32List passage(int index) =>
+          Float32List.fromList([index.toDouble()]);
+
+      /// The times of the words of the given passages.
+      List<double> truthOf(_Whisper whisper, Iterable<int> passages) => [
+        for (final passage in passages)
+          for (final (word, _) in whisper.passages[passage].words.indexed)
+            whisper.startOf(passage) + whisper.passages[passage].starts[word],
+      ];
+
+      test('et la fin est la même que sans les avoir montrées', () {
         final whisper = _Whisper(vocabulary, song);
         final singing = singingOf(whisper);
         final writer = LyricsWriter(whisper, known: lines);
+        expect(writer.draftOf(singing), isNull);
+        for (final (i, part) in singing.parts.indexed) {
+          writer.hear(singing, part, sound);
+          expect(writer.isBehind(singing), isFalse);
+          final draft = writer.draftOf(singing);
+          expect(placedIn(draft, lines), [
+            for (final passage in song.take(i + 1)) ...passage,
+          ]);
+          expectTimes(
+            wordsOf(draft!),
+            truthOf(whisper, [for (var heard = 0; heard <= i; heard++) heard]),
+          );
+        }
+        expect(whisper.asked, hasLength(song.length));
+        expect(
+          jsonEncode(writer.finish(singing)),
+          jsonEncode(write(_Whisper(vocabulary, song), known: lines)),
+        );
+        writer.dispose();
+      });
+
+      test('dans l’ordre où elles s’entendent', () {
+        // From the third passage on, then the beginning.
+        final whisper = _Whisper(vocabulary, song);
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper, known: lines);
+        final heard = <int>[];
+        for (final i in [2, 3, 0, 1]) {
+          writer.hear(singing, singing.parts[i], passage(i));
+          heard
+            ..add(i)
+            ..sort();
+          final draft = writer.draftOf(singing);
+          expect(placedIn(draft, lines), [
+            for (final passage in heard) ...song[passage],
+          ], reason: '$heard');
+          expectTimes(wordsOf(draft!), truthOf(whisper, heard));
+        }
+        writer.dispose();
+      });
+
+      test('même quand la voix n’est pas encore séparée plus loin', () {
+        final whisper = _Whisper(vocabulary, song);
+        final voice = toneIn(
+          File('${folder.path}/voix.wav'),
+          whisper.startOf(whisper.passages.length),
+          whisper.sung,
+        );
+        final singing = Singing(voice.length);
+        final writer = LyricsWriter(whisper, known: lines);
+        const step = 16000 * 2;
+        var heard = 0;
+        for (var from = 0; from < voice.length; from += step) {
+          singing.add(voice, from, math.min(voice.length, from + step));
+          for (final part in singing.parts.skip(heard)) {
+            writer.hear(singing, part, passage(heard++));
+            final draft = writer.draftOf(singing);
+            expect(placedIn(draft, lines), [
+              for (final passage in song.take(heard)) ...passage,
+            ]);
+            expectTimes(
+              wordsOf(draft!),
+              truthOf(whisper, [for (var i = 0; i < heard; i++) i]),
+            );
+          }
+        }
+        expect(heard, song.length);
+        voice.close();
+        writer.dispose();
+      });
+
+      test('une ligne coupée par la fin d’un passage est complétée', () {
+        const first = 'get a taste of my bad side';
+        const rest = 'come with me tonight';
+        final whisper = _Whisper(vocabulary, const [
+          [_verse, first],
+          [rest, _second],
+          [_bridge],
+        ]);
+        const known = [_verse, '$first $rest', _second, _bridge];
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper, known: known)
+          ..hear(singing, singing.parts[0], sound);
+        final draft = writer.draftOf(singing);
+        expect(placedIn(draft, known), known.take(2));
+        expectTimes(
+          wordsOf(draft!).take(whisper.passages[0].words.length),
+          truthOf(whisper, [0]),
+        );
+        writer.hear(singing, singing.parts[1], sound);
+        final next = writer.draftOf(singing);
+        expect(placedIn(next, known), known.take(3));
+        expectTimes(wordsOf(next!), truthOf(whisper, [0, 1]));
+        writer.dispose();
+      });
+
+      test('une ligne que personne ne chante a un moment dès que ses '
+          'voisines en ont un', () {
+        const spoken = '(crowd cheering loudly everywhere)';
+        final known = [...lines.take(2), spoken, ...lines.skip(2)];
+        final whisper = _Whisper(vocabulary, song);
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper, known: known)
+          ..hear(singing, singing.parts[0], passage(0));
+        // It may still come.
+        expect(placedIn(writer.draftOf(singing), known), lines.take(2));
+        writer.hear(singing, singing.parts[2], passage(2));
+        expect(placedIn(writer.draftOf(singing), known), [
+          ...lines.take(2),
+          _bridge,
+        ]);
+        writer.hear(singing, singing.parts[1], passage(1));
+        expect(placedIn(writer.draftOf(singing), known), known.take(6));
+        writer.dispose();
+      });
+
+      test('mais pas celles d’une autre chanson, ni sur un doute', () {
+        const others = [
+          'I saw three ships come sailing in on Christmas day',
+          'And what was in those ships all three that morning',
+          'Pray whither sailed those ships so far from harbour',
+        ];
+        final whisper = _Whisper(vocabulary, song);
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper, known: others);
         for (final part in singing.parts) {
           writer.hear(singing, part, sound);
           expect(writer.draftOf(singing), isNull);
-          expect(writer.isBehind(singing), isFalse);
         }
-        expect(whisper.asked, hasLength(song.length));
-        expectComplete(writer.finish(singing), lines);
-        expect(whisper.asked, hasLength(song.length));
+        expect(writer.finish(singing).isKnown, isFalse);
+        writer.dispose();
+        // A few words before the first line are not enough to tell.
+        final hum = _Whisper(vocabulary, const [
+          ['the city'],
+          [_verse, _chorus],
+        ]);
+        final sung = singingOf(hum);
+        final patient = LyricsWriter(hum, known: const [_verse, _chorus])
+          ..hear(sung, sung.parts[0], sound);
+        expect(patient.draftOf(sung), isNull);
+        patient.hear(sung, sung.parts[1], sound);
+        expect(placedIn(patient.draftOf(sung), const [_verse, _chorus]), const [
+          _verse,
+          _chorus,
+        ]);
+        patient.dispose();
+      });
+
+      test('ce qui revient plusieurs fois attend d’être chanté', () {
+        const hook = 'oh oh oh oh oh oh';
+        const song = [
+          [_verse, hook],
+          [hook, hook, _second, hook],
+          [hook, hook, _bridge],
+        ];
+        final lines = [for (final passage in song) ...passage];
+        final whisper = _Whisper(vocabulary, song);
+        final singing = singingOf(whisper);
+        final writer = LyricsWriter(whisper, known: lines);
+        for (final (i, part) in singing.parts.indexed) {
+          writer.hear(singing, part, sound);
+          expect(placedIn(writer.draftOf(singing), lines), [
+            for (final passage in song.take(i + 1)) ...passage,
+          ], reason: '$i');
+        }
         writer.dispose();
       });
     });
@@ -739,6 +926,91 @@ void main() {
       expect(
         of(words),
         times([0, 0.2, 0.2, 0.5, 0.5, 0.9, 0.9, 1.1, 1.1, 1.4]),
+      );
+    });
+  });
+
+  group('tant que tout n’est pas entendu', () {
+    const lines = ['la vie', 'oh ma', 'va la', 'belle vie'];
+    final words = lines.join(' ').split(' ');
+    const lineEnds = [2, 4, 6, 8];
+
+    test('une ligne attend tant qu’elle peut encore venir', () {
+      final asked = <(int, int)>[];
+      final shown = completedSoFar(
+        lines,
+        words,
+        [
+          const SungWord('la', 1, 1.4),
+          const SungWord('vie', 1.4, 2),
+          null,
+          null,
+          null,
+          const SungWord('la', 5, 5.4),
+          null,
+          null,
+        ],
+        lineEnds: lineEnds,
+        length: 60,
+        mayCome: (from, to) {
+          asked.add((from, to));
+          return true;
+        },
+      );
+      expect(asked, [(2, 5), (6, 8)]);
+      expect(shown.map((line) => line.text), lines);
+      expect(shown.map((line) => line.words.length), [2, 0, 2, 0]);
+      // The rest of a line that has begun comes right before.
+      final [va, la] = shown[2].words;
+      expect((va.text, la.text), ('va', 'la'));
+      expect(va.end, closeTo(5, 1e-6));
+      expect(va.start, inExclusiveRange(4, 5));
+    });
+
+    test('elle prend sa place quand elle ne peut plus venir', () {
+      final found = [
+        const SungWord('la', 1, 1.4),
+        const SungWord('vie', 1.4, 2),
+        null,
+        null,
+        const SungWord('va', 5, 5.4),
+        const SungWord('la', 5.4, 5.8),
+        null,
+        null,
+      ];
+      final shown = completedSoFar(
+        lines,
+        words,
+        found,
+        lineEnds: lineEnds,
+        length: 60,
+        mayCome: (from, _) => from == 6,
+      );
+      expect(shown.map((line) => line.words.length), [2, 2, 2, 0]);
+      expect(shown[1].words.first.start, greaterThan(2));
+      expect(shown[1].words.last.end, lessThan(5));
+      // With nothing left to come, they are all as they will stay.
+      expect(
+        [
+          for (final line in completedSoFar(
+            lines,
+            words,
+            found,
+            lineEnds: lineEnds,
+            length: 60,
+            mayCome: (_, _) => false,
+          ))
+            for (final word in line.words) word.toJson(),
+        ],
+        [
+          for (final word in completed(
+            words,
+            found,
+            lineEnds: lineEnds,
+            length: 60,
+          ))
+            word.toJson(),
+        ],
       );
     });
   });

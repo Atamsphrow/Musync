@@ -322,6 +322,26 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     if (moved != 0) _scrollController.position.correctBy(moved);
   }
 
+  /// Whether nobody knows yet when a line is sung: it can only be read.
+  bool _isWaiting(int index) => switch (widget.lyrics) {
+    final GeneratedLyrics lyrics => lyrics.isWaiting(index),
+    _ => false,
+  };
+
+  /// How much of its colour such a line keeps, next to the others.
+  static const double _waitingShare = 0.6;
+
+  /// A line of lyrics that Musync gives their times comes forward softly once
+  /// it has its own.
+  Widget _comingIn({required bool isWaiting, required Widget child}) =>
+      widget.lyrics is GeneratedLyrics
+      ? AnimatedOpacity(
+          opacity: isWaiting ? _waitingShare : 1,
+          duration: LyricRow.goesDark,
+          child: child,
+        )
+      : child;
+
   /// The line being sung.
   int? _currentIndex() {
     final current = ref.watch(currentLineIndexProvider);
@@ -383,6 +403,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           itemExtentBuilder: (index, _) => _extentAt(index),
           itemBuilder: (context, index) {
             final isCurrent = index == currentIndex;
+            final isWaiting = _isWaiting(index);
             final song = widget.song;
             final nudge = song == null
                 ? null
@@ -396,7 +417,9 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   );
             return InkWell(
               // Non-null: this view renders SyncedLyrics, which is timed-only.
-              onTap: () => _seekTo(widget.lyrics.lines[index].timestamp!),
+              onTap: isWaiting
+                  ? null
+                  : () => _seekTo(widget.lyrics.lines[index].timestamp!),
               // Long-press: nudge this line's timing directly (±100 ms),
               // without opening the full sync editor. The editor stays
               // available from the player's "Ajuster la synchronisation"
@@ -408,19 +431,25 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Align(
                   alignment: lyricsAlignment(appearance.textAlign),
-                  child: LyricRow(
-                    line: karaokeLyrics.lines[index],
-                    isCurrent: isCurrent,
-                    // The two providers sample independently: a one-frame
-                    // disagreement must light nothing, not the wrong word.
-                    wordIndex: isCurrent && currentWord?.lineIndex == index
-                        ? currentWord?.wordIndex ?? -1
-                        : -1,
-                    appearance: appearance,
-                    baseStyle: rowStyle,
-                    smallSize: _smallSize,
-                    hasDuet: widget.lyrics.hasDuet,
-                    onSeek: _seekTo,
+                  child: _comingIn(
+                    isWaiting: isWaiting,
+                    child: LyricRow(
+                      // Its words may have been given a time all the same.
+                      line: isWaiting
+                          ? karaokeLyrics.lines[index].copyWith(words: const [])
+                          : karaokeLyrics.lines[index],
+                      isCurrent: isCurrent,
+                      // The two providers sample independently: a one-frame
+                      // disagreement must light nothing, not the wrong word.
+                      wordIndex: isCurrent && currentWord?.lineIndex == index
+                          ? currentWord?.wordIndex ?? -1
+                          : -1,
+                      appearance: appearance,
+                      baseStyle: rowStyle,
+                      smallSize: _smallSize,
+                      hasDuet: widget.lyrics.hasDuet,
+                      onSeek: _seekTo,
+                    ),
                   ),
                 ),
               ),

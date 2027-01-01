@@ -21,6 +21,10 @@ enum LyricsSource {
 }
 
 /// Lyrics that are not in the file: they can be shown like those that are.
+///
+/// While Musync is still listening, some lines may be waiting: nobody knows
+/// yet when they are sung. Until then they go by the time of the next line
+/// that has one, and so are never the one being sung.
 class GeneratedLyrics extends SyncedLyrics {
   /// [hadText]: the file had a text to begin with.
   GeneratedLyrics(WrittenLyrics written, {required bool hadText})
@@ -30,13 +34,27 @@ class GeneratedLyrics extends SyncedLyrics {
           : hadText
           ? .heardInstead
           : .heard,
-      super([
-        for (final line in written.lines)
-          if (line.words.isNotEmpty) _lineOf(line),
-      ]);
+      super(_linesOf(written.lines));
 
-  static LyricLine _lineOf(SungLine line) => LyricLine(
-    timestamp: _durationOf(line.words.first.start),
+  /// When the lines are sung that wait after all the others.
+  static const Duration _later = Duration(days: 1);
+
+  static List<LyricLine> _linesOf(List<SungLine> lines) {
+    var time = _later;
+    final backwards = [
+      for (final line in lines.reversed)
+        _lineOf(
+          line,
+          time = line.words.isEmpty
+              ? time
+              : _durationOf(line.words.first.start),
+        ),
+    ];
+    return backwards.reversed.toList();
+  }
+
+  static LyricLine _lineOf(SungLine line, Duration time) => LyricLine(
+    timestamp: time,
     text: line.text,
     words: [
       for (final word in line.words)
@@ -54,6 +72,9 @@ class GeneratedLyrics extends SyncedLyrics {
   /// The code of the language they are sung in.
   final String language;
   final LyricsSource source;
+
+  /// Whether nobody knows yet when the line at [index] is sung.
+  bool isWaiting(int index) => lines[index].words.isEmpty;
 
   @override
   bool operator ==(Object other) =>

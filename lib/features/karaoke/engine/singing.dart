@@ -27,6 +27,26 @@ class SungPart {
   int get hashCode => Object.hash(from, to);
 }
 
+/// What is left to listen to in a stretch of the song, in seconds.
+class Unheard {
+  const Unheard({this.sung = 0, this.unknown = 0});
+
+  static const Unheard nothing = Unheard();
+
+  /// How long somebody sings in it, where the voice is known already.
+  final double sung;
+
+  /// How long the voice is still to come for.
+  final double unknown;
+
+  /// In most songs, somebody sings for this share of the time.
+  static const double _usualShare = 0.6;
+
+  /// How long somebody sings in it all, probably, then at most.
+  double get likely => sung + _usualShare * unknown;
+  double get longest => sung + unknown;
+}
+
 /// A passage that will not change any more, in frames; [since]: where the
 /// voice was known from when it was already being sung there.
 typedef _Passage = ({int from, int to, SungPart part, int? since});
@@ -94,6 +114,22 @@ class Singing {
         _framesSungIn(part.from ~/ frame, part.to ~/ frame),
       ) /
       framesPerSecond;
+
+  /// What there is to listen to from one sample to another.
+  Unheard unheardIn(int from, int to) {
+    var (sung, unknown) = (0, 0);
+    for (var i = from ~/ frame; i < to ~/ frame; i++) {
+      if (_isKnown[i] == 0) {
+        unknown++;
+      } else if (loudness[i] > _threshold) {
+        sung++;
+      }
+    }
+    return Unheard(
+      sung: sung / framesPerSecond,
+      unknown: unknown / framesPerSecond,
+    );
+  }
 
   int _framesSungIn(int from, int to) {
     var frames = 0;
