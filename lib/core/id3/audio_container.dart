@@ -30,6 +30,10 @@ enum AudioContainer {
   ogg,
   wav,
 
+  /// ASF. A tag in front hides its header: other software no longer knows the
+  /// file.
+  wma,
+
   /// Nothing recognised. Deliberately *not* refused — see
   /// [AudioContainerCheck.isWritable].
   unknown,
@@ -53,6 +57,7 @@ extension AudioContainerCheck on AudioContainer {
     AudioContainer.flac => 'FLAC',
     AudioContainer.ogg => 'Ogg',
     AudioContainer.wav => 'WAV',
+    AudioContainer.wma => 'WMA',
     AudioContainer.unknown => 'inconnu',
   };
 }
@@ -88,14 +93,28 @@ abstract final class AudioContainerReader {
         _matches(head, 8, 'WAVE')) {
       return AudioContainer.wav;
     }
+    if (_startsWith(head, _asfHeader)) return AudioContainer.wma;
 
     return AudioContainer.unknown;
   }
+
+  /// How the identifier of an ASF header starts.
+  static const List<int> _asfHeader = [
+    0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, //
+  ];
 
   static bool _matches(Uint8List bytes, int offset, String ascii) {
     if (offset + ascii.length > bytes.length) return false;
     for (var i = 0; i < ascii.length; i++) {
       if (bytes[offset + i] != ascii.codeUnitAt(i)) return false;
+    }
+    return true;
+  }
+
+  static bool _startsWith(Uint8List bytes, List<int> magic) {
+    if (magic.length > bytes.length) return false;
+    for (final (i, byte) in magic.indexed) {
+      if (bytes[i] != byte) return false;
     }
     return true;
   }

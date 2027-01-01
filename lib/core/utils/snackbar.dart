@@ -20,6 +20,39 @@ extension SnackBarQueue on ScaffoldMessengerState {
   }
 }
 
+/// A messenger where every message goes away by itself, within three seconds.
+///
+/// Flutter leaves one that has a button there until it is answered: it would
+/// cover the lyrics, or the bottom of a list, for a whole song. What a button
+/// undoes can also be undone later, in Paramètres › Historique.
+class PassingMessenger extends ScaffoldMessenger {
+  const PassingMessenger({super.key, required super.child});
+
+  /// How long a message stays once it has come in, whatever it asked for.
+  static const Duration longest = Duration(milliseconds: 2500);
+
+  @override
+  ScaffoldMessengerState createState() => _PassingMessengerState();
+}
+
+class _PassingMessengerState extends ScaffoldMessengerState {
+  @override
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showSnackBar(
+    SnackBar snackBar, {
+    AnimationStyle? snackBarAnimationStyle,
+  }) => super.showSnackBar(
+    SnackBar(
+      content: snackBar.content,
+      duration: snackBar.duration > PassingMessenger.longest
+          ? PassingMessenger.longest
+          : snackBar.duration,
+      action: snackBar.action,
+      persist: false,
+    ),
+    snackBarAnimationStyle: snackBarAnimationStyle,
+  );
+}
+
 /// The app's one messenger, reachable without a `BuildContext`.
 ///
 /// Needed so a snackbar can be dismissed from the lifecycle observer below,
@@ -31,9 +64,8 @@ final GlobalKey<ScaffoldMessengerState> appMessengerKey =
 ///
 /// Flutter counts a snackbar's life with an ordinary `Timer`, and timers do not
 /// run while the engine is paused. So a message shown a second before the user
-/// switched away still had most of its time left on returning — and the longer
-/// ones, the eight-second undo above all, read as stuck: they sat there until
-/// swiped, long after the thing they described.
+/// switched away still had most of its time left on returning, and read as
+/// stuck, long after the thing it described.
 ///
 /// A message about something that just happened is stale the moment you leave.
 /// Dismissing it is not losing information — the undo also lives in

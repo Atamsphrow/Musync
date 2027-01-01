@@ -1,12 +1,13 @@
 /// Settings: the app's configuration screens, grouped by concern.
 ///
-/// The tabs are the day-to-day settings — lyrics sources, appearance, the
-/// local AI, backup, and the library's excluded folders. The debug Journal
+/// The tabs are the day-to-day settings — lyrics sources, appearance,
+/// playback, the local AI, backup, and the library's excluded folders. The debug Journal
 /// stays hidden until revealed with a long-press on the title: it is a
 /// troubleshooting tool, not a daily setting.
 library;
 
 import 'package:flutter/material.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/settings/ui/appearance_tab.dart';
 import 'package:musync/core/utils/snackbar.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,7 @@ import 'package:musync/features/settings/providers/settings_provider.dart';
 import 'package:musync/features/settings/ui/ai_tab.dart';
 import 'package:musync/features/settings/ui/backup_tab.dart';
 import 'package:musync/features/settings/ui/library_tab.dart';
+import 'package:musync/features/settings/ui/playback_tab.dart';
 import 'package:musync/features/settings/ui/settings_export_dialog.dart';
 import 'package:musync/features/settings/ui/settings_import_dialog.dart';
 
@@ -37,7 +39,8 @@ class _SettingsScreenState extends State<SettingsScreen>
   /// The debug Journal tab stays hidden until revealed with a long-press on
   /// the title — it is a troubleshooting tool, not a daily setting. The
   /// long-press also jumps straight to it.
-  bool _showJournal = false;
+  /// A mouse has no such habit: on a PC the tab is always there.
+  bool _showJournal = isDesktop;
 
   /// Owned controller instead of DefaultTabController: revealing the Journal
   /// changes the tab count, and swapping a DefaultTabController via ValueKey
@@ -48,7 +51,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: _showJournal ? 7 : 6, vsync: this);
   }
 
   @override
@@ -61,7 +64,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   void _openJournal() {
     // Already revealed: just go there, no rebuild needed.
     if (_showJournal) {
-      _tabController.animateTo(5);
+      _tabController.animateTo(6);
       return;
     }
     final old = _tabController;
@@ -69,12 +72,12 @@ class _SettingsScreenState extends State<SettingsScreen>
       _showJournal = true;
       // TabController.length is final: recreate, keeping the current tab.
       _tabController =
-          TabController(length: 6, vsync: this, initialIndex: old.index);
+          TabController(length: 7, vsync: this, initialIndex: old.index);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // After the rebuild: the TabBar has detached from the old controller.
       old.dispose();
-      if (mounted) _tabController.animateTo(5);
+      if (mounted) _tabController.animateTo(6);
     });
   }
 
@@ -112,7 +115,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           ],
           bottom: TabBar(
             controller: _tabController,
-            // Scrollable: five labels do not fit side by side on a phone, and
+            // Scrollable: six labels do not fit side by side on a phone, and
             // squeezing them in would cost the icons.
             isScrollable: true,
             tabAlignment: TabAlignment.start,
@@ -121,6 +124,10 @@ class _SettingsScreenState extends State<SettingsScreen>
               const Tab(
                 text: 'Apparence',
                 icon: Icon(Icons.text_fields_outlined),
+              ),
+              const Tab(
+                text: 'Lecture',
+                icon: Icon(Icons.play_circle_outline),
               ),
               const Tab(text: 'IA', icon: Icon(Icons.auto_awesome_outlined)),
               const Tab(
@@ -144,6 +151,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           children: [
             const _SourcesTab(),
             const AppearanceTab(),
+            const PlaybackTab(),
             const AiTab(),
             const BackupTab(),
             const LibraryTab(),
@@ -678,7 +686,8 @@ class _DebugTabState extends State<_DebugTab> {
                 onSelectionChanged: (s) => setState(() => _floor = s.first),
               ),
             ),
-            const _AudioDiagnostic(),
+            // Android's own notification, and Android's own settings.
+            if (!isDesktop) const _AudioDiagnostic(),
             const Divider(height: 1),
             Expanded(
               child: entries.isEmpty
@@ -690,8 +699,9 @@ class _DebugTabState extends State<_DebugTab> {
                               ? 'Tout ce qui échoue dans l\'app arrive ici : '
                                     'erreurs d\'écriture des tags, plantages, '
                                     'échecs réseau, et même ceux dont l\'app se '
-                                    'remet seule — invisibles autrement sur un '
-                                    'téléphone.'
+                                    'remet seule'
+                                    '${isDesktop ? '.' : ' — invisibles '
+                                              'autrement sur un téléphone.'}'
                               : 'Rien à ce niveau. Choisissez « Tout » pour voir '
                                     'les $hidden entrée(s) masquée(s).',
                           textAlign: TextAlign.center,

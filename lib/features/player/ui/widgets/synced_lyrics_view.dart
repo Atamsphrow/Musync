@@ -1,116 +1,19 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics.dart';
 import 'package:musync/features/player/providers/lyrics_provider.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
-import 'package:musync/features/player/ui/widgets/karaoke_animated_line.dart';
-import 'package:musync/features/player/ui/widgets/karaoke_separators.dart';
+import 'package:musync/features/player/ui/widgets/kept_line.dart';
+import 'package:musync/features/player/ui/widgets/lyric_row.dart';
+import 'package:musync/features/player/ui/widgets/lyric_spans.dart';
 import 'package:musync/features/player/ui/widgets/nudge_line_sheet.dart';
 import 'package:musync/features/settings/data/lyrics_appearance.dart';
 import 'package:musync/features/settings/providers/lyrics_appearance_provider.dart';
 import 'package:musync/features/library/data/models/song.dart';
-
-/// The spans for a word-timed line: words already sung (including the
-/// current one) in [sungStyle], words still to come in [unsungStyle] —
-/// the classic karaoke sweep. A [wordIndex] of -1 means "none sung yet",
-/// so a line that is not current renders all its words unsung.
-///
-/// Un mot est une UNITÉ (`karaokeWordUnits`) : les fragments collés
-/// (« Per » « co » « cet ») sont rendus en un seul span « Percocet » qui
-/// s'allume d'un bloc dès que son premier fragment est atteint, et un tap
-/// dessus cherche le début de l'unité. Une ligne à un fragment par mot
-/// se rend exactement comme avant.
-///
-/// Spaces between words take the style of the word before them; they carry
-/// no glyph, so the choice is invisible either way. The styles are explicit
-/// on every span, so a word change switches instantly — the 120 ms
-/// cross-fade of the line around it does not apply here, on purpose: a
-/// fade per word would blur the timing on fast lyrics.
-///
-/// When [onWordTap] is given, every word seeks to its own start when
-/// tapped, and a tap between two words seeks to the start of the word
-/// before it — the word just read, as in myspoti's `startAtChar`. The
-/// span recognizer wins the hit test over the line's InkWell, so a word
-/// tap never also seeks to the line.
-@visibleForTesting
-List<TextSpan> karaokeWordSpans({
-  required LyricLine line,
-  required int wordIndex,
-  required TextStyle sungStyle,
-  required TextStyle unsungStyle,
-  void Function(Duration position)? onWordTap,
-}) {
-  final spans = <TextSpan>[];
-  final units = karaokeWordUnits(line);
-  for (var k = 0; k < units.length; k++) {
-    final unit = units[k];
-    if (k > 0 && unit.separatorBefore.isNotEmpty) {
-      final previous = units[k - 1];
-      spans.add(
-        TextSpan(
-          text: unit.separatorBefore,
-          style: previous.firstIndex <= wordIndex ? sungStyle : unsungStyle,
-          recognizer: onWordTap == null
-              ? null
-              : (TapGestureRecognizer()
-                ..onTap = () => onWordTap(previous.start)),
-        ),
-      );
-    }
-    var style = unit.firstIndex <= wordIndex ? sungStyle : unsungStyle;
-    // A backing vocal word, sung under the lead line: dimmed and
-    // slanted, so the eye reads it as a choir, not as the lead.
-    if (unit.isBackground) {
-      style = style.copyWith(
-        color: style.color?.withValues(alpha: 0.6),
-        fontStyle: FontStyle.italic,
-      );
-    }
-    spans.add(
-      TextSpan(
-        text: unit.text,
-        style: style,
-        recognizer: onWordTap == null
-            ? null
-            : (TapGestureRecognizer()..onTap = () => onWordTap(unit.start)),
-      ),
-    );
-  }
-  return spans;
-}
-
-/// The voice label for a line in a duet, or null when the song is not a
-/// duet or the line's singer is unknown. Only the second singer is
-/// marked — the first is the default voice, and a line sung together
-/// needs no label either.
-String? voicePrefix(LyricLine line, bool hasDuet) =>
-    hasDuet && line.voice == 2 ? 'V2' : null;
-
-/// The romanization under a line, or null when the line has none to
-/// show: the setting is off, the source gave none, or it is identical
-/// to the line itself. Same words, another alphabet — never a
-/// replacement for the line.
-TextSpan? romanizationSpan(
-  LyricLine line,
-  LyricsAppearance appearance,
-  Color dimColor,
-) {
-  final romanization = line.romanization;
-  if (!appearance.showRomanization) return null;
-  if (romanization == null || romanization.trim().isEmpty) return null;
-  if (romanization == line.text) return null;
-  return TextSpan(
-    text: '\n$romanization',
-    style: TextStyle(
-      fontSize: 12 * appearance.fontScale,
-      color: dimColor,
-      fontStyle: FontStyle.italic,
-      fontWeight: FontWeight.w400,
-    ),
-  );
-}
 
 /// Karaoke-style lyrics: the active line is highlighted and kept centered
 /// while the track plays. Tapping a line seeks to it.
@@ -127,12 +30,24 @@ class SyncedLyricsView extends ConsumerStatefulWidget {
   /// nudge rewrites the timings.
   final UnsyncedLyrics? unsynced;
 
+  /// Text size before the user's own « Taille du texte ». Null: the phone's.
+  ///
+  /// When set (the PC views), the line being sung also stays at the middle of
+  /// the view from the first to the last one.
+  final double? fontSize;
+
+  /// What may come over the bottom of the view: the button that goes back to
+  /// the line being sung stays above it.
+  final double coveredBelow;
+
   const SyncedLyricsView({
     super.key,
     required this.lyrics,
     this.onSearchOnline,
     this.song,
     this.unsynced,
+    this.fontSize,
+    this.coveredBelow = 0,
   });
 
   @override
@@ -145,7 +60,7 @@ class SyncedLyricsView extends ConsumerStatefulWidget {
 TextStyle _lyricsTextStyle(TextStyle? base, LyricsAppearance appearance) {
   var style = base!;
   if (appearance.fontStyle == LyricsFontStyle.stylized) {
-    style = style.copyWith(fontFamily: 'serif');
+    style = style.copyWith(fontFamily: serifFontFamily);
   }
   if (appearance.italic) {
     style = style.copyWith(fontStyle: FontStyle.italic);
@@ -176,26 +91,40 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
   List<double> _offsets = const [];
   Object? _extentsKey;
 
+  bool get _large => widget.fontSize != null;
+
+  /// Size of the small text beside a line: the voice marker.
+  double get _smallSize => _large ? widget.fontSize! * 0.58 : 12;
+
+  TextStyle _baseStyle(TextTheme textTheme) => _large
+      ? textTheme.bodyLarge!.copyWith(
+          fontSize: widget.fontSize,
+          height: 1.3,
+          letterSpacing: -0.2,
+        )
+      : textTheme.bodyLarge!;
+
   double _extentAt(int index) =>
       index < _extents.length ? _extents[index] : _minLineExtent;
 
-  /// Measures every row for [width], unless the inputs are unchanged.
-  void _measureLines({
+  /// Measures every row of [lyrics] for [width], unless the inputs are
+  /// unchanged.
+  void _measureLines(
+    SyncedLyrics lyrics, {
     required double width,
     required TextStyle style,
     required TextAlign textAlign,
     required TextScaler textScaler,
     required LyricsAppearance appearance,
-    required Color dimColor,
   }) {
-    final key = (widget.lyrics, width, style, textAlign, textScaler, appearance);
-    if (key == _extentsKey && _extents.length == widget.lyrics.length) return;
+    final key = (lyrics, width, style, textAlign, textScaler, appearance);
+    if (key == _extentsKey && _extents.length == lyrics.length) return;
     _extentsKey = key;
     final extents = <double>[];
     final offsets = <double>[];
     var running = 0.0;
-    for (final line in widget.lyrics.lines) {
-      final prefix = voicePrefix(line, widget.lyrics.hasDuet);
+    for (final line in lyrics.lines) {
+      final prefix = voicePrefix(line, lyrics.hasDuet);
       final painter = TextPainter(
         text: TextSpan(
           style: style,
@@ -203,20 +132,21 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
             if (prefix != null)
               TextSpan(
                 text: '$prefix · ',
-                style: const TextStyle(
-                  fontSize: 12,
+                style: TextStyle(
+                  fontSize: _smallSize,
                   fontWeight: FontWeight.w600,
                 ),
               ),
             TextSpan(text: line.text),
-            ?romanizationSpan(line, appearance, dimColor),
           ],
         ),
         textAlign: textAlign,
         textDirection: TextDirection.ltr,
         textScaler: textScaler,
       )..layout(maxWidth: width);
-      final measured = painter.height + _lineVerticalPadding;
+      final measured =
+          painter.height +
+          (_large ? widget.fontSize! * 0.8 : _lineVerticalPadding);
       painter.dispose();
       final extent = measured > _minLineExtent ? measured : _minLineExtent;
       offsets.add(running);
@@ -285,6 +215,26 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     super.dispose();
   }
 
+  /// Empty room above the first line and below the last, so that they too can
+  /// be read at the middle of a large view.
+  double _edgeRoom(double viewportHeight) =>
+      _large ? viewportHeight * 0.42 : 0;
+
+  /// A line glides to the middle: off at once, then settling softly, slowly
+  /// enough for the eye to follow it there.
+  static const Curve _glideCurve = Cubic(0.3, 0, 0.1, 1);
+  static const Duration _glide = Duration(milliseconds: 560);
+  static const Duration _shortestGlide = Duration(milliseconds: 200);
+
+  /// The glide to line [index]: at rest well before the next one starts.
+  Duration _glideTo(int index) {
+    final lines = widget.lyrics.lines;
+    if (index + 1 >= lines.length) return _glide;
+    final room = (lines[index + 1].timestamp! - lines[index].timestamp!) * 0.6;
+    if (room >= _glide) return _glide;
+    return room <= _shortestGlide ? _shortestGlide : room;
+  }
+
   void _centerLine(int index, double viewportHeight) {
     if (_lastCenteredIndex == index) return;
     if (!_scrollController.hasClients) return;
@@ -300,18 +250,24 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     final offset = index < _offsets.length
         ? _offsets[index]
         : index * _minLineExtent;
-    final target = offset + (_extentAt(index) / 2) - (viewportHeight / 2);
+    final target =
+        _edgeRoom(viewportHeight) +
+        offset +
+        (_extentAt(index) / 2) -
+        (viewportHeight / 2);
 
     final sw = _centerLogged ? null : (Stopwatch()..start());
 
-    // One fixed, quick glide per line: 250 ms, ease-out. Measured
-    // frame-by-frame on Musicolet's lyrics view: the step starts fast and
-    // settles softly, which is ease-out, not ease-in-out.
-    _scrollController.animateTo(
-      target.clamp(0.0, _scrollController.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOutCubic,
-    );
+    final place = target.clamp(0.0, _scrollController.position.maxScrollExtent);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(place);
+    } else {
+      _scrollController.animateTo(
+        place,
+        duration: _glideTo(index),
+        curve: _glideCurve,
+      );
+    }
 
     if (sw != null) {
       _centerLogged = true;
@@ -329,50 +285,105 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
   @override
   void didUpdateWidget(covariant SyncedLyricsView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.lyrics == widget.lyrics) return;
     // A new song (or retimed lyrics) must not inherit the old scroll anchor:
     // the next line change re-centres from wherever the list happens to be.
-    if (oldWidget.lyrics != widget.lyrics) {
-      _lastCenteredIndex = null;
-      _followPaused = false;
-    }
+    _lastCenteredIndex = null;
+    // Those Musync is writing grow around the line being read.
+    final kept = widget.lyrics is GeneratedLyrics
+        ? keptLine(oldWidget.lyrics, widget.lyrics, _middleIndex())
+        : null;
+    _grownFrom = kept == null ? null : oldWidget.lyrics;
+    _place = kept == null
+        ? null
+        : (index: kept.after, offset: _offsets[kept.before]);
+    if (kept == null) _followPaused = false;
+  }
+
+  /// The lyrics these ones go on from, and where the line being read was.
+  SyncedLyrics? _grownFrom;
+  ({int index, double offset})? _place;
+
+  /// The line at the middle of the view.
+  int _middleIndex() {
+    if (!_scrollController.hasClients) return 0;
+    final position = _scrollController.position;
+    final height = position.viewportDimension;
+    final middle = position.pixels + height / 2 - _edgeRoom(height);
+    return _offsets.lastIndexWhere((offset) => offset <= middle);
+  }
+
+  /// Puts the line being read back where it was, before anything is drawn.
+  void _keepPlace() {
+    final place = _place;
+    _place = null;
+    if (place == null || !_scrollController.hasClients) return;
+    final moved = _offsets[place.index] - place.offset;
+    if (moved != 0) _scrollController.position.correctBy(moved);
+  }
+
+  /// Whether nobody knows yet when a line is sung: it can only be read.
+  bool _isWaiting(int index) => switch (widget.lyrics) {
+    final GeneratedLyrics lyrics => lyrics.isWaiting(index),
+    _ => false,
+  };
+
+  /// How much of its colour such a line keeps, next to the others.
+  static const double _waitingShare = 0.6;
+
+  /// A line of lyrics that Musync gives their times comes forward softly once
+  /// it has its own.
+  Widget _comingIn({required bool isWaiting, required Widget child}) =>
+      widget.lyrics is GeneratedLyrics
+      ? AnimatedOpacity(
+          opacity: isWaiting ? _waitingShare : 1,
+          duration: LyricRow.goesDark,
+          child: child,
+        )
+      : child;
+
+  /// The line being sung.
+  int? _currentIndex() {
+    final current = ref.watch(currentLineIndexProvider);
+    final (index, before) = (current.valueOrNull, _grownFrom);
+    // For an instant, it is still that of the lyrics before.
+    return current.isLoading && index != null && before != null
+        ? keptLine(before, widget.lyrics, index)?.after
+        : index;
   }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    ref.listen(backToLineProvider, (_, _) => _resumeFollow());
     final textTheme = Theme.of(context).textTheme;
-    final currentIndex = ref.watch(currentLineIndexProvider).valueOrNull;
+    final currentIndex = _currentIndex();
     final currentWord = ref.watch(currentWordIndexProvider).valueOrNull;
     final appearance = ref.watch(lyricsAppearanceProvider);
-    final textAlign = switch (appearance.textAlign) {
-      LyricsTextAlign.left => TextAlign.left,
-      LyricsTextAlign.center => TextAlign.center,
-      LyricsTextAlign.right => TextAlign.right,
-    };
+    final rowStyle = _lyricsTextStyle(_baseStyle(textTheme), appearance);
 
     if (widget.lyrics.isEmpty) {
       return _EmptyLyrics(onSearchOnline: widget.onSearchOnline);
     }
     // The words as they are lit — split into real words, estimated on
-    // line-only lines when the option asks for it. Same lines, same texts
-    // and timestamps as [widget.lyrics], which stays the one handed to the
-    // nudge sheet: estimated words must never reach the file.
+    // line-only lines when the option asks for it, in Latin letters when
+    // that is on. Same lines and timestamps as [widget.lyrics], which stays
+    // the one handed to the nudge sheet: none of this must reach the file.
     final karaokeLyrics = ref.watch(karaokeLyricsProvider(widget.lyrics));
 
     return LayoutBuilder(
       builder: (context, constraints) {
         _measureLines(
+          karaokeLyrics,
           // The row's horizontal padding (24 on each side) comes off.
-          width: (constraints.maxWidth - 48).clamp(1.0, double.infinity).toDouble(),
-          style: _lyricsTextStyle(
-            textTheme.bodyLarge,
-            appearance,
-          ).copyWith(fontWeight: FontWeight.w700),
-          textAlign: textAlign,
+          width: (constraints.maxWidth - 48)
+              .clamp(1.0, double.infinity)
+              .toDouble(),
+          style: rowStyle.copyWith(fontWeight: LyricRow.weight),
+          textAlign: lyricsTextAlign(appearance.textAlign),
           textScaler: MediaQuery.textScalerOf(context),
           appearance: appearance,
-          dimColor: scheme.onSurfaceVariant.withValues(alpha: 0.55),
         );
+        _keepPlace();
         if (currentIndex != null && !_followPaused) {
           if (!_centerScheduled) {
             _centerScheduled = true;
@@ -385,161 +396,60 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
         final list = ListView.builder(
           controller: _scrollController,
+          padding: EdgeInsets.symmetric(
+            vertical: _edgeRoom(constraints.maxHeight),
+          ),
           itemCount: widget.lyrics.length,
           itemExtentBuilder: (index, _) => _extentAt(index),
           itemBuilder: (context, index) {
-            final line = karaokeLyrics.lines[index];
             final isCurrent = index == currentIndex;
-
-            // The active line is bold in the chosen color, everything else
-            // the same dim grey — no past/future split.
-            final Color color = isCurrent
-                ? lyricsActiveColor(context, appearance)
-                : scheme.onSurfaceVariant.withValues(alpha: 0.55);
-            final dimColor =
-                scheme.onSurfaceVariant.withValues(alpha: 0.55);
-
-            // Karaoke: when a line carries word timings, its words are
-            // rendered as spans — the current line's sung split, every
-            // other line all unsung — so a tap on any word seeks to it,
-            // current line or not. The sung split itself only applies
-            // to the current line: the two providers sample
-            // independently, and a one-frame disagreement must light
-            // nothing, not the wrong line's word.
-            //
-            // Guarded on the coverage: the words must cover the line's
-            // text exactly — a syllable split (« nev » + « er » for
-            // « never ») is fine, the separators come from the text
-            // itself. A source whose words disagree with its line text
-            // falls back to the plain line — no karaoke is better than
-            // karaoke showing different words.
-            final wordIndex = isCurrent && currentWord?.lineIndex == index
-                ? currentWord?.wordIndex ?? -1
-                : -1;
-            final showWords =
-                line.hasWordTimings && karaokeWordSeparators(line) != null;
-            // In a duet, the second singer's lines carry a small marker.
-            final prefix = voicePrefix(line, widget.lyrics.hasDuet);
-            // The romanization under the line, when the line has one.
-            final romanization =
-                romanizationSpan(line, appearance, dimColor);
-
-            // The sung and unsung word styles, shared by the static and
-            // the animated rendering of the line.
-            final sungStyle = _lyricsTextStyle(
-              textTheme.bodyLarge,
-              appearance,
-            ).copyWith(
-              color: color,
-              fontWeight: FontWeight.w700,
-            );
-            final unsungStyle = _lyricsTextStyle(
-              textTheme.bodyLarge,
-              appearance,
-            ).copyWith(
-              color: dimColor,
-              fontWeight: FontWeight.w400,
-            );
-            final prefixSpan = prefix == null
+            final isWaiting = _isWaiting(index);
+            final song = widget.song;
+            final nudge = song == null
                 ? null
-                : TextSpan(
-                    text: '$prefix · ',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: dimColor,
-                      fontWeight: FontWeight.w600,
-                    ),
+                : () => showNudgeLineSheet(
+                    context,
+                    ref,
+                    filePath: song.filePath,
+                    synced: widget.lyrics,
+                    unsynced: widget.unsynced,
+                    index: index,
                   );
-            // The karaoke rendering, in three cases:
-            //
-            // * Off: the line lights up whole, line by line — no word
-            //   animation at all. Tapping the line still seeks to it.
-            // * On, balayage: the animated rendering (sweep, word lift,
-            //   held-word letters) on the current line only.
-            // * On, mot à mot: each word lights up whole the moment it
-            //   starts. Other lines render the same way, with every word
-            //   unsung until their turn comes.
-            final Widget lineChild;
-            if (showWords &&
-                isCurrent &&
-                appearance.karaokeAnimations &&
-                appearance.karaokeAnimationStyle ==
-                    KaraokeAnimationStyle.sweep) {
-              lineChild = AnimatedKaraokeLine(
-                line: line,
-                wordIndex: wordIndex,
-                sungStyle: sungStyle,
-                unsungStyle: unsungStyle,
-                onWordTap: _seekTo,
-                prefix: prefixSpan,
-                romanization: romanization,
-                textAlign: textAlign,
-              );
-            } else if (showWords && appearance.karaokeAnimations) {
-              lineChild = Text.rich(
-                TextSpan(
-                  children: [
-                    ?prefixSpan,
-                    ...karaokeWordSpans(
-                      line: line,
-                      wordIndex: wordIndex,
-                      onWordTap: _seekTo,
-                      sungStyle: sungStyle,
-                      unsungStyle: unsungStyle,
-                    ),
-                    ?romanization,
-                  ],
-                ),
-                textAlign: textAlign,
-              );
-            } else {
-              lineChild = Text.rich(
-                TextSpan(
-                  children: [
-                    ?prefixSpan,
-                    TextSpan(text: line.text),
-                    ?romanization,
-                  ],
-                ),
-                textAlign: textAlign,
-              );
-            }
-
             return InkWell(
               // Non-null: this view renders SyncedLyrics, which is timed-only.
-              onTap: () => _seekTo(line.timestamp!),
+              onTap: isWaiting
+                  ? null
+                  : () => _seekTo(widget.lyrics.lines[index].timestamp!),
               // Long-press: nudge this line's timing directly (±100 ms),
               // without opening the full sync editor. The editor stays
               // available from the player's "Ajuster la synchronisation"
               // menu entry.
-              onLongPress: widget.song == null
-                  ? null
-                  : () => showNudgeLineSheet(
-                        context,
-                        ref,
-                        filePath: widget.song!.filePath,
-                        synced: widget.lyrics,
-                        unsynced: widget.unsynced,
-                        index: index,
-                      ),
+              onLongPress: nudge,
+              // The same with a mouse.
+              onSecondaryTap: nudge,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Center(
-                  child: AnimatedDefaultTextStyle(
-                    // Short on purpose, and it is the other half of T22: the
-                    // detection is now exact to the frame, but a quarter-second
-                    // cross-fade on the colour and the weight still reads as
-                    // lag. The scroll below keeps its 250 ms — that one is
-                    // motion, and motion is allowed to be smooth.
-                    duration: const Duration(milliseconds: 120),
-                    style: _lyricsTextStyle(textTheme.bodyLarge, appearance)
-                        .copyWith(
-                      color: color,
-                      fontWeight:
-                          isCurrent ? FontWeight.w700 : FontWeight.w400,
+                child: Align(
+                  alignment: lyricsAlignment(appearance.textAlign),
+                  child: _comingIn(
+                    isWaiting: isWaiting,
+                    child: LyricRow(
+                      // Its words may have been given a time all the same.
+                      line: isWaiting
+                          ? karaokeLyrics.lines[index].copyWith(words: const [])
+                          : karaokeLyrics.lines[index],
+                      isCurrent: isCurrent,
+                      // The two providers sample independently: a one-frame
+                      // disagreement must light nothing, not the wrong word.
+                      wordIndex: isCurrent && currentWord?.lineIndex == index
+                          ? currentWord?.wordIndex ?? -1
+                          : -1,
+                      appearance: appearance,
+                      baseStyle: rowStyle,
+                      smallSize: _smallSize,
+                      hasDuet: widget.lyrics.hasDuet,
+                      onSeek: _seekTo,
                     ),
-                    textAlign: textAlign,
-                    child: lineChild,
                   ),
                 ),
               ),
@@ -556,12 +466,19 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                 if (notification.dragDetails != null) _pauseFollow();
                 return false;
               },
-              child: list,
+              // The mouse wheel is a hand on the list too, but starts a scroll
+              // without drag details.
+              child: Listener(
+                onPointerSignal: (event) {
+                  if (event is PointerScrollEvent) _pauseFollow();
+                },
+                child: _large ? _LargeLyricsFrame(child: list) : list,
+              ),
             ),
             Positioned(
               left: 0,
               right: 0,
-              bottom: 12,
+              bottom: widget.coveredBelow + 12,
               child: Center(
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 200),
@@ -570,7 +487,9 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                           key: const ValueKey('resume-follow'),
                           onPressed: _resumeFollow,
                           icon: const Icon(Icons.my_location, size: 18),
-                          label: const Text('Revenir à la ligne en cours'),
+                          label: Text(
+                            'Revenir à la ligne en cours${_large ? ' (R)' : ''}',
+                          ),
                         )
                       : const SizedBox.shrink(),
                 ),
@@ -581,6 +500,34 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
       },
     );
   }
+}
+
+/// The lines of a large view melt into its top and bottom edges, without the
+/// scrollbar a PC would draw across them.
+class _LargeLyricsFrame extends StatelessWidget {
+  const _LargeLyricsFrame({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (bounds) => const LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        Colors.transparent,
+        Colors.black,
+        Colors.black,
+        Colors.transparent,
+      ],
+      stops: [0, 0.14, 0.86, 1],
+    ).createShader(bounds),
+    child: ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: child,
+    ),
+  );
 }
 
 class _EmptyLyrics extends StatelessWidget {

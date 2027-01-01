@@ -59,14 +59,27 @@ void main() {
       );
     });
 
-    test('texte édité, mots non re-sauvés : les mots ne s\'attachent plus',
+    test('espacement corrigé, mots non re-sauvés : les mots suivent la ligne',
         () async {
       final store = LyricsWordTimingsStore(root: dir);
       await store.saveWords(chemin, _avantEdition());
       final fichier = _sansMots(_apresEdition());
       final res = await store.attachWords(chemin, fichier);
+      expect(res.lines.first.text, 'Percocet');
+      expect(res.lines.first.words.map((w) => w.text), ['Per', 'co', 'cet']);
+      expect(res.lines[1].hasWordTimings, isFalse);
+    });
+
+    test('texte réellement changé : la ligne retombe en ligne à ligne',
+        () async {
+      final store = LyricsWordTimingsStore(root: dir);
+      await store.saveWords(chemin, _avantEdition());
+      final fichier = SyncedLyrics([
+        const LyricLine(timestamp: Duration(milliseconds: 1000), text: 'Autre'),
+        const LyricLine(timestamp: Duration(milliseconds: 5000), text: 'ligne deux'),
+      ]);
+      final res = await store.attachWords(chemin, fichier);
       expect(identical(res, fichier), isTrue);
-      expect(res.lines.first.hasWordTimings, isFalse);
     });
 
     test('sauver de nouveau avec le texte édité : attachWords retrouve les '
@@ -85,13 +98,14 @@ void main() {
       expect(res.lines[1].hasWordTimings, isFalse);
     });
 
-    test('l\'ancien texte n\'attache plus rien : l\'entrée est remplacée',
-        () async {
+    test('l\'entrée est remplacée : les mots re-sauvés priment', () async {
       final store = LyricsWordTimingsStore(root: dir);
       await store.saveWords(chemin, _avantEdition());
       await store.saveWords(chemin, _apresEdition());
       final ancien = _sansMots(_avantEdition());
-      expect(identical(await store.attachWords(chemin, ancien), ancien), isTrue);
+      // Même mots une fois collés : ils s'attachent aussi à l'ancien texte.
+      final res = await store.attachWords(chemin, ancien);
+      expect(res.lines.first.words.map((w) => w.text), ['Per', 'co', 'cet']);
     });
 
     test('décalages préservés quand la ligne est retimée', () async {

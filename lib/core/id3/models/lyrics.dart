@@ -65,18 +65,11 @@ class LyricLine implements Comparable<LyricLine> {
   /// never "no singer". Ignored by the LRC/SYLT writers, like [words].
   final int? voice;
 
-  /// The line's pronunciation in Latin letters (pinyin, romaji, romaja),
-  /// or null when the source has none. Same words, another alphabet — not
-  /// a translation. Only NetEase provides it today (`romalrc`). Ignored
-  /// by the LRC/SYLT writers, like [words] and [voice].
-  final String? romanization;
-
   const LyricLine({
     required this.timestamp,
     required this.text,
     this.words = const [],
     this.voice,
-    this.romanization,
   });
 
   bool get isTimed => timestamp != null;
@@ -89,13 +82,11 @@ class LyricLine implements Comparable<LyricLine> {
     String? text,
     List<LyricWord>? words,
     int? voice,
-    String? romanization,
   }) => LyricLine(
     timestamp: timestamp ?? this.timestamp,
     text: text ?? this.text,
     words: words ?? this.words,
     voice: voice ?? this.voice,
-    romanization: romanization ?? this.romanization,
   );
 
   /// Drops the time and keeps the words.
@@ -103,13 +94,39 @@ class LyricLine implements Comparable<LyricLine> {
   /// A separate method because `copyWith(timestamp: null)` means "leave it
   /// alone" by the convention every other copyWith in this codebase follows;
   /// overloading it to mean "clear it" would make the two indistinguishable.
-  LyricLine withoutTimestamp() => LyricLine(
-    timestamp: null,
-    text: text,
-    words: words,
-    voice: voice,
-    romanization: romanization,
-  );
+  LyricLine withoutTimestamp() =>
+      LyricLine(timestamp: null, text: text, words: words, voice: voice);
+
+  /// This line at [timestamp], and its words moved along with it.
+  ///
+  /// The words hold absolute times, but they are stored as gaps from their
+  /// line: a line that moved without them would be saved with the wrong ones.
+  /// A line without a time (see [withoutTimestamp]) counts from its first word.
+  LyricLine retimed(Duration timestamp) {
+    if (words.isEmpty) return copyWith(timestamp: timestamp);
+    final delta = timestamp - (this.timestamp ?? words.first.start);
+    return copyWith(
+      timestamp: timestamp,
+      words: [
+        for (final word in words)
+          LyricWord(
+            start: _floorAtZero(word.start + delta),
+            duration: word.duration,
+            text: word.text,
+            isBackground: word.isBackground,
+          ),
+      ],
+    );
+  }
+
+  /// This line [offset] later — earlier when it is negative — but never before
+  /// zero. One without a time stays as it is.
+  LyricLine shifted(Duration offset) => switch (timestamp) {
+    null => this,
+    final timestamp => retimed(_floorAtZero(timestamp + offset)),
+  };
+
+  static Duration _floorAtZero(Duration d) => d.isNegative ? Duration.zero : d;
 
   /// Untimed lines sort last. They never reach SYLT, so this only decides where
   /// they sit in a list that still holds them — the editor's, in practice.
@@ -128,18 +145,12 @@ class LyricLine implements Comparable<LyricLine> {
         other.timestamp == timestamp &&
         other.text == text &&
         other.voice == voice &&
-        other.romanization == romanization &&
         listEquals(other.words, words);
   }
 
   @override
-  int get hashCode => Object.hash(
-    timestamp,
-    text,
-    voice,
-    romanization,
-    Object.hashAll(words),
-  );
+  int get hashCode =>
+      Object.hash(timestamp, text, voice, Object.hashAll(words));
 
   @override
   String toString() => timestamp == null
@@ -226,10 +237,7 @@ class SyncedLyrics {
 
   /// Shifts every line by [offset], floored at zero.
   SyncedLyrics offsetAll(Duration offset) {
-    return SyncedLyrics([
-      for (final line in lines)
-        line.copyWith(timestamp: _floorAtZero(line.timestamp! + offset)),
-    ]);
+    return SyncedLyrics([for (final line in lines) line.shifted(offset)]);
   }
 
   /// Shifts the line at [index] by [offset], floored at zero.
@@ -244,13 +252,9 @@ class SyncedLyrics {
     if (index < 0 || index >= lines.length) return this;
 
     final updated = List<LyricLine>.from(lines);
-    updated[index] = updated[index].copyWith(
-      timestamp: _floorAtZero(updated[index].timestamp! + offset),
-    );
+    updated[index] = updated[index].shifted(offset);
     return SyncedLyrics(updated);
   }
-
-  static Duration _floorAtZero(Duration d) => d.isNegative ? Duration.zero : d;
 
   /// Flattens the timed lines this instance holds to plain text, one per
   /// line.
@@ -275,7 +279,9 @@ class SyncedLyrics {
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is SyncedLyrics && listEquals(other.lines, lines);
+    return other is SyncedLyrics &&
+        other.runtimeType == runtimeType &&
+        listEquals(other.lines, lines);
   }
 
   @override

@@ -219,6 +219,30 @@ Une note de bas de page
       expect(shifted.lines.map((l) => l.timestamp!.inSeconds), [12, 20, 30]);
     });
 
+    test('a shifted line takes its words along, never before zero', () {
+      LyricWord word(int start) => LyricWord(
+        start: Duration(milliseconds: start),
+        duration: const Duration(milliseconds: 200),
+        text: 'mot',
+      );
+      final lyrics = SyncedLyrics([
+        LyricLine(
+          timestamp: const Duration(seconds: 1),
+          text: 'mot mot',
+          words: [word(1000), word(1500)],
+        ),
+      ]);
+      List<int> startsOf(SyncedLyrics lyrics) => [
+        for (final word in lyrics.lines.single.words) word.start.inMilliseconds,
+      ];
+      const later = Duration(milliseconds: 300);
+
+      expect(startsOf(lyrics.offsetAll(later)), [1300, 1800]);
+      expect(startsOf(lyrics.offsetLine(0, later)), [1300, 1800]);
+      // The gaps are kept: the line could only move by a second.
+      expect(startsOf(lyrics.offsetAll(const Duration(seconds: -5))), [0, 500]);
+    });
+
     test('offsetLine ignores an out-of-range index', () {
       expect(sample.offsetLine(99, const Duration(seconds: 1)), sample);
     });

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:musync/core/app_info.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/utils/text_search.dart';
 import 'package:musync/features/lyrics/data/filename_guess.dart';
@@ -32,8 +33,7 @@ class KugouSource extends LyricsSource {
   /// The public instance.
   static const String defaultBaseUrl = 'https://lyrics.kugou.com';
 
-  static const String _userAgent =
-      'Musync/1.0.0 (https://github.com/atamsphrow/musync)';
+  static const String _userAgent = AppInfo.userAgent;
 
   static const Duration _timeout = Duration(seconds: 12);
 

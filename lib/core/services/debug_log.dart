@@ -328,7 +328,12 @@ class DebugLog extends ChangeNotifier {
   /// of the phone (and the music folders) doesn't travel with a shared
   /// report. Diagnostics keep the file that matters, not where it lives.
   static String _redactPaths(String text) {
-    return text.replaceAllMapped(
+    // Windows folders first: they carry the user's name, spaces included.
+    final withoutDrives = text.replaceAll(
+      RegExp(r'[A-Za-z]:\\(?:[^\\:"\r\n]+\\)*'),
+      '',
+    );
+    return withoutDrives.replaceAllMapped(
       RegExp(r"/[^\s'\)\]]+"),
       (match) {
         final path = match.group(0)!;

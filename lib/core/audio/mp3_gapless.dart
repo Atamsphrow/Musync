@@ -184,6 +184,32 @@ abstract final class Mp3GaplessReader {
     }
   }
 
+  /// How long [path] plays: exact with a Xing header, else worked out from
+  /// the bitrate of its first frame — right for a constant bitrate, which is
+  /// what a file without that header normally is. Null when unreadable.
+  static Future<Duration?> readDuration(String path) async {
+    final exact = (await read(path))?.duration;
+    if (exact != null) return exact;
+    RandomAccessFile? handle;
+    try {
+      handle = await File(path).open();
+      final length = await handle.length();
+      final start = await _audioStart(handle, length);
+      if (start >= length) return null;
+      await handle.setPosition(start);
+      final frame = _findFrame(await handle.read(_probeLength));
+      if (frame == null) return null;
+      final bytes = length - start - frame.offset;
+      return Duration(
+        milliseconds: (bytes * 8000 / frame.bitrate).round(),
+      );
+    } on FileSystemException {
+      return null;
+    } finally {
+      await handle?.close();
+    }
+  }
+
   /// Where the audio starts: past an ID3v2 tag if there is one.
   ///
   /// Skipped by its declared size rather than by scanning, because a tag's own
@@ -351,6 +377,7 @@ abstract final class Mp3GaplessReader {
       sideInfoSize: isMpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17),
       samplesPerFrame: isMpeg1 ? 1152 : 576,
       length: length,
+      bitrate: bitrate,
     );
   }
 
@@ -368,12 +395,16 @@ class _Frame {
   /// second frame really follows.
   final int length;
 
+  /// Bits per second.
+  final int bitrate;
+
   const _Frame({
     required this.offset,
     required this.sampleRate,
     required this.sideInfoSize,
     required this.samplesPerFrame,
     required this.length,
+    required this.bitrate,
   });
 }
 

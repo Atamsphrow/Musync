@@ -12,6 +12,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'dart:typed_data';
 
@@ -22,7 +23,10 @@ import 'package:musync/features/settings/data/lyrics_source_config.dart';
 import 'package:musync/core/utils/atomic_file.dart';
 import 'package:musync/features/library/data/favorites_store.dart';
 import 'package:musync/features/library/data/listening_history_store.dart';
+import 'package:musync/features/library/data/models/song.dart';
+import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 import 'package:musync/features/settings/data/settings_export.dart';
+import 'package:musync/features/settings/data/track_transfer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Files an import knows where to put back, and whether each one lives in the
@@ -36,7 +40,12 @@ const Map<String, bool> _knownFiles = {
   'ai_providers.json': false,
   'lyrics_sources.json': true,
   kListeningHistoryFile: false,
+  kWordTimingsFile: false,
 };
+
+/// The word-by-word timings (« mot à mot »), checked entry by entry (see
+/// [_validWordTimings]).
+const String kWordTimingsFile = LyricsWordTimingsStore.fileName;
 
 /// The listening history (« Historique »), cleaned entry by entry (see
 /// [_validListeningHistory]).
@@ -111,6 +120,39 @@ Map<String, Object>? _validListeningHistory(Object? value) {
   return entries;
 }
 
+/// The word timings with their unreadable entries dropped, like the
+/// history: one bad song must not cost the karaoke of every other one.
+Map<String, Object?>? _validWordTimings(Object? value) {
+  if (value is! Map) return null;
+  final entries = <String, Object?>{};
+  for (final entry in value.entries) {
+    final path = _validSongPath(entry.key);
+    final words = LyricsWordTimingsStore.sanitizeEntryJson(entry.value);
+    if (path == null || words == null) continue;
+    entries[path] = words;
+    if (entries.length >= _maxPathEntries) break;
+  }
+  return entries;
+}
+
+/// What the bundle says of its tracks, by path. The id means nothing on
+/// another device: -1, which no library uses.
+Map<String, FavoriteKey> _validTracks(Object? value) {
+  if (value is! Map) return const {};
+  final tracks = <String, FavoriteKey>{};
+  for (final entry in value.entries) {
+    final path = _validSongPath(entry.key);
+    final raw = entry.value;
+    final track = raw is Map
+        ? FavoriteKey.fromJson({...raw, 'id': -1})
+        : null;
+    if (path == null || track == null) continue;
+    tracks[path] = track;
+    if (tracks.length >= _maxPathEntries) break;
+  }
+  return tracks;
+}
+
 /// Thrown when the picked file is not a Musync settings export. The [message]
 /// is shown to the user as-is, so it is written in French.
 class ImportFormatException implements Exception {
@@ -169,6 +211,18 @@ class ImportBundle {
   /// untouched.
   final TagBackupImport? tagBackups;
 
+  /// The system that wrote the bundle, as `Platform.operatingSystem` names
+  /// it. Exports from before this field all came from a phone.
+  final String platform;
+
+  /// What the bundle's tracks are, by the path they had where it was written.
+  final Map<String, FavoriteKey> tracks;
+
+  /// Tracks named by the bundle, and those found in this library. Zero until
+  /// [SettingsImporter.adapt] has looked.
+  final int tracksNamed;
+  final int tracksFound;
+
   const ImportBundle({
     required this.files,
     required this.preferences,
@@ -177,6 +231,10 @@ class ImportBundle {
     required this.includesSecrets,
     required this.ignoredFiles,
     required this.tagBackups,
+    this.platform = 'android',
+    this.tracks = const {},
+    this.tracksNamed = 0,
+    this.tracksFound = 0,
   });
 }
 
@@ -234,16 +292,20 @@ class SettingsImporter {
     try {
       // A trapped JSON of hundreds of MB would OOM the isolate in readAsBytes
       // + jsonDecode (UTF-16 string, then a 3-5x object graph). A legitimate
-      // export with history tops out at a few MB — refuse early instead.
+      // export with history tops out at a few MB; the word timings add about
+      // 80 bytes per word (some 30 KB a song), so a large word-by-word
+      // library reaches tens of MB — refuse past that.
       // Read once and check the bytes actually read: length() then
       // readAsString() let the file grow past the limit in between.
       final bytes = await file.readAsBytes();
-      if (bytes.length > 32 * 1024 * 1024) {
+      if (bytes.length > 64 * 1024 * 1024) {
         throw const ImportFormatException(
           'Fichier trop volumineux pour être un export Musync.',
         );
       }
-      decoded = jsonDecode(utf8.decode(bytes));
+      // Off the UI isolate: with the word timings the bundle reaches tens
+      // of MB, about a second of decoding on a desktop, several on a phone.
+      decoded = await Isolate.run(() => jsonDecode(utf8.decode(bytes)));
     } on FileSystemException {
       throw const ImportFormatException('Fichier illisible.');
     } on FormatException {
@@ -287,6 +349,16 @@ class SettingsImporter {
         files[name] = history;
         continue;
       }
+      if (name == kWordTimingsFile) {
+        final words = _validWordTimings(entry.value);
+        if (words == null) {
+          throw const ImportFormatException(
+            'Les paroles mot à mot sont illisibles.',
+          );
+        }
+        files[name] = words;
+        continue;
+      }
       files[name] = entry.value;
     }
     final preferences = <String, Object>{};
@@ -324,7 +396,107 @@ class SettingsImporter {
       includesSecrets: bundle['includesSecrets'] == true,
       ignoredFiles: ignored,
       tagBackups: tagBackups,
+      platform: switch (bundle['platform']) {
+        final String platform => platform,
+        _ => 'android',
+      },
+      tracks: _validTracks(bundle['tracks']),
     );
+  }
+
+  /// [bundle] with its tracks put back on the ones of [library].
+  ///
+  /// From another system than [platform] (a phone's export opened on a PC, or
+  /// the reverse) the tag-backup history stays out — it would replace this
+  /// device's by one whose files are not here — and the word timings join the
+  /// ones already here instead of replacing them.
+  Future<ImportBundle> adapt(
+    ImportBundle bundle, {
+    required List<Song> library,
+    required String platform,
+  }) async {
+    final elsewhere = bundle.platform != platform;
+    final prefs = bundle.preferences;
+    final favorites = prefs[FavoritesStore.prefsKey];
+    final lastSong = prefs['last_song_path'];
+    final named = <String>{
+      if (favorites is List<String>) ...favorites,
+      if (lastSong is String) lastSong,
+      for (final name in kFilesByTrack)
+        if (bundle.files[name] case final Map byPath)
+          ...byPath.keys.cast<String>(),
+    };
+    final found = matchTracks(
+      paths: named,
+      described: bundle.tracks,
+      songs: library,
+    );
+    String here(String path) => found[path] ?? path;
+    final words = elsewhere && bundle.files.containsKey(kWordTimingsFile)
+        ? await _storedWordTimings()
+        : const <String, Object?>{};
+
+    return ImportBundle(
+      files: {
+        for (final MapEntry(key: name, value: content) in bundle.files.entries)
+          name: kFilesByTrack.contains(name) && content is Map
+              ? {
+                  if (name == kWordTimingsFile) ...words,
+                  for (final entry in content.entries)
+                    here(entry.key as String): entry.value,
+                }
+              : content,
+      },
+      preferences: {
+        for (final entry in prefs.entries)
+          // The last track of the other device only when it is here too.
+          if (!elsewhere ||
+              !entry.key.startsWith('last_song_') ||
+              found.containsKey(lastSong))
+            entry.key: entry.value,
+        if (favorites is List<String>) ...{
+          FavoritesStore.prefsKey: favorites.map(here).toList(),
+          // Those not here yet are recognised once their file is copied.
+          if (bundle.tracks.isNotEmpty)
+            FavoritesStore.keysPrefsKey: jsonEncode({
+              for (final path in favorites)
+                if (bundle.tracks[path] case final track?)
+                  here(path): track.toJson(),
+            }),
+        },
+        if (lastSong is String && (!elsewhere || found.containsKey(lastSong)))
+          'last_song_path': here(lastSong),
+      },
+      exportedAt: bundle.exportedAt,
+      version: bundle.version,
+      includesSecrets: bundle.includesSecrets,
+      ignoredFiles: bundle.ignoredFiles,
+      tagBackups: elsewhere ? null : bundle.tagBackups,
+      platform: bundle.platform,
+      tracks: bundle.tracks,
+      tracksNamed: named.length,
+      tracksFound: found.length,
+    );
+  }
+
+  /// The word timings already on this device; empty when there are none.
+  Future<Map<String, Object?>> _storedWordTimings() async {
+    final file = File(
+      '${supportDir.path}${Platform.pathSeparator}$kWordTimingsFile',
+    );
+    if (!await file.exists()) return const {};
+    try {
+      final text = await file.readAsString();
+      return _validWordTimings(await Isolate.run(() => jsonDecode(text))) ??
+          const {};
+    } on FormatException {
+      return const {};
+    } on FileSystemException {
+      throw const ImportFormatException(
+        'Les paroles mot à mot de cet appareil sont illisibles : rien n’a '
+        'été importé.',
+      );
+    }
   }
 
   /// Validates the bundle's tag-backup history without writing anything.
@@ -774,6 +946,12 @@ class SettingsImporter {
   ///
   /// Providers are matched by `id`; a provider the stored file does not know
   /// keeps the bundle's values as-is.
+  ///
+  /// A stored secret is never handed to a provider whose endpoint the bundle
+  /// changed (`baseUrl` or `kind`): a shared bundle reusing a known id with
+  /// an attacker's `baseUrl` and a blank key would otherwise send the user's
+  /// real key to that server on the next call. Such a provider keeps the
+  /// blank, and the user enters the key again for the new endpoint.
   ({Object? node, int kept, int applied}) _mergeSecrets(
     Object? imported,
     Object? current,
@@ -781,15 +959,20 @@ class SettingsImporter {
     var kept = 0;
     var applied = 0;
 
-    Object? merge(Object? imp, Object? cur) {
+    Object? merge(Object? imp, Object? cur, {bool sameEndpoint = true}) {
       if (imp is Map) {
+        final keepSecrets =
+            sameEndpoint && !(cur is Map && _endpointChanged(imp, cur));
         final out = <String, Object?>{};
         for (final entry in imp.entries) {
           final key = '${entry.key}';
           final impValue = entry.value;
           final curValue = cur is Map ? cur[entry.key] : null;
           if (secretFieldName.hasMatch(key) && impValue is String) {
-            if (impValue.isEmpty && curValue is String && curValue.isNotEmpty) {
+            if (keepSecrets &&
+                impValue.isEmpty &&
+                curValue is String &&
+                curValue.isNotEmpty) {
               kept++;
               out[key] = curValue;
             } else {
@@ -797,7 +980,7 @@ class SettingsImporter {
               out[key] = impValue;
             }
           } else {
-            out[key] = merge(impValue, curValue);
+            out[key] = merge(impValue, curValue, sameEndpoint: keepSecrets);
           }
         }
         return out;
@@ -812,6 +995,26 @@ class SettingsImporter {
     }
 
     return (node: merge(imported, current), kept: kept, applied: applied);
+  }
+
+  /// Whether the bundle's [imported] provider points somewhere else than the
+  /// [stored] one with the same id: another `baseUrl` (trailing slashes and
+  /// case aside) or another `kind`. Only fields both sides carry count.
+  static bool _endpointChanged(Map imported, Map stored) {
+    String norm(Object? v) {
+      var s = '$v'.trim().toLowerCase();
+      while (s.endsWith('/')) {
+        s = s.substring(0, s.length - 1);
+      }
+      return s;
+    }
+
+    for (final field in const ['baseUrl', 'kind']) {
+      final a = imported[field];
+      final b = stored[field];
+      if (a is String && b is String && norm(a) != norm(b)) return true;
+    }
+    return false;
   }
 
   /// The stored list item with the same `id` as [item], or null. Items without

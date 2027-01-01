@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:musync/core/id3/write_failure.dart';
+import 'package:musync/core/utils/swap_file.dart';
 import 'package:musync/core/id3/audio_container.dart';
 import 'package:musync/core/id3/id3_tag.dart';
 import 'package:musync/core/id3/m4a_writer.dart';
@@ -23,6 +25,18 @@ class Id3WriteException implements Exception {
   String toString() =>
       'Id3WriteException: $message${cause == null ? '' : ' (cause : $cause)'}';
 }
+
+/// The write failed after it had started changing the file in place: the
+/// head of the tag may be torn. Unlike every other [Id3WriteException],
+/// the file is not known to be untouched — a caller holding a backup must
+/// keep it (and offer it), not discard it as a copy of an unchanged state.
+class Id3PartialWriteException extends Id3WriteException {
+  const Id3PartialWriteException(super.message, [super.cause]);
+}
+
+/// Whether [error], thrown by a tag write, may have left the file changed —
+/// the one case where the undo backup taken before the write must be kept.
+bool writeMayHaveChangedFile(Object error) => error is Id3PartialWriteException;
 
 /// Writes USLT (plain) and SYLT (synchronised) lyrics into an MP3's ID3 tag.
 ///
@@ -221,7 +235,7 @@ class Id3Writer {
         await _rewriteFile(file, newTag, originalLength, tag.audioOffset);
       }
     } on FileSystemException catch (e) {
-      throw Id3WriteException(_describeWriteFailure(e), e);
+      throw Id3WriteException(describeWriteFailure(e), e);
     }
   }
 
@@ -474,7 +488,7 @@ class Id3Writer {
     final body = BytesBuilder(copy: false)
       ..addByte(encoding)
       ..add(_language)
-      ..add(List<int>.filled(Id3Encoding.terminatorLength(encoding), 0))
+      ..add(Id3Encoding.emptyText(encoding))
       ..add(Id3Tag.encodeText(text, encoding));
     return Id3Frame(
       id: 'COMM',
@@ -553,19 +567,41 @@ class Id3Writer {
       await handle.setPosition(0);
       await handle.writeFrom(newTag);
       await handle.flush();
+    } on FileSystemException catch (e) {
+      // Past this point the original head may be half overwritten.
+      throw Id3PartialWriteException(
+        'Écriture interrompue en cours de route : le tag peut être abîmé.',
+        e,
+      );
     } finally {
       await handle.close();
     }
-    final check = await file.open(mode: FileMode.read);
+    final RandomAccessFile check;
+    try {
+      check = await file.open(mode: FileMode.read);
+    } on FileSystemException catch (e) {
+      // Written, but unverifiable: the file has changed either way.
+      throw Id3PartialWriteException(
+        'Vérification après écriture impossible : le fichier n’a pas pu être '
+        'relu.',
+        e,
+      );
+    }
     try {
       await check.setPosition(0);
       final written = await check.read(newTag.length);
       if (!_bytesEqual(written, newTag)) {
-        throw const Id3WriteException(
+        throw const Id3PartialWriteException(
           'Vérification après écriture impossible : la tête du tag relue ne '
           'correspond pas à ce qui a été écrit.',
         );
       }
+    } on FileSystemException catch (e) {
+      throw Id3PartialWriteException(
+        'Vérification après écriture impossible : le fichier n’a pas pu être '
+        'relu.',
+        e,
+      );
     } finally {
       await check.close();
     }
@@ -690,7 +726,7 @@ class Id3Writer {
       } finally {
         await verificationSource.close();
       }
-      await temp.rename(file.path);
+      await swapInto(temp, file.path);
     } catch (_) {
       if (await temp.exists()) {
         try {
@@ -741,46 +777,6 @@ class Id3Writer {
     }
   }
 
-  /// Turns an OS error into something the user can act on.
-  ///
-  /// Every one of these is a situation only they can resolve, and the raw
-  /// message ("Errno = 28") tells them nothing about which. Naming the cause is
-  /// the difference between "the app is broken" and "the phone is full".
-  static String _describeWriteFailure(FileSystemException e) {
-    return switch (e.osError?.errorCode) {
-      // Scoped storage's answer for a file the app can read but has no write
-      // grant on — by far the most common failure here.
-      13 || 1 =>
-        'Écriture refusée par Android. Autorisez l\'accès à tous les fichiers '
-            'pour que Musync puisse modifier les tags.',
-
-      // ENOSPC. The rewrite path needs room for a second copy of the track
-      // before the rename swaps it in, so this can happen on a phone that still
-      // looks like it has a little space left.
-      28 =>
-        'Espace insuffisant sur l\'appareil. L\'enregistrement écrit une copie '
-            'temporaire du morceau avant de la substituer à l\'original, il '
-            'faut donc brièvement deux fois sa taille.',
-
-      // EROFS — an SD card mounted read-only, usually.
-      30 =>
-        'Ce support est en lecture seule. Le fichier ne peut pas être modifié '
-            'là où il se trouve.',
-
-      // ETXTBSY / EBUSY.
-      16 || 26 =>
-        'Le fichier est utilisé par une autre application. Fermez-la et '
-            'réessayez.',
-
-      // ENOENT, between the existence check and the write.
-      2 =>
-        'Le fichier a disparu pendant l\'enregistrement. Relancez l\'analyse '
-            'de la bibliothèque.',
-
-      _ => 'Écriture impossible : ${e.osError?.message ?? e.message}',
-    };
-  }
-
   /// Decides what goes into the plain frame.
   ///
   /// The rule, in one line: whenever there are timings, the plain frame carries
@@ -819,7 +815,7 @@ class Id3Writer {
       ..add(_language)
       ..addByte(2) // timestamps in milliseconds
       ..addByte(1) // content type: lyrics
-      ..add(terminator); // empty content descriptor
+      ..add(Id3Encoding.emptyText(encoding)); // content descriptor
 
     for (final line in lyrics.lines) {
       // Invariant : SyncedLyrics ne contient que des lignes calées (les
@@ -863,7 +859,7 @@ class Id3Writer {
     final body = BytesBuilder(copy: false)
       ..addByte(encoding)
       ..add(_language)
-      ..add(List<int>.filled(Id3Encoding.terminatorLength(encoding), 0))
+      ..add(Id3Encoding.emptyText(encoding))
       ..add(Id3Tag.encodeText(lyrics.text, encoding));
 
     return Id3Frame(

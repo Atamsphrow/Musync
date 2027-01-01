@@ -44,10 +44,9 @@ class LyricsAppearance {
   /// The bubble's own color choice, independent from the player screen's.
   final LyricsColorMode bubbleColorMode;
 
-  /// Show a line's romanization under it (NetEase `romalrc`), when the
-  /// line has one and it differs from the line. On by default: it only
-  /// appears where it exists, which is rare.
-  final bool showRomanization;
+  /// Lyrics written in another alphabet are shown as they are read, in Latin
+  /// letters, in place of the original. Off by default: it changes them all.
+  final bool romanizeLyrics;
 
   /// The karaoke mode in « Lecture en cours ». Off by default: the current
   /// line lights up whole, line by line, with no word animation. On, the
@@ -76,7 +75,7 @@ class LyricsAppearance {
     this.italic = true,
     this.colorMode = LyricsColorMode.white,
     this.bubbleColorMode = LyricsColorMode.white,
-    this.showRomanization = true,
+    this.romanizeLyrics = false,
     this.karaokeAnimations = false,
     this.karaokeAnimationStyle = KaraokeAnimationStyle.sweep,
     this.karaokeEstimatedWords = true,
@@ -97,7 +96,7 @@ class LyricsAppearance {
     bool? italic,
     LyricsColorMode? colorMode,
     LyricsColorMode? bubbleColorMode,
-    bool? showRomanization,
+    bool? romanizeLyrics,
     bool? karaokeAnimations,
     KaraokeAnimationStyle? karaokeAnimationStyle,
     bool? karaokeEstimatedWords,
@@ -109,7 +108,7 @@ class LyricsAppearance {
     italic: italic ?? this.italic,
     colorMode: colorMode ?? this.colorMode,
     bubbleColorMode: bubbleColorMode ?? this.bubbleColorMode,
-    showRomanization: showRomanization ?? this.showRomanization,
+    romanizeLyrics: romanizeLyrics ?? this.romanizeLyrics,
     karaokeAnimations: karaokeAnimations ?? this.karaokeAnimations,
     karaokeAnimationStyle:
         karaokeAnimationStyle ?? this.karaokeAnimationStyle,
@@ -132,7 +131,7 @@ class LyricsAppearance {
           other.italic == italic &&
           other.colorMode == colorMode &&
           other.bubbleColorMode == bubbleColorMode &&
-          other.showRomanization == showRomanization &&
+          other.romanizeLyrics == romanizeLyrics &&
           other.karaokeAnimations == karaokeAnimations &&
           other.karaokeAnimationStyle == karaokeAnimationStyle &&
           other.karaokeEstimatedWords == karaokeEstimatedWords &&
@@ -146,7 +145,7 @@ class LyricsAppearance {
     italic,
     colorMode,
     bubbleColorMode,
-    showRomanization,
+    romanizeLyrics,
     karaokeAnimations,
     karaokeAnimationStyle,
     karaokeEstimatedWords,
@@ -160,7 +159,7 @@ class LyricsAppearance {
     'italic': italic,
     'colorMode': colorMode.name,
     'bubbleColorMode': bubbleColorMode.name,
-    'showRomanization': showRomanization,
+    'romanizeLyrics': romanizeLyrics,
     'karaokeAnimations': karaokeAnimations,
     'karaokeAnimationStyle': karaokeAnimationStyle.name,
     'karaokeEstimatedWords': karaokeEstimatedWords,
@@ -206,9 +205,10 @@ class LyricsAppearance {
         m['bubbleColorMode'],
         LyricsColorMode.white,
       ),
-      showRomanization: m['showRomanization'] is bool
-          ? m['showRomanization'] as bool
-          : true,
+      // « showRomanization », in older files, only added a line under each.
+      romanizeLyrics: m['romanizeLyrics'] is bool
+          ? m['romanizeLyrics'] as bool
+          : false,
       karaokeAnimations: m['karaokeAnimations'] is bool
           ? m['karaokeAnimations'] as bool
           : false,

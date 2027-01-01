@@ -11,8 +11,13 @@ library;
 
 import 'dart:io' show Platform;
 
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/features/ai_assistant/data/ai_tool.dart';
 import 'package:musync/features/ai_assistant/providers/automation_provider.dart';
+
+const String _notOnDesktop =
+    'Non disponible sur ordinateur : les automatisations ne marchent que sur '
+    'le téléphone.';
 
 /// Valide l'outil embarqué : il existe et ne demande pas de confirmation.
 ///
@@ -80,6 +85,7 @@ class ScheduleOnceTool extends AiTool {
     Map<String, Object?> args,
   ) async {
     final tool = _checkedTool(ctx, args);
+    if (isDesktop) return AiToolResult.fail(_notOnDesktop);
     if (Platform.isIOS) {
       return AiToolResult.fail(
         'Non disponible sur iPhone : iOS ne permet pas à une application '
@@ -107,7 +113,8 @@ class ScheduleOnceTool extends AiTool {
               label: label,
             );
     return AiToolResult.ok(
-      'Programmé : « $label » — ${action.describeSchedule()}.',
+      'Programmé : « $label » — ${action.describeSchedule()}.'
+      '${_unarmedWarning(ctx)}',
     );
   }
 }
@@ -152,6 +159,7 @@ class ScheduleDailyTool extends AiTool {
     Map<String, Object?> args,
   ) async {
     final tool = _checkedTool(ctx, args);
+    if (isDesktop) return AiToolResult.fail(_notOnDesktop);
     if (Platform.isIOS) {
       return AiToolResult.fail(
         'Non disponible sur iPhone : iOS ne permet pas à une application '
@@ -176,7 +184,8 @@ class ScheduleDailyTool extends AiTool {
               label: label,
             );
     return AiToolResult.ok(
-      'Programmé : « $label » — ${action.describeSchedule()}.',
+      'Programmé : « $label » — ${action.describeSchedule()}.'
+      '${_unarmedWarning(ctx)}',
     );
   }
 }
@@ -327,6 +336,7 @@ class SetHeadphoneTriggerTool extends AiTool {
     Map<String, Object?> args,
   ) async {
     final tool = _checkedTool(ctx, args);
+    if (isDesktop) return AiToolResult.fail(_notOnDesktop);
     if (Platform.isIOS) {
       return AiToolResult.fail(
         'Non disponible sur iPhone : iOS ne prévient pas les applications '
@@ -377,3 +387,12 @@ class ClearHeadphoneTriggerTool extends AiTool {
     return AiToolResult.ok('Déclencheur écouteurs supprimé.');
   }
 }
+
+/// Ajouté au « Programmé » quand Android a refusé d'armer l'alarme
+/// (Android 12+ sans « Alarmes et rappels ») : enregistrée, elle ne
+/// sonnera pas tant que l'autorisation manque.
+String _unarmedWarning(AiToolContext ctx) =>
+    ctx.ref.read(exactAlarmGrantedProvider) == false
+        ? ' Attention : l’alarme n’est pas armée — autorisez « Alarmes et '
+              'rappels » pour Musync dans les réglages Android.'
+        : '';

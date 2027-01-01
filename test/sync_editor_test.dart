@@ -714,4 +714,84 @@ void main() {
       expect(TimestampInput.parse('$tooLong:12'), isNull);
     });
   });
+
+  group('décaler à partir d\'ici', () {
+    late SyncEditorNotifier editor;
+    Duration at(int i) => editor.state.lines[i].timestamp!;
+
+    setUp(() async {
+      editor = await openEditor(
+        await makeSong(
+          synced: SyncedLyrics([
+            const LyricLine(timestamp: Duration(seconds: 10), text: 'Une'),
+            const LyricLine(timestamp: Duration(seconds: 20), text: 'Deux'),
+            const LyricLine(timestamp: Duration(seconds: 30), text: 'Trois'),
+          ]),
+        ),
+      );
+    });
+
+    test('ne décale que la ligne choisie et les suivantes', () {
+      editor.offsetFrom(1, const Duration(milliseconds: 500));
+      expect(at(0), const Duration(seconds: 10));
+      expect(at(1), const Duration(seconds: 20, milliseconds: 500));
+      expect(at(2), const Duration(seconds: 30, milliseconds: 500));
+      expect(editor.state.globalOffset, Duration.zero);
+      expect(editor.state.partialOffsets[1], const Duration(milliseconds: 500));
+    });
+
+    test('tout décaler puis décaler la suite : les deux s\'additionnent', () {
+      editor.offsetAll(const Duration(milliseconds: 200));
+      editor.offsetFrom(2, const Duration(milliseconds: -300));
+      expect(at(0), const Duration(seconds: 10, milliseconds: 200));
+      expect(at(1), const Duration(seconds: 20, milliseconds: 200));
+      expect(at(2), const Duration(seconds: 29, milliseconds: 900));
+    });
+
+    test('annuler dans la fenêtre « à partir d\'ici » garde le décalage global',
+        () {
+      editor.offsetAll(const Duration(milliseconds: 200));
+      editor.offsetFrom(2, const Duration(milliseconds: -300));
+      editor.resetOffsetFrom(2);
+      expect(at(2), const Duration(seconds: 30, milliseconds: 200));
+      expect(editor.state.globalOffset, const Duration(milliseconds: 200));
+      expect(editor.state.partialOffsets, isEmpty);
+    });
+
+    test('caler ici ne décale que la suite', () {
+      final delta = editor.alignFrom(1, 1, const Duration(seconds: 21));
+      expect(delta, const Duration(seconds: 1));
+      expect(at(0), const Duration(seconds: 10));
+      expect(at(2), const Duration(seconds: 31));
+    });
+
+    test('les mots suivent leur ligne décalée', () {
+      editor.updateTimestamp(1, const Duration(seconds: 20));
+      final withWords = editor.state.lines[1].copyWith(
+        words: const [
+          LyricWord(
+            start: Duration(seconds: 20),
+            duration: Duration(milliseconds: 200),
+            text: 'Deux',
+          ),
+        ],
+      );
+      editor.state = editor.state.copyWith(
+        lines: [...editor.state.lines]..[1] = withWords,
+      );
+      editor.offsetFrom(1, const Duration(milliseconds: 700));
+      expect(
+        editor.state.lines[1].words.single.start,
+        const Duration(seconds: 20, milliseconds: 700),
+      );
+      expect(editor.state.lines[0].words, isEmpty);
+    });
+
+    test('l\'enregistrement remet les compteurs à zéro', () {
+      editor.offsetFrom(1, const Duration(milliseconds: 500));
+      editor.markSaved();
+      expect(editor.state.partialOffsets, isEmpty);
+    });
+  });
 }
+

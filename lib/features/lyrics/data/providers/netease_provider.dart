@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:musync/core/app_info.dart';
 import 'package:musync/core/id3/lrc_parser.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/core/utils/text_search.dart';
@@ -17,7 +18,7 @@ import 'package:musync/features/lyrics/data/providers/lyrics_provider_interface.
 /// `song/lyric` returns the lyrics as LRC — line-synced, with a
 /// Chinese translation (`tlyric`), which this source ignores
 /// (translation was refused by the user on 2026-11-12), and a
-/// romanization (`romalrc`), attached to its line by timestamp.
+/// romanization (`romalrc`), ignored too: Musync makes its own.
 ///
 /// Each candidate must pass the strict `_sameSong` check (our title
 /// and one of our artists, folded equal, duration within 4 s when
@@ -34,8 +35,7 @@ class NetEaseSource extends LyricsSource {
   /// The public instance.
   static const String defaultBaseUrl = 'https://music.163.com';
 
-  static const String _userAgent =
-      'Musync/1.0.0 (https://github.com/atamsphrow/musync)';
+  static const String _userAgent = AppInfo.userAgent;
 
   static const Duration _timeout = Duration(seconds: 12);
 
@@ -234,30 +234,7 @@ class NetEaseSource extends LyricsSource {
         if (!line.text.contains(' : ')) line,
     ];
     if (lines.isEmpty) return null;
-    // Romanization (`romalrc`): the same LRC shape, matched to its line
-    // by timestamp. A line with no romanization keeps none. Empty on
-    // every song probed live so far, but the field is there when NetEase
-    // has it.
-    final romalrc = json['romalrc'];
-    final romalrcRaw =
-        romalrc is Map<String, dynamic> ? romalrc['lyric'] : null;
-    final romanized = <int, String>{};
-    if (romalrcRaw is String && romalrcRaw.trim().isNotEmpty) {
-      for (final line in LrcParser.parse(romalrcRaw).lines) {
-        if (line.timestamp != null && line.text.trim().isNotEmpty) {
-          romanized[line.timestamp!.inMilliseconds] = line.text.trim();
-        }
-      }
-    }
-    final withRomanization = [
-      for (final line in lines)
-        line.timestamp == null
-            ? line
-            : line.copyWith(
-                romanization: romanized[line.timestamp!.inMilliseconds],
-              ),
-    ];
-    final synced = withRomanization.any(
+    final synced = lines.any(
       (l) => l.timestamp != null && l.timestamp! > Duration.zero,
     );
     final confidence = scoreLyricsCandidate(
@@ -277,10 +254,10 @@ class NetEaseSource extends LyricsSource {
       title: queryTitle,
       artist: queryArtist,
       album: queryAlbum,
-      syncedLyrics: synced ? SyncedLyrics(withRomanization) : null,
+      syncedLyrics: synced ? SyncedLyrics(lines) : null,
       unsyncedLyrics: synced
           ? null
-          : UnsyncedLyrics(withRomanization.map((l) => l.text).join('\n')),
+          : UnsyncedLyrics(lines.map((l) => l.text).join('\n')),
       confidence: confidence,
       trackId: hit.id,
       durationMs: hit.durationMs,

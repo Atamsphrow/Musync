@@ -4,6 +4,8 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:musync/core/platform/desktop.dart';
+import 'package:musync/features/player/ui/open_player.dart';
 import 'package:musync/core/router/app_router.dart';
 import 'package:musync/features/library/data/models/song.dart';
 import 'package:musync/features/library/ui/play_actions.dart';
@@ -12,9 +14,22 @@ import 'package:musync/features/library/ui/widgets/song_tile.dart';
 /// The list itself: a header (count, Tout lire, Aléatoire) and one
 /// [SongTile] per track. A tap plays the list from that track.
 class SongCollectionList extends ConsumerWidget {
-  const SongCollectionList({super.key, required this.songs, this.empty});
+  const SongCollectionList({
+    super.key,
+    required this.songs,
+    this.empty,
+    this.badgeFor,
+    this.queueName,
+  });
 
   final List<Song> songs;
+
+  /// The name the list is kept under among the queues when it is played.
+  final String? queueName;
+
+  /// A count to show on each row (see [SongTile.badge]): the short text and
+  /// its spoken form, or null for none.
+  final ({String badge, String label})? Function(Song song)? badgeFor;
 
   /// Shown instead of the list when [songs] is empty.
   final Widget? empty;
@@ -32,7 +47,7 @@ class SongCollectionList extends ConsumerWidget {
           child: SizedBox(
             height: 56,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: EdgeInsets.symmetric(horizontal: isDesktop ? 24 : 16),
               child: Row(
                 children: [
                   Expanded(
@@ -41,24 +56,27 @@ class SongCollectionList extends ConsumerWidget {
                       style: textTheme.bodySmall,
                     ),
                   ),
-                  PlaySongsButtons(songs: songs),
+                  PlaySongsButtons(songs: songs, queueName: queueName),
                 ],
               ),
             ),
           ),
         ),
         SliverFixedExtentList.builder(
-          itemExtent: kSongTileHeight,
+          itemExtent: songRowExtent,
           itemCount: count,
           itemBuilder: (context, index) => SongTile(
             song: songs[index],
-            onTap: () => Navigator.pushNamed(
+            badge: badgeFor?.call(songs[index])?.badge,
+            badgeLabel: badgeFor?.call(songs[index])?.label,
+            onTap: () => openPlayer(
               context,
-              AppRoutes.player,
-              arguments: SongRouteArgs(
+              ref,
+              SongRouteArgs(
                 song: songs[index],
                 queue: songs,
                 index: index,
+                queueName: queueName,
               ),
             ),
           ),

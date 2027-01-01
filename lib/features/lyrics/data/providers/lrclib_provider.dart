@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:musync/core/app_info.dart';
 import 'package:musync/core/id3/lrc_parser.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/features/lyrics/data/filename_guess.dart';
@@ -22,8 +23,7 @@ class LrclibSource extends LyricsSource {
 
   /// LRCLIB asks clients to identify themselves so it can contact maintainers
   /// about misbehaving apps rather than just blocking them.
-  static const String _userAgent =
-      'Musync/1.0.0 (https://github.com/atamsphrow/musync)';
+  static const String _userAgent = AppInfo.userAgent;
 
   static const Duration _timeout = Duration(seconds: 12);
 

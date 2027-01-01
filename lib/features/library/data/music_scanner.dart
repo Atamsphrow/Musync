@@ -95,24 +95,27 @@ class MusicScanner {
         ignored.add(IgnoredFile(path: s.data, reason: 'Fichier exclu'));
         continue;
       }
-      final rawTitle = s.title.trim();
-      kept.add(
-        Song(
-          id: s.id,
-          title: rawTitle.isEmpty || rawTitle == '<unknown>'
-              ? s.displayNameWOExt
-              : s.title,
-          artist: _orUnknown(s.artist, unknownArtist),
-          album: _orUnknown(s.album, unknownAlbum),
-          albumId: s.albumId,
-          duration: s.duration ?? 0,
-          filePath: s.data,
-          dateAdded: s.dateAdded,
-        ),
-      );
+      kept.add(songFrom(s));
     }
     lastIgnored = List.unmodifiable(ignored);
     return kept;
+  }
+
+  /// [s] as Musync shows it: the file name for want of a title.
+  static Song songFrom(SongModel s) {
+    final rawTitle = s.title.trim();
+    return Song(
+      id: s.id,
+      title: rawTitle.isEmpty || rawTitle == '<unknown>'
+          ? s.displayNameWOExt
+          : s.title,
+      artist: _orUnknown(s.artist, unknownArtist),
+      album: _orUnknown(s.album, unknownAlbum),
+      albumId: s.albumId,
+      duration: s.duration ?? 0,
+      filePath: s.data,
+      dateAdded: s.dateAdded,
+    );
   }
 
   /// Extensions audio reconnues dans le dossier Documents (iOS).

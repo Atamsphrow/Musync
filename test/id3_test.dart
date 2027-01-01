@@ -496,6 +496,46 @@ void main() {
     });
   });
 
+  // Every UTF-16 text begins with its byte order, even an empty one. FFmpeg
+  // — hence many players — refuses the whole frame otherwise, and showed no
+  // lyrics at all for accented words written by Musync into a v2.3 tag.
+  test('l’étiquette vide des paroles et du commentaire porte sa marque '
+      'UTF-16 (v2.3)', () async {
+    final file = await writeFixture('bom.mp3', [
+      ..._tagBytes(major: 3, frames: [_artworkFrame()]),
+      ..._audio(),
+    ]);
+    await Id3Writer.writeLyrics(
+      file.path,
+      unsynced: UnsyncedLyrics('L’été à Noël'),
+    );
+    await Id3Writer.writeMetadata(file.path, (
+      title: null,
+      artist: null,
+      album: null,
+      albumArtist: null,
+      genre: null,
+      year: null,
+      trackNumber: null,
+      trackTotal: null,
+      discNumber: null,
+      discTotal: null,
+      composer: null,
+      comment: 'Déjà',
+      artwork: null,
+    ));
+
+    final bytes = await file.readAsBytes();
+    final tag = Id3Tag.parse(bytes)!;
+    for (final id in ['USLT', 'COMM']) {
+      final body = tag.frameById(id)!.body;
+      expect(body[0], Id3Encoding.utf16WithBom);
+      expect(body.sublist(4, 10), [0xFF, 0xFE, 0, 0, 0xFF, 0xFE], reason: id);
+    }
+    expect(Id3Reader.readLyricsFromBytes(bytes).unsynced!.text, 'L’été à Noël');
+    expect((await Id3Reader.readFullMetadata(file.path)).comment, 'Déjà');
+  });
+
   group('SYLT line separator', () {
     // SYLT carries no line-break concept of its own: a syllable begins a new
     // line only because its text starts with a newline. Musync's reader strips
@@ -534,9 +574,10 @@ void main() {
     test('v2.3 opens every syllable with a newline, after the BOM', () async {
       final body = await syltBody(3);
       expect(body[0], Id3Encoding.utf16WithBom);
-      // UTF-16 terminates on a null pair, so the descriptor eats bytes 6 and 7.
-      expect([body[8], body[9]], [0xFF, 0xFE], reason: 'BOM little-endian');
-      expect([body[10], body[11]], [0x0A, 0x00], reason: '\\n en UTF-16LE');
+      // The empty descriptor: its BOM and a null pair, on bytes 6 to 9.
+      expect(body.sublist(6, 10), [0xFF, 0xFE, 0, 0]);
+      expect(body.sublist(10, 12), [0xFF, 0xFE], reason: 'BOM little-endian');
+      expect(body.sublist(12, 14), [0x0A, 0x00], reason: '\\n en UTF-16LE');
     });
 
     test('the separator never reaches the lyric the user sees', () async {

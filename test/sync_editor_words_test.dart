@@ -71,12 +71,30 @@ void main() {
       expect(lignes[2].hasWordTimings, isFalse);
     });
 
-    test('texte modifié depuis le store : lignes sans mots, pas d\'erreur',
+    test('espacement corrigé (« Per co cet » → « Percocet ») : mots gardés',
         () async {
       final store = LyricsWordTimingsStore(root: dir);
       await store.saveWords(chemin, _synchronisees());
       final modifiees = SyncedLyrics([
         const LyricLine(timestamp: Duration(milliseconds: 1000), text: 'Percocet'),
+        const LyricLine(timestamp: Duration(milliseconds: 5000), text: 'ligne deux'),
+      ]);
+      final lignes = await SyncEditorNotifier.loadedLines(
+        filePath: chemin,
+        synced: modifiees,
+        unsynced: null,
+        store: store,
+      );
+      expect(lignes[0].hasWordTimings, isTrue);
+      expect(lignes[1].hasWordTimings, isFalse);
+    });
+
+    test('texte réellement changé : cette ligne sans mots, pas d\'erreur',
+        () async {
+      final store = LyricsWordTimingsStore(root: dir);
+      await store.saveWords(chemin, _synchronisees());
+      final modifiees = SyncedLyrics([
+        const LyricLine(timestamp: Duration(milliseconds: 1000), text: 'Oxycodone'),
         const LyricLine(timestamp: Duration(milliseconds: 5000), text: 'ligne deux'),
       ]);
       final lignes = await SyncEditorNotifier.loadedLines(
@@ -113,11 +131,8 @@ void main() {
       expect(sans.words, _ligneMots().words);
     });
 
-    test('retimedLine : les mots suivent la ligne', () {
-      final deplacee = SyncEditorNotifier.retimedLine(
-        _ligneMots(),
-        const Duration(milliseconds: 3000),
-      );
+    test('retimed : les mots suivent la ligne', () {
+      final deplacee = _ligneMots().retimed(const Duration(milliseconds: 3000));
       expect(deplacee.timestamp, const Duration(milliseconds: 3000));
       expect(
         deplacee.words.map((w) => w.start.inMilliseconds),
@@ -126,39 +141,28 @@ void main() {
       expect(deplacee.words.map((w) => w.text), ['Per', 'co', 'cet']);
     });
 
-    test('retimedLine : écart nul, mots inchangés', () {
-      final meme = SyncEditorNotifier.retimedLine(
-        _ligneMots(),
-        const Duration(milliseconds: 1000),
-      );
+    test('retimed : écart nul, mots inchangés', () {
+      final meme = _ligneMots().retimed(const Duration(milliseconds: 1000));
       expect(meme, _ligneMots());
     });
 
-    test('retimedLine : jamais d\'heure négative pour un mot', () {
-      final avance = SyncEditorNotifier.retimedLine(
-        _ligneMots(),
-        Duration.zero,
-      );
+    test('retimed : jamais d\'heure négative pour un mot', () {
+      final avance = _ligneMots().retimed(Duration.zero);
       expect(avance.words.map((w) => w.start.inMilliseconds), [0, 200, 400]);
     });
 
-    test('retimedLine : ligne sans mots, simple changement d\'heure', () {
+    test('retimed : ligne sans mots, simple changement d\'heure', () {
       const ligne = LyricLine(timestamp: Duration(seconds: 1), text: 'a');
-      final res = SyncEditorNotifier.retimedLine(ligne, const Duration(seconds: 2));
+      final res = ligne.retimed(const Duration(seconds: 2));
       expect(res.timestamp, const Duration(seconds: 2));
       expect(res.words, isEmpty);
     });
 
-    test('retimedLine : ligne sans heure, le premier mot sert de référence',
-        () {
-      final res = SyncEditorNotifier.retimedLine(
-        _ligneMots().withoutTimestamp(),
+    test('retimed : ligne sans heure, le premier mot sert de référence', () {
+      final res = _ligneMots().withoutTimestamp().retimed(
         const Duration(milliseconds: 2000),
       );
-      expect(
-        res.words.map((w) => w.start.inMilliseconds),
-        [2000, 2200, 2400],
-      );
+      expect(res.words.map((w) => w.start.inMilliseconds), [2000, 2200, 2400]);
     });
   });
 
@@ -201,10 +205,7 @@ void main() {
     test('nudger une ligne dans l\'éditeur puis sauver : les mots restent '
         'calés sur leur ligne', () async {
       final store = LyricsWordTimingsStore(root: dir);
-      final decalee = SyncEditorNotifier.retimedLine(
-        _ligneMots(),
-        const Duration(milliseconds: 1500),
-      );
+      final decalee = _ligneMots().retimed(const Duration(milliseconds: 1500));
       await store.saveWords(chemin, SyncedLyrics([decalee]));
       final res = await store.attachWords(
         chemin,

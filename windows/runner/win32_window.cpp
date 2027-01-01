@@ -16,7 +16,7 @@ namespace {
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 
-constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+constexpr const wchar_t* kWindowClassName = Win32Window::kClassName;
 
 /// Registry key for app theme preference.
 ///
@@ -122,7 +122,9 @@ Win32Window::~Win32Window() {
 
 bool Win32Window::Create(const std::wstring& title,
                          const Point& origin,
-                         const Size& size) {
+                         const Size& size,
+                         DWORD style,
+                         DWORD extended_style) {
   Destroy();
 
   const wchar_t* window_class =
@@ -134,8 +136,8 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
-  HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+  HWND window = CreateWindowEx(
+      extended_style, window_class, title.c_str(), style,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
       Scale(size.width, scale_factor), Scale(size.height, scale_factor),
       nullptr, nullptr, GetModuleHandle(nullptr), this);
@@ -197,13 +199,22 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
-    case WM_SIZE: {
-      RECT rect = GetClientArea();
-      if (child_content_ != nullptr) {
-        // Size and position the child window.
-        MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
-                   rect.bottom - rect.top, TRUE);
-      }
+    case WM_SIZE:
+      SizeChildContent(/*visible=*/true);
+      return 0;
+
+    case WM_SHOWWINDOW:
+      // Flutter takes its view for visible as long as it has a size: in a
+      // hidden window it would go on drawing, for nobody.
+      SizeChildContent(/*visible=*/wparam != FALSE);
+      break;
+
+    case WM_GETMINMAXINFO: {
+      const Size minimum = MinimumSize();
+      const double scale = FlutterDesktopGetDpiForHWND(hwnd) / 96.0;
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      info->ptMinTrackSize.x = static_cast<LONG>(minimum.width * scale);
+      info->ptMinTrackSize.y = static_cast<LONG>(minimum.height * scale);
       return 0;
     }
 
@@ -238,7 +249,7 @@ Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
       GetWindowLongPtr(window, GWLP_USERDATA));
 }
 
-void Win32Window::SetChildContent(HWND content) {
+void Win32Window::SetChildContent(HWND content, bool take_focus) {
   child_content_ = content;
   SetParent(content, window_handle_);
   RECT frame = GetClientArea();
@@ -246,7 +257,18 @@ void Win32Window::SetChildContent(HWND content) {
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
 
-  SetFocus(child_content_);
+  if (take_focus) {
+    SetFocus(child_content_);
+  }
+}
+
+void Win32Window::SizeChildContent(bool visible) {
+  if (child_content_ == nullptr) {
+    return;
+  }
+  const RECT area = visible ? GetClientArea() : RECT{};
+  MoveWindow(child_content_, area.left, area.top, area.right - area.left,
+             area.bottom - area.top, TRUE);
 }
 
 RECT Win32Window::GetClientArea() {

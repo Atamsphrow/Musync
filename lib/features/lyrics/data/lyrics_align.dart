@@ -123,30 +123,8 @@ const int _minAlignKeyLength = 6;
     return (lyrics: incoming, shiftMs: 0, aligned: false);
   }
 
-  // Shift every line — and every word with it, keeping its relative
-  // offset to its line — floored at zero so an early line never goes
-  // negative.
-  Duration shifted(Duration t) {
-    final ms = t.inMilliseconds + shift;
-    return Duration(milliseconds: ms < 0 ? 0 : ms);
-  }
-
   return (
-    lyrics: SyncedLyrics([
-      for (final line in incoming.lines)
-        line.copyWith(
-          timestamp: shifted(line.timestamp!),
-          words: [
-            for (final word in line.words)
-              LyricWord(
-                start: shifted(word.start),
-                duration: word.duration,
-                text: word.text,
-                isBackground: word.isBackground,
-              ),
-          ],
-        ),
-    ]),
+    lyrics: incoming.offsetAll(Duration(milliseconds: shift)),
     shiftMs: shift,
     aligned: true,
   );

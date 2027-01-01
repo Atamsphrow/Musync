@@ -14,6 +14,7 @@ import 'package:musync/core/id3/audio_container.dart';
 import 'package:musync/core/id3/id3_reader.dart';
 import 'package:musync/core/id3/id3_writer.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
+import 'package:musync/core/id3/tag_metadata.dart';
 
 /// The bytes an MP4 opens with: a size field, then `ftyp`, then a brand.
 Uint8List _m4aHeader() => Uint8List.fromList([
@@ -69,6 +70,13 @@ Uint8List _mp3WithTag() => Uint8List.fromList([
   ...List<int>.generate(2048, (i) => (i * 7) % 256),
 ]);
 
+/// The bytes a WMA opens with: the identifier of an ASF header, then its size.
+Uint8List _wmaHeader() => Uint8List.fromList([
+  0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, //
+  0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C,
+  ...List<int>.generate(512, (i) => i % 256),
+]);
+
 /// An MP3 with no tag at all: straight into an MPEG frame sync.
 Uint8List _mp3Bare() => Uint8List.fromList([
   0xFF,
@@ -107,6 +115,7 @@ void main() {
         AudioContainerReader.detect(head('RIFF', 'WAVE')),
         AudioContainer.wav,
       );
+      expect(AudioContainerReader.detect(_wmaHeader()), AudioContainer.wma);
     });
 
     test('anything else is unknown, and unknown is still writable', () {
@@ -195,7 +204,7 @@ void main() {
       expect(String.fromCharCodes(bytes.sublist(4, 8)), 'ftyp');
     });
 
-    test('FLAC, Ogg and WAV are refused as well', () async {
+    test('FLAC, Ogg, WAV and WMA are refused as well', () async {
       // Le WAV n'est pas un simple magic en tête de fichier : `RIFF` +
       // 4 octets de taille + `WAVE`. Le titre du test l'annonçait, la
       // boucle ne le couvrait pas.
@@ -214,12 +223,17 @@ void main() {
           ...ascii.encode('WAVE'),
           ...List<int>.generate(512, (i) => i % 256),
         ]),
+        'WMA': _wmaHeader(),
       };
       for (final entry in magics.entries) {
         final file = await fixture('x_${entry.key}', entry.value);
 
         await expectLater(
           () => Id3Writer.writeLyrics(file.path, synced: lyrics),
+          throwsA(isA<Id3WriteException>()),
+        );
+        await expectLater(
+          () => Id3Writer.writeMetadata(file.path, emptyTrackMetadata),
           throwsA(isA<Id3WriteException>()),
         );
         expect(await file.readAsBytes(), entry.value);

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:musync/core/app_info.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
 import 'package:musync/features/lyrics/data/filename_guess.dart';
 import 'package:musync/features/lyrics/data/providers/genius_html.dart';
@@ -27,8 +28,7 @@ class GeniusSource implements LyricsSource {
   /// l'anti-bot voit un UA Chrome sur une pile TLS Dart — l'incohérence même
   /// qui déclenche le blocage. Avec cet UA et un Accept simple, la même
   /// requête passe en 200 (vérifié live le 2026-11-12, recherche et page).
-  static const String _userAgent =
-      'Musync/1.0.0 (https://github.com/atamsphrow/musync)';
+  static const String _userAgent = AppInfo.userAgent;
 
   static const Map<String, String> _headers = {
     'User-Agent': _userAgent,

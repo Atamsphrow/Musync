@@ -283,6 +283,50 @@ void main() {
     });
   });
 
+  test('shift_lyrics_timestamps : les mots suivent leur ligne', () async {
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    const start = Duration(seconds: 5);
+    // Déjà dans le fichier.
+    final repo = _FakeRepo();
+    await repo.embedLyrics(
+      _song().filePath,
+      synced: SyncedLyrics([
+        const LyricLine(
+          timestamp: start,
+          text: 'Oh yeah',
+          words: [
+            LyricWord(start: start, duration: start, text: 'Oh'),
+            LyricWord(
+              start: Duration(milliseconds: 5400),
+              duration: start,
+              text: 'yeah',
+            ),
+          ],
+        ),
+      ]),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(
+          _FakePlayer()..current = _song(),
+        ),
+        lyricsRepositoryProvider.overrideWithValue(repo),
+        tagBackupStoreProvider.overrideWithValue(TagBackupStore(root: dir)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final result = await const ShiftLyricsTimestampsTool().execute(
+      _ctx(container.read(_refProbe)),
+      {'milliseconds': 250},
+    );
+    expect(result.ok, isTrue, reason: result.message);
+    final line = repo.writtenSynced!.lines.single;
+    expect(line.timestamp!.inMilliseconds, 5250);
+    expect(line.words.map((word) => word.start.inMilliseconds), [5250, 5650]);
+  });
+
   group('K63 — describeAction bornée', () {
     test('adjust_lyrics_offset montre la valeur bornée ±1000 ms', () async {
       final container = ProviderContainer();

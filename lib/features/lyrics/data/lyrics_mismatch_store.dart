@@ -19,6 +19,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/utils/atomic_file.dart';
+import 'package:musync/core/utils/unreadable_file.dart';
 import 'package:musync/core/utils/text_search.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -45,10 +46,12 @@ class LyricsMismatchStore {
     final cached = _entries;
     if (cached != null) return cached;
     final loaded = <String, _Mismatch>{};
+    File? file;
     try {
-      final file = await _file();
+      file = await _file();
       if (await file.exists()) {
         final decoded = jsonDecode(await file.readAsString());
+        if (decoded is! Map) await setAsideUnreadable(file, 'Paroles');
         if (decoded is Map) {
           for (final entry in decoded.entries) {
             final value = entry.value;
@@ -69,9 +72,11 @@ class LyricsMismatchStore {
           }
         }
       }
-    } catch (_) {
+    } catch (error) {
       // Mémoire illisible = aucun morceau marqué : le comportement
-      // d'avant, les téléchargements reprennent.
+      // d'avant, les téléchargements reprennent — le fichier mis de côté,
+      // pas écrasé à la prochaine marque.
+      if (file != null) await setAsideUnreadable(file, 'Paroles', error);
     }
     return _entries = loaded;
   }

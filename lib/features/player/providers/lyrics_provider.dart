@@ -3,9 +3,14 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:musync/core/id3/id3_reader.dart';
 import 'package:musync/core/id3/models/lyrics.dart';
+import 'package:musync/core/platform/desktop.dart';
 import 'package:musync/core/services/debug_log.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics.dart';
+import 'package:musync/features/karaoke/data/generated_lyrics_store.dart';
+import 'package:musync/features/karaoke/providers/lyrics_draft.dart';
 import 'package:musync/features/lyrics/data/lyrics_word_timings_store.dart';
 import 'package:musync/features/library/data/models/song.dart';
+import 'package:musync/features/lyrics/romanization/romanization_provider.dart';
 import 'package:musync/features/player/data/karaoke_words.dart';
 import 'package:musync/features/player/data/lyric_clock.dart';
 import 'package:musync/features/player/providers/player_provider.dart';
@@ -28,8 +33,7 @@ import 'package:musync/features/settings/providers/playback_settings_provider.da
 /// Deliberately NOT autoDispose: an autoDispose stream watched from a
 /// FutureProvider can dispose and recreate itself across the FutureProvider's
 /// rebuild, re-yielding and rebuilding in a loop. One stat every two seconds
-/// for the app's lifetime is negligible; the container's disposal still stops
-/// it in tests.
+/// for the app's lifetime is negligible.
 ///
 /// The stat is the file's mtime + size in one call. The lyrics frames are
 /// only re-read when that stat moves (see [lyricsContentHash]): walking the
@@ -38,6 +42,10 @@ import 'package:musync/features/settings/providers/playback_settings_provider.da
 final _currentSongMtimeProvider = StreamProvider<int>((ref) async* {
   final song = ref.watch(currentSongProvider);
   if (song == null) return;
+  // Cancelling an async* stream only stops it at its next yield, which may
+  // never come: every song played would leave its poll running behind it.
+  var isCurrent = true;
+  ref.onDispose(() => isCurrent = false);
 
   /// (mtime, size) of the file, (-1, -1) when it cannot be stat'ed.
   Future<(int, int)> fileStat() async {
@@ -85,6 +93,7 @@ final _currentSongMtimeProvider = StreamProvider<int>((ref) async* {
   var lastHash = await lyricsHash();
   var lastSidecar = await sidecarMtime();
   await for (final _ in Stream.periodic(const Duration(seconds: 2))) {
+    if (!isCurrent) return;
     // Foreground only: in the background this poll (a file stat, a
     // lyrics-frame read, two sidecar checks every 2 s) buys nothing —
     // refreshLyricsOnForeground re-reads everything on resume anyway.
@@ -156,6 +165,12 @@ final currentLyricsProvider =
       // provider whenever another app rewrites the tag, so what is shown is
       // always what is on disk right now.
       ref.watch(_currentSongMtimeProvider);
+      final generatedStore = isDesktop
+          ? ref.watch(generatedLyricsStoreProvider.future)
+          : null;
+      // Not watched: what is shown would be « loading » for a moment every
+      // time some more of them is written.
+      ref.listen(lyricsDraftProvider, (_, _) => ref.invalidateSelf());
       // Chrono « Perf » (chasse au figement à la réouverture) : une ligne
       // ici à la REMONTÉE du lecteur veut dire que ce provider s'est
       // relancé (flux mtime, invalidation) au lieu de servir son cache.
@@ -181,9 +196,22 @@ final currentLyricsProvider =
         'mots ${sw.elapsedMilliseconds - tagsMs}ms, '
         '${synced?.lines.length ?? 0} ligne(s) synchro',
       );
+      // On a PC, those Musync made stand in for the ones the file lacks, as
+      // soon as it begins to write them.
+      SyncedLyrics? generated;
+      if (synced?.isEmpty ?? true) {
+        final made = await (await generatedStore)?.read(
+          currentSong,
+          sungLinesOf(lyrics.unsynced?.text),
+        );
+        final draft = ref.read(lyricsDraftProvider);
+        generated = draft?.song.filePath == currentSong.filePath
+            ? draft?.lyrics
+            : made?.lyrics;
+      }
       return (
         song: currentSong,
-        synced: synced,
+        synced: generated ?? synced,
         unsynced: lyrics.unsynced,
       );
     });
@@ -260,7 +288,8 @@ Duration lyricSamplingInterval({required bool playing}) =>
   return (lineIndex: lineIndex, wordIndex: wordIndex);
 }
 
-/// [synced] as the karaoke view lights it: every timing unit one word, and
+/// [synced] as the karaoke view lights it: in Latin letters when « Romanisation »
+/// is on, every timing unit one word, and
 /// estimated words on line-only lines when the karaoke mode and its « mot
 /// à mot sur toutes les chansons » option are on (see
 /// [prepareKaraokeWords]). Display-side only: the nudge sheet and the file
@@ -276,7 +305,10 @@ final karaokeLyricsProvider = Provider.autoDispose
           (a) => a.karaokeAnimations && a.karaokeEstimatedWords,
         ),
       );
-      return prepareKaraokeWords(synced, estimateUntimed: estimate);
+      return prepareKaraokeWords(
+        ref.watch(shownSyncedProvider(synced)),
+        estimateUntimed: estimate,
+      );
     });
 
 /// The word to light right now, or null when there is none.
@@ -391,3 +423,7 @@ final currentLineIndexProvider = StreamProvider.autoDispose<int?>((ref) {
     return lastIndex = synced.getLineAt(position);
   }).distinct();
 });
+
+/// How many times the line being sung was asked for from elsewhere than the
+/// lyrics, as with a key: each time, those scrolled by hand go back to it.
+final backToLineProvider = StateProvider<int>((ref) => 0);

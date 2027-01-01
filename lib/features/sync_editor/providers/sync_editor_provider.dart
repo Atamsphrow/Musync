@@ -27,6 +27,12 @@ class SyncEditorState {
   /// Reset by a save — it describes the pending change, not the file.
   final Duration globalOffset;
 
+  /// Shifts applied from a line on, by that line's index — the « Décaler à
+  /// partir d'ici » window's own readout. Kept apart from [globalOffset] so
+  /// the two windows can each shift (and undo) their own part, and one save
+  /// writes both. Reset by a save, like [globalOffset].
+  final Map<int, Duration> partialOffsets;
+
   final bool isLoading;
   final bool isSaving;
   final bool hasChanges;
@@ -36,6 +42,7 @@ class SyncEditorState {
     this.mode = SyncMode.synced,
     this.cursor = 0,
     this.globalOffset = Duration.zero,
+    this.partialOffsets = const {},
     this.isLoading = true,
     this.isSaving = false,
     this.hasChanges = false,
@@ -46,6 +53,7 @@ class SyncEditorState {
     SyncMode? mode,
     int? cursor,
     Duration? globalOffset,
+    Map<int, Duration>? partialOffsets,
     bool? isLoading,
     bool? isSaving,
     bool? hasChanges,
@@ -55,6 +63,7 @@ class SyncEditorState {
       mode: mode ?? this.mode,
       cursor: cursor ?? this.cursor,
       globalOffset: globalOffset ?? this.globalOffset,
+      partialOffsets: partialOffsets ?? this.partialOffsets,
       isLoading: isLoading ?? this.isLoading,
       isSaving: isSaving ?? this.isSaving,
       hasChanges: hasChanges ?? this.hasChanges,
@@ -198,34 +207,6 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
 
   // ── Timing ──
 
-  /// Donne [timestamp] à [line] et déplace ses mots du même écart.
-  ///
-  /// Les mots portent des heures ABSOLUES, mais le store les enregistre en
-  /// décalage par rapport à l'heure de leur ligne : une ligne retimée dont
-  /// les mots restent en place serait sauvée avec des décalages faux, et
-  /// les mots ne suivraient plus leur ligne. Une ligne sans heure (mots
-  /// gardés par `withoutTimestamp`) prend le début de son premier mot
-  /// comme référence.
-  @visibleForTesting
-  static LyricLine retimedLine(LyricLine line, Duration timestamp) {
-    if (line.words.isEmpty) return line.copyWith(timestamp: timestamp);
-    final from = line.timestamp ?? line.words.first.start;
-    final delta = timestamp - from;
-    if (delta == Duration.zero) return line.copyWith(timestamp: timestamp);
-    return line.copyWith(
-      timestamp: timestamp,
-      words: [
-        for (final word in line.words)
-          LyricWord(
-            start: _floorAtZero(word.start + delta),
-            duration: word.duration,
-            text: word.text,
-            isBackground: word.isBackground,
-          ),
-      ],
-    );
-  }
-
   /// The central gesture: stamp the cursor line at [position] and step on.
   ///
   /// Returns the line that was stamped, or null when the cursor has run off
@@ -234,7 +215,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
     final index = state.cursor;
     if (index < 0 || index >= state.lines.length) return null;
 
-    _replaceLine(index, retimedLine(state.lines[index], position));
+    _replaceLine(index, state.lines[index].retimed(position));
     state = state.copyWith(cursor: index + 1);
     return index;
   }
@@ -247,8 +228,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
     if (index < 0 || index >= state.lines.length) return;
     _replaceLine(
       index,
-      retimedLine(
-        state.lines[index],
+      state.lines[index].retimed(
         timestamp.isNegative ? Duration.zero : timestamp,
       ),
     );
@@ -291,10 +271,57 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
   void offsetAll(Duration delta) {
     if (state.lines.isEmpty) return;
     state = state.copyWith(
-      lines: [for (final line in state.lines) _shifted(line, delta)],
+      lines: [for (final line in state.lines) line.shifted(delta)],
       globalOffset: state.globalOffset + delta,
       hasChanges: true,
     );
+  }
+
+  /// The « Décaler à partir d'ici » window's ±: shifts line [from] and every
+  /// line after it — words included — and leaves the earlier lines exactly
+  /// as they are. From the first line it is the whole song ([offsetAll]).
+  void offsetFrom(int from, Duration delta) {
+    if (from <= 0) return offsetAll(delta);
+    if (from >= state.lines.length || delta == Duration.zero) return;
+    state = state.copyWith(
+      lines: [
+        for (var i = 0; i < state.lines.length; i++)
+          if (i < from) state.lines[i] else state.lines[i].shifted(delta),
+      ],
+      partialOffsets: {
+        ...state.partialOffsets,
+        from: (state.partialOffsets[from] ?? Duration.zero) + delta,
+      },
+      hasChanges: true,
+    );
+  }
+
+  /// Undoes what [offsetFrom] shifted from [from] — and only that: a shift
+  /// of the whole song made in the main window stays.
+  void resetOffsetFrom(int from) {
+    if (from <= 0) return resetOffset();
+    final applied = state.partialOffsets[from];
+    if (applied == null || applied == Duration.zero) return;
+    offsetFrom(from, -applied);
+    state = state.copyWith(
+      partialOffsets: {...state.partialOffsets}..remove(from),
+    );
+  }
+
+  /// [alignAllFrom], for the « à partir d'ici » window: line [index] is
+  /// placed where it was heard, and the shift moves [from] and the lines
+  /// after it only.
+  Duration? alignFrom(int from, int index, Duration heardAt) {
+    if (from <= 0) return alignAllFrom(index, heardAt);
+    if (index < 0 || index >= state.lines.length) return null;
+    final current = state.lines[index].timestamp;
+    if (current == null) {
+      updateTimestamp(index, heardAt);
+      return null;
+    }
+    final delta = heardAt - current;
+    if (delta != Duration.zero) offsetFrom(from, delta);
+    return delta;
   }
 
   /// Shifts [index] and everything after it, leaving earlier lines alone.
@@ -310,7 +337,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
 
     final lines = <LyricLine>[
       for (var i = 0; i < state.lines.length; i++)
-        if (i < index) state.lines[i] else _shifted(state.lines[i], delta),
+        if (i < index) state.lines[i] else state.lines[i].shifted(delta),
     ];
 
     state = state.copyWith(
@@ -360,23 +387,11 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
     if (state.globalOffset == Duration.zero) return;
     final delta = -state.globalOffset;
     state = state.copyWith(
-      lines: [for (final line in state.lines) _shifted(line, delta)],
+      lines: [for (final line in state.lines) line.shifted(delta)],
       globalOffset: Duration.zero,
       hasChanges: true,
     );
   }
-
-  /// Moves a line in time, floored at zero.
-  ///
-  /// An untimed line comes back untouched. There is no time to shift, and
-  /// handing it one would quietly undo the user's decision to strip it — which
-  /// is precisely what a `[Refrain]` marker is doing by having none.
-  /// Les mots de la ligne suivent (voir [retimedLine]).
-  static LyricLine _shifted(LyricLine line, Duration delta) => line.isTimed
-      ? retimedLine(line, _floorAtZero(line.timestamp! + delta))
-      : line;
-
-  static Duration _floorAtZero(Duration d) => d.isNegative ? Duration.zero : d;
 
   /// Clears every timestamp without touching the text, so a badly timed file
   /// can be redone from scratch.
@@ -392,6 +407,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
       lines: [for (final line in state.lines) line.withoutTimestamp()],
       cursor: 0,
       globalOffset: Duration.zero,
+      partialOffsets: const {},
       hasChanges: true,
     );
   }
@@ -403,7 +419,15 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
   /// sauvegarde les stocke sous le nouveau hash du texte.
   void updateLineText(int index, String text) {
     if (index < 0 || index >= state.lines.length) return;
-    _replaceLine(index, state.lines[index].copyWith(text: text));
+    final line = state.lines[index];
+    // Words that no longer spell the line are dropped with the edit: kept,
+    // they would be saved against the new text and light the wrong words.
+    // A change of spacing only keeps them.
+    final stillFits = wordsFitText(line.words, text);
+    _replaceLine(
+      index,
+      line.copyWith(text: text, words: stillFits ? line.words : const []),
+    );
   }
 
   /// Replaces the whole lyric from pasted text (plan §3.3).
@@ -531,6 +555,7 @@ class SyncEditorNotifier extends AutoDisposeFamilyNotifier<SyncEditorState, Song
     hasChanges: false,
     isSaving: false,
     globalOffset: Duration.zero,
+    partialOffsets: const {},
   );
 
   void _replaceLine(int index, LyricLine line) {

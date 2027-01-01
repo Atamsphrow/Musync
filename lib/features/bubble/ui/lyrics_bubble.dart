@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
+import 'package:musync/core/ui/line_change.dart';
 import 'package:musync/features/bubble/data/bubble_payload.dart';
 import 'package:musync/features/bubble/data/bubble_sizing.dart';
 
@@ -373,21 +374,24 @@ class _LyricsBubbleState extends State<_LyricsBubble> {
     final activeColor = Color(_appearanceColor);
     Widget line(String text, {required bool active}) {
       final base = active ? kBubbleActiveStyle : kBubbleNeighbourStyle;
-      return Text(
-        text,
-        textAlign: TextAlign.center,
-        textScaler: TextScaler.linear(p.textScaleFactor),
-        // The active line may take as many visual lines as it needs; the
-        // bubble grows with it. Neighbours stay on one.
-        maxLines: active ? _activeLines : 1,
-        overflow: TextOverflow.ellipsis,
-        // The very styles the width was measured with (bubble_sizing.dart).
-        style: base.copyWith(
-          color: active ? activeColor : dim,
-          fontSize: (base.fontSize ?? 14) * _appearanceFontScale,
-          fontStyle:
-              _appearanceItalic ? FontStyle.italic : FontStyle.normal,
-          fontFamily: _appearanceSerif ? 'serif' : null,
+      return LineChange(
+        // With its text: a line may be corrected in place.
+        id: (p.songId, p.activeIndex, text),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          textScaler: TextScaler.linear(p.textScaleFactor),
+          // The active line may take as many visual lines as it needs; the
+          // bubble grows with it. Neighbours stay on one.
+          maxLines: active ? _activeLines : 1,
+          overflow: TextOverflow.ellipsis,
+          // The very styles the width was measured with (bubble_sizing.dart).
+          style: base.copyWith(
+            color: active ? activeColor : dim,
+            fontSize: (base.fontSize ?? 14) * _appearanceFontScale,
+            fontStyle: _appearanceItalic ? FontStyle.italic : FontStyle.normal,
+            fontFamily: _appearanceSerif ? 'serif' : null,
+          ),
         ),
       );
     }

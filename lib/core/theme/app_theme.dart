@@ -11,6 +11,8 @@
 /// is a [ColorScheme] role, which is what lets the whole app re-tint at once.
 library;
 
+import 'dart:io' show Platform;
+
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,7 +35,9 @@ class AppTheme {
   /// This has to go through `ThemeData.fontFamily`, which applies via
   /// `TextTheme.apply` and *overwrites* the family. Merging a text theme cannot
   /// do it: a null field in a merge means "leave it alone", so Roboto survives.
-  static const String _systemFontFamily = 'sans-serif';
+  static final String _systemFontFamily = Platform.isWindows
+      ? 'Segoe UI'
+      : 'sans-serif';
 
   // Shape language, shared across every surface so the app reads as one system.
   static const double _cardRadius = 16;
